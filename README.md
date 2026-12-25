@@ -22,11 +22,11 @@ A pure agent-driven engineering harness that equips any repository—greenfield,
 
 Paste this prompt into your coding agent from inside your **target repository**:
 
-> Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/agent-tool-boilerplate` (or local path `d:\-agent-tool-boilerplate`) and bootstrap this repository. Follow the non-destructive workflow, ask me only what you cannot infer from the repo, and wait for my approval on the file plan before writing files.
+> Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/interlinked` (or local path `d:\-agent-tool-boilerplate`) and bootstrap this repository. Follow the non-destructive workflow, ask me only what you cannot infer from the repo, and wait for my approval on the file plan before writing files.
 
 ### Option B — Incremental Day-N Expansion (Already Bootstrapped)
 
-> Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/agent-tool-boilerplate` to install the `systems-and-hardware` and `concurrency-and-resilience` packs into this repository.
+> Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to install the `systems-and-hardware` and `concurrency-and-resilience` packs into this repository.
 
 **Verify Expected Output:** Before writing any file, the agent presents a `CREATE / MERGE / SKIP` file plan tailored to your repo. After approval, confirm:
 - Root `AGENTS.md` is `< 100` lines with zero leftover `{{PLACEHOLDERS}}`.
@@ -102,3 +102,7 @@ Install *only* the packs matching your repository's languages and orthogonal eng
 
 - **Throwaway one-off scripts (<100 lines, no Git repo):** A full `.agents/` harness adds unnecessary setup overhead for ephemeral scratch scripts.
 - **Blindly installing every pack at once:** Always select *only* the packs matching your repository's active languages and traits—unused rules dilute focus without adding value.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](./LICENSE).
