@@ -2,31 +2,39 @@
 
 Domain packs add specialized engineering standards and on-demand skills for orthogonal engineering traits **without bloating root `AGENTS.md`**. Install only the packs matching your repository's real traits—either during initial bootstrap or incrementally on Day N via `BOOTSTRAP.md` (**Add Pack Mode**).
 
-## Included Domain Packs (18 Packs)
+## Included Domain Packs (26 Packs)
 
-### Application, Web, AI & Delivery Engineering
+### Application, Web, Mobile, AI & Delivery Engineering
 
 | Pack ID | Engineering Trait / Domain | Contents | Manifest |
 | :--- | :--- | :--- | :--- |
 | `testing-architecture` | Spec-First TDD & Mutation Hardening | Rule + `mutation-tdd` skill | [`testing-architecture/pack.json`](./testing-architecture/pack.json) |
 | `architecture-health` | Structural Health, Modularization & Pattern Selection | Rule + `architecture-review`, `design-and-modularize` | [`architecture-health/pack.json`](./architecture-health/pack.json) |
+| `domain-driven-design` | Strategic & Tactical DDD | Rule + `domain-model` skill | [`domain-driven-design/pack.json`](./domain-driven-design/pack.json) |
 | `ui-engineering` | UI/UX, HCI, Tokens & WCAG 2.2 AA | Rule + `ui-audit` skill | [`ui-engineering/pack.json`](./ui-engineering/pack.json) |
 | `web-engineering` | Web Platform, Security Headers, Caching & SEO | Rule + `web-audit` skill | [`web-engineering/pack.json`](./web-engineering/pack.json) |
-| `api-design` | API, Protocol & CLI Contract Design | Rule | [`api-design/pack.json`](./api-design/pack.json) |
+| `mobile-and-client` | Mobile & Offline-First Client Engineering | Rule | [`mobile-and-client/pack.json`](./mobile-and-client/pack.json) |
+| `api-design` | API, Protocol & CLI Contract Design | Rule + `contract-and-compat` skill | [`api-design/pack.json`](./api-design/pack.json) |
+| `library-and-sdk-craft` | Public Library, Crate, Package & SDK Craft | Rule | [`library-and-sdk-craft/pack.json`](./library-and-sdk-craft/pack.json) |
 | `ai-and-agent-systems` | Local AI, Inference Evals & Agentic MCP Tooling | Rule + `eval-and-tool-audit` skill | [`ai-and-agent-systems/pack.json`](./ai-and-agent-systems/pack.json) |
 | `legacy-migration` | Legacy Codebase & Git History Migration | Rule + `legacy-modernize` skill | [`legacy-migration/pack.json`](./legacy-migration/pack.json) |
 | `data-migrations` | Zero-Downtime DB & Data Contracts | Rule | [`data-migrations/pack.json`](./data-migrations/pack.json) |
-| `data-and-storage` | Storage Engines, Isolation & Query Plans | Rule | [`data-and-storage/pack.json`](./data-and-storage/pack.json) |
-| `observability` | Logging, Tracing, Metrics & Day-2 Operability | Rule | [`observability/pack.json`](./observability/pack.json) |
-| `devops-release` | Containers, Hermetic Builds, SLSA & Releases | Rule | [`devops-release/pack.json`](./devops-release/pack.json) |
+| `data-and-storage` | Storage Engines, Isolation & Query Plans | Rule + `storage-and-query-audit` skill | [`data-and-storage/pack.json`](./data-and-storage/pack.json) |
+| `data-pipelines-and-analytics` | Data Pipelines, Streaming ETL & Columnar Analytics | Rule | [`data-pipelines-and-analytics/pack.json`](./data-pipelines-and-analytics/pack.json) |
+| `observability` | Logging, Tracing, Metrics, SLOs & Incident Forensics | Rule + `operability-and-slo`, `incident-and-forensics` | [`observability/pack.json`](./observability/pack.json) |
+| `devops-release` | Containers, Hermetic Builds, SLSA & Releases | Rule + `cicd-and-build-hardening`, `release-and-supply-chain` | [`devops-release/pack.json`](./devops-release/pack.json) |
+| `cloud-iac-and-finops` | Cloud IaC, Kubernetes & FinOps | Rule + `iac-and-finops-audit` skill | [`cloud-iac-and-finops/pack.json`](./cloud-iac-and-finops/pack.json) |
+| `privacy-and-compliance` | Privacy, PII Minimization, Erasure & Audit Trails | Rule | [`privacy-and-compliance/pack.json`](./privacy-and-compliance/pack.json) |
 
-### High-Assurance Systems, Numerical & Formal Foundations
+### High-Assurance Systems, Embedded, Numerical & Formal Foundations
 
 | Pack ID | Engineering Trait / Domain | Contents | Manifest |
 | :--- | :--- | :--- | :--- |
 | `crypto-and-protocols` | Cryptography, Wire Protocols & Deterministic State | Rule + `protocol-audit` skill | [`crypto-and-protocols/pack.json`](./crypto-and-protocols/pack.json) |
 | `systems-and-hardware` | Real-Time Loops, GPU, Audio DSP, Embedded, Drivers & FFI | Rule + `realtime-budget-audit` skill | [`systems-and-hardware/pack.json`](./systems-and-hardware/pack.json) |
+| `embedded-and-bare-metal` | Embedded Firmware, ISRs, MMIO & WCET | Rule | [`embedded-and-bare-metal/pack.json`](./embedded-and-bare-metal/pack.json) |
 | `numerical-and-dsp` | IEEE 754, FTZ/DAZ, Conditioning, Fixed-Point & DSP Stability | Rule + `numerical-audit` skill | [`numerical-and-dsp/pack.json`](./numerical-and-dsp/pack.json) |
+| `units-and-spatial` | Dimensional Units, Coordinate Frames & Spatial Geometry | Rule | [`units-and-spatial/pack.json`](./units-and-spatial/pack.json) |
 | `parsers-compilers-and-provers` | Parsers, Binary Formats, Codecs, Compilers & Provers | Rule + `translator-verify` skill | [`parsers-compilers-and-provers/pack.json`](./parsers-compilers-and-provers/pack.json) |
 | `formal-methods` | Hoare DbC, Bounded Model Checking & Protocol Specs | Rule + `model-check` skill | [`formal-methods/pack.json`](./formal-methods/pack.json) |
 | `concurrency-and-resilience` | Concurrency, Memory Ordering, Backpressure, CRDTs & Crash Safety | Rule | [`concurrency-and-resilience/pack.json`](./concurrency-and-resilience/pack.json) |
@@ -36,4 +44,4 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 
 1. Create `templates/domains/<pack-id>/` with `pack.json`, `rules/<pack-id>.md`, and optional `skills/<skill-name>/SKILL.md`.
 2. Include `indexEntries` in `pack.json` (using paths relative to `.agents/INDEX.md`, e.g., `./rules/<id>.md` and `./skills/<name>/SKILL.md`) so installation registers cleanly without inflating root `AGENTS.md`.
-3. Register the pack in the root [`manifest.json`](../../manifest.json) under `"domains"`.
+3. Register the pack in the root [`manifest.json`](../../manifest.json) under `"domains"`, and validate it against [`pack.schema.json`](../../pack.schema.json) via `python interlinked.py validate-pack --pack templates/domains/<pack-id>/pack.json`.

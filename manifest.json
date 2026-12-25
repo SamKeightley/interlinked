@@ -1,13 +1,14 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "12.0.0",
+  "version": "13.0.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
-  "description": "Universal, agent-driven project bootstrap kit with deterministic Python assembly (interlinked.py), Mode 3 non-destructive lockfile upgrades, Hub-and-Spoke AGENTS.md + .agents/INDEX.md, Dual-Sympathy agent-legible code laws, Mechanical Sympathy, scale-invariant agent orchestration, convergent security/formal/numerical/systems assurance, 7 thin agent shims, 10 language/compute packs, 18 orthogonal domain packs, 9 presets, and an empirical evals/ benchmark harness.",
+  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: deterministic interlinked.py engine (apply, check, upgrade Mode 3, --stealth Mode 4, declarative .agents/fitness.json verify, temporal cochange radar, validate-pack, extends org overlays, and read-only MCP stdio server), 29 core items, 7 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, Ring 2 pack.schema.json, and empirical evals/ benchmark harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "assemblerScript": "interlinked.py",
   "lockfile": ".agents/interlinked.lock.json",
+  "packSchema": "pack.schema.json",
   "core": [
     {
       "id": "agents-root",
@@ -22,6 +23,13 @@
       "target": ".agents/INDEX.md",
       "required": true,
       "purpose": "Expandable on-demand catalog of all installed core rules, skills, language packs, and domain packs—preventing root AGENTS.md bloat."
+    },
+    {
+      "id": "agents-fitness",
+      "source": "templates/core/.agents/fitness.json",
+      "target": ".agents/fitness.json",
+      "required": true,
+      "purpose": "Zero-token declarative fitness runner config (directory import DAGs, path-scoped banned-token kill-lists, file-size budgets, and ledger SHA checks via interlinked.py verify)."
     },
     {
       "id": "rule-engineering",
@@ -77,7 +85,14 @@
       "source": "templates/core/.agents/skills/spec-feature/SKILL.md",
       "target": ".agents/skills/spec-feature/SKILL.md",
       "required": true,
-      "purpose": "Lean 1-page requirements and Given/When/Then acceptance spec discovery before ambiguous or Tier 3 features."
+      "purpose": "Lean 1-page requirements, Given/When/Then acceptance spec, and Walking-Skeleton vertical slice discovery before ambiguous or Tier 3 features."
+    },
+    {
+      "id": "skill-threat-model",
+      "source": "templates/core/.agents/skills/threat-model/SKILL.md",
+      "target": ".agents/skills/threat-model/SKILL.md",
+      "required": true,
+      "purpose": "Shift-left STRIDE/LINDDUN and Attack-Tree threat modeling across trust boundaries, authz/tenant isolation, key lifecycles, and prompt-injection/Lethal Trifecta surfaces."
     },
     {
       "id": "skill-agent-orchestration",
@@ -186,6 +201,14 @@
       "required": false,
       "default": true,
       "purpose": "Lightweight ADR template referenced by the record-decision skill."
+    },
+    {
+      "id": "doc-tombstones",
+      "source": "templates/core/docs/decisions/TOMBSTONES.md",
+      "target": "docs/decisions/TOMBSTONES.md",
+      "required": false,
+      "default": true,
+      "purpose": "Counterfactual Failure Memory (Tombstone Ledger) recording ruled-out designs/optimizations and concrete failure evidence so agents never repeat dead ends."
     },
     {
       "id": "github-pr-template",
@@ -346,6 +369,44 @@
         "flyway.conf",
         "alembic.ini"
       ]
+    },
+    {
+      "id": "shell-and-automation",
+      "name": "Shell, PowerShell, Make/Just & GitHub Actions",
+      "manifest": "templates/stacks/shell-and-automation/pack.json",
+      "detectFiles": [
+        "Makefile",
+        "justfile",
+        "*.sh",
+        "*.ps1",
+        ".github/workflows/*.yml"
+      ]
+    },
+    {
+      "id": "swift-apple",
+      "name": "Swift / Apple Platforms",
+      "manifest": "templates/stacks/swift-apple/pack.json",
+      "detectFiles": [
+        "Package.swift",
+        "*.xcodeproj",
+        "*.xcworkspace"
+      ]
+    },
+    {
+      "id": "dart-flutter",
+      "name": "Dart / Flutter",
+      "manifest": "templates/stacks/dart-flutter/pack.json",
+      "detectFiles": [
+        "pubspec.yaml"
+      ]
+    },
+    {
+      "id": "elixir-beam",
+      "name": "Elixir / BEAM (OTP)",
+      "manifest": "templates/stacks/elixir-beam/pack.json",
+      "detectFiles": [
+        "mix.exs"
+      ]
     }
   ],
   "packsDirectory": "templates/stacks",
@@ -439,6 +500,46 @@
       "id": "data-and-storage",
       "name": "Storage Engines, Transaction Isolation & Query Engineering",
       "manifest": "templates/domains/data-and-storage/pack.json"
+    },
+    {
+      "id": "cloud-iac-and-finops",
+      "name": "Cloud Infrastructure-as-Code, Kubernetes & FinOps",
+      "manifest": "templates/domains/cloud-iac-and-finops/pack.json"
+    },
+    {
+      "id": "data-pipelines-and-analytics",
+      "name": "Data Pipelines, Streaming ETL & Columnar Analytics",
+      "manifest": "templates/domains/data-pipelines-and-analytics/pack.json"
+    },
+    {
+      "id": "embedded-and-bare-metal",
+      "name": "Embedded Systems, Bare-Metal Firmware & ISRs",
+      "manifest": "templates/domains/embedded-and-bare-metal/pack.json"
+    },
+    {
+      "id": "mobile-and-client",
+      "name": "Mobile & Offline-First Client Engineering",
+      "manifest": "templates/domains/mobile-and-client/pack.json"
+    },
+    {
+      "id": "library-and-sdk-craft",
+      "name": "Public Library, Crate, Package & SDK Craft",
+      "manifest": "templates/domains/library-and-sdk-craft/pack.json"
+    },
+    {
+      "id": "privacy-and-compliance",
+      "name": "Privacy, PII Minimization, Erasure & Compliance Audits",
+      "manifest": "templates/domains/privacy-and-compliance/pack.json"
+    },
+    {
+      "id": "domain-driven-design",
+      "name": "Strategic & Tactical Domain-Driven Design (DDD)",
+      "manifest": "templates/domains/domain-driven-design/pack.json"
+    },
+    {
+      "id": "units-and-spatial",
+      "name": "Dimensional Units, Coordinate Frames & Spatial Geometry",
+      "manifest": "templates/domains/units-and-spatial/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",
@@ -520,6 +621,37 @@
       "domains": [
         "numerical-and-dsp",
         "systems-and-hardware",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "cloud-infra-platform": {
+      "description": "Terraform/OpenTofu/Pulumi/Kubernetes platforms, cloud FinOps, SRE operability, and privacy compliance.",
+      "domains": [
+        "cloud-iac-and-finops",
+        "devops-release",
+        "observability",
+        "privacy-and-compliance",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "mobile-app": {
+      "description": "iOS/Android/Flutter/React Native clients with process-death restoration, offline sync, and UI craft.",
+      "domains": [
+        "mobile-and-client",
+        "ui-engineering",
+        "api-design",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "embedded-firmware": {
+      "description": "Microcontrollers, RTOS/bare-metal firmware, ISR/MMIO drivers, WCET/stack budgets, and fixed-point DSP.",
+      "domains": [
+        "embedded-and-bare-metal",
+        "systems-and-hardware",
+        "numerical-and-dsp",
         "testing-architecture",
         "architecture-health"
       ]

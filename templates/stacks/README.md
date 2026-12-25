@@ -2,7 +2,7 @@
 
 Stack packs extend the stack-agnostic core with language-, framework-, or platform-specific deterministic assurance gates, kill-lists, and fuzz/PBT standards.
 
-## Included Packs (10 Packs)
+## Included Packs (14 Packs)
 
 | Pack ID | Language / Compute Stack | Auto-Detect Markers | Manifest |
 | :--- | :--- | :--- | :--- |
@@ -16,6 +16,10 @@ Stack packs extend the stack-agnostic core with language-, framework-, or platfo
 | `csharp-dotnet` | C# / .NET | `*.csproj`, `*.sln`, `*.slnx`, `Directory.Build.props` | [`csharp-dotnet/pack.json`](./csharp-dotnet/pack.json) |
 | `java-kotlin-jvm` | Java / Kotlin (JVM) | `pom.xml`, `build.gradle`, `build.gradle.kts`, `settings.gradle.kts` | [`java-kotlin-jvm/pack.json`](./java-kotlin-jvm/pack.json) |
 | `sql` | SQL (PostgreSQL / SQLite) | `*.sql`, `sqlc.yaml`, `sqitch.plan`, `flyway.conf`, `alembic.ini` | [`sql/pack.json`](./sql/pack.json) |
+| `shell-and-automation` | Shell, PowerShell, Make/Just & GitHub Actions | `Makefile`, `justfile`, `*.sh`, `*.ps1`, `.github/workflows/*.yml` | [`shell-and-automation/pack.json`](./shell-and-automation/pack.json) |
+| `swift-apple` | Swift / Apple Platforms | `Package.swift`, `*.xcodeproj`, `*.xcworkspace` | [`swift-apple/pack.json`](./swift-apple/pack.json) |
+| `dart-flutter` | Dart / Flutter | `pubspec.yaml` | [`dart-flutter/pack.json`](./dart-flutter/pack.json) |
+| `elixir-beam` | Elixir / BEAM (OTP) | `mix.exs` | [`elixir-beam/pack.json`](./elixir-beam/pack.json) |
 
 ## How a Pack Is Structured
 
@@ -44,4 +48,4 @@ templates/stacks/<pack-id>/
 }
 ```
 
-3. Keep pack rules focused strictly on **stack-specific** deterministic gates, language footguns, and verification tools—never repeat universal rules from `templates/core/.agents/rules/`.
+3. Keep pack rules focused strictly on **stack-specific** deterministic gates, language footguns, and verification tools—never repeat universal rules from `templates/core/.agents/rules/`. Validate Ring 1 & Ring 2 packs against [`pack.schema.json`](../../pack.schema.json) via `python interlinked.py validate-pack --pack templates/stacks/<pack-id>/pack.json`.

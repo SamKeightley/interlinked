@@ -17,6 +17,8 @@ You are bootstrapping or expanding a **target repository** using templates from 
   1. Acquire the latest (or pinned tag/SHA) `interlinked` into OS temp (`$TMPDIR` / `$env:TEMP`).
   2. Preview with `python <tmp>/interlinked.py upgrade --target . --dry-run`, confirm with the user, then run `python <tmp>/interlinked.py upgrade --target .`.
   3. Unmodified spoke files update cleanly; locally customized spoke files are reported as `SKIP (customized)`; `.agents/INDEX.md` and `.agents/interlinked.lock.json` refresh automatically, followed by `check`. Remove `<tmp>`.
+- **Mode 4 — Stealth / External-Repo Mode (`--stealth` via `.git/info/exclude`):** Working on an external OSS or enterprise repository where agent files cannot be committed → run `python <tmp>/interlinked.py apply --vars <os-tmp>/vars.json --target <target-repo> --stealth`. All installed files are routed into local-only `.git/info/exclude` (never modifying `.gitignore`), keeping `git status` 100% clean.
+- **Zero-Write Read-Only Mode (`interlinked.py mcp`):** On strictly read-only codebases, run `python <tmp>/interlinked.py mcp --target <target-repo>` as a stdio MCP server exposing `list_packs`, `read_rule`, `read_skill`, `run_check`, and `run_cochange` with zero disk writes.
 
 ---
 
@@ -75,8 +77,8 @@ Before asking the user anything, inspect the **target repository** (read-only) t
 Once approved, write the planned files into the **target repository**:
 
 - **Preferred Fast Path (Python 3 available — cuts ~85–90% of token burn & latency):**
-  1. Emit a compact `vars.json` in OS temp containing `"preset"`, `"packs"`, `"domains"`, `"shims"`, `"emitGlobShims"` (`true` if the user wants zero-hop conditional `.cursor/rules/*.mdc`, `.claude/rules/*.md`, or `.github/instructions/*.instructions.md` pointers), `"skipPaths"`, and `"placeholders"` (applying the **Non-Discoverable Filter** below).
-  2. Run `python <os-tmp>/interlinked/interlinked.py apply --vars <os-tmp>/vars.json --target <target-repo>` (add `--force` only if the user explicitly approved replacing an existing `AGENTS.md`). This deterministically copies all core/pack/shim files with exact LF endings, registers `.agents/INDEX.md`, merges `.gitignore`, writes `.agents/interlinked.lock.json` (enabling future **Mode 3** upgrades), and runs `check` in `<50 ms`.
+  1. Emit a compact `vars.json` in OS temp containing `"preset"`, `"packs"`, `"domains"`, `"shims"`, `"emitGlobShims"` (`true` if the user wants zero-hop conditional `.cursor/rules/*.mdc`, `.claude/rules/*.md`, or `.github/instructions/*.instructions.md` pointers), optional `"extends": "<org-overlay-dir>"` (for two-layer private organization overlays), optional `"stealth": true` (Mode 4), `"skipPaths"`, and `"placeholders"` (applying the **Non-Discoverable Filter** below).
+  2. Run `python <os-tmp>/interlinked/interlinked.py apply --vars <os-tmp>/vars.json --target <target-repo>` (add `--force` only if the user explicitly approved replacing an existing `AGENTS.md`, or `--stealth` for Mode 4). This deterministically copies all core/pack/shim files (including `.agents/fitness.json` and `docs/decisions/TOMBSTONES.md`) with exact LF endings, registers `.agents/INDEX.md`, merges `.gitignore` (or `.git/info/exclude` in stealth mode), writes `.agents/interlinked.lock.json`, and runs `check` in `<50 ms`.
   3. Add any approved sharded local `AGENTS.md` files (10–25 lines) and `.cursorignore`, then prune any irrelevant rows in root `AGENTS.md`.
 - **Fallback Pure-Agent Path (if Python 3 is unavailable):** Follow steps 1–8 below manually:
 
@@ -100,7 +102,7 @@ Once approved, write the planned files into the **target repository**:
 
 ## Phase 5: Verify & Hand Off
 
-Before finishing, run these checks on the **target repository** (run `python <os-tmp>/interlinked/interlinked.py check --target <target-repo>` when Python 3 is available, or verify manually):
+Before finishing, run these checks on the **target repository** (run `python <os-tmp>/interlinked/interlinked.py verify --target <target-repo>` when Python 3 is available—running both `check` and `.agents/fitness.json` declarative rules—or verify manually; use `cochange` during Tier 2/3 planning and `validate-pack` when authoring Ring 2 custom packs):
 
 1. **Zero leftover placeholders:** Search created/updated files for `\{\{[A-Z0-9_]+\}\}` *(strict uppercase token regex avoids false positives on language template syntax like Go `{{.ImportPath}}`)* and resolve any remaining tokens.
 2. **Valid internal links, `INDEX.md`, & line endings:** Confirm every relative path in `AGENTS.md`, sharded `AGENTS.md` files, `.agents/INDEX.md`, `docs/`, `.agents/rules/`, and `.agents/skills/` resolves on disk (with exact filename casing), every installed pack is listed in `.agents/INDEX.md`, and created files honor the repo's line-ending policy (`LF` vs `CRLF`).

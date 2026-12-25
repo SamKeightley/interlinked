@@ -24,7 +24,9 @@ jobs:
           manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
           example_pack = json.loads((root / "templates/stacks/_example-pack/pack.json").read_text(encoding="utf-8"))
           defaults = json.loads((root / "defaults.example.json").read_text(encoding="utf-8"))
-          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']}) & defaults.example.json")
+          json.loads((root / "pack.schema.json").read_text(encoding="utf-8"))
+          json.loads((root / "templates/core/.agents/fitness.json").read_text(encoding="utf-8"))
+          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']}), pack.schema.json, fitness.json & defaults.example.json")
 
           shim_ids = {s["id"] for s in manifest.get("shims", [])}
           domain_ids = {d["id"] for d in manifest.get("domains", [])}
@@ -157,7 +159,17 @@ jobs:
           print(f"Internal links & thin shims OK ({len(md_files)} markdown files checked)")
           PY
 
-      - name: Run interlinked.py unit tests & eval harness validation
+      - name: Run Ring 1 validate-pack sweep, interlinked.py unit tests & eval harness validation
         run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess, sys
+          m = json.loads(pathlib.Path("manifest.json").read_text(encoding="utf-8"))
+          packs = [p["manifest"] for p in m["packs"]] + [d["manifest"] for d in m["domains"]]
+          for p in packs:
+              res = subprocess.run([sys.executable, "interlinked.py", "validate-pack", "--pack", p], capture_output=True, text=True)
+              if res.returncode != 0:
+                  sys.exit(f"validate-pack failed for {p}:\n{res.stdout}\n{res.stderr}")
+          print(f"validate-pack OK ({len(packs)} Ring 1 packs validated)")
+          PY
           python3 -m unittest discover -s tests -v
           python3 evals/run_eval.py --validate

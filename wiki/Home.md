@@ -1,6 +1,6 @@
 # <img src="../assets/interlinked-logo.jpg" width="32" height="32" align="top" alt="interlinked logo" /> Engineering Wiki — `interlinked`
 
-> *Within cells interlinked* — the theoretical foundations, empirical research, and operational playbooks behind `interlinked` (`v12.0.0`).
+> *Within cells interlinked* — the 12 First-Principles Laws, empirical research, and operational playbooks behind `interlinked` (`v13.0.0`).
 
 ![Hub-and-Spoke Agent Context Architecture](./assets/hub-and-spoke-architecture.svg)
 
@@ -10,6 +10,7 @@ Choose the page that matches your immediate question:
 
 | Page | Focus & Core Theories | Primary Audience |
 | :--- | :--- | :--- |
+| **[00. The 12 First-Principles Laws](./00-first-principles-laws.md)** | Shannon Rate-Distortion, Ashby Requisite Variety, Curry-Howard/Typestate, Rice's Theorem, Metamorphic Oracles, Lehman Entropy, Kalman Loops, Gunther USL, Little's Law, Promise Theory, Parnas Volatility, & Bayesian Bisection. | Engineers & architects |
 | **[01. Context Engineering & Hub-and-Spoke](./01-context-engineering-and-hub-and-spoke.md)** | ETH Zurich `AGENTS.md` findings, context rot, Non-Discoverable Filter, `.agents/INDEX.md`, Rule Graduation, & session handoffs. | Anyone configuring AI agents |
 | **[02. Dual-Sympathy Code & Architecture](./02-dual-sympathy-and-software-architecture.md)** | The 7 Laws of Agent-Legible Code, Ousterhout Deep Modules, Parnas/Connascence file splitting, Pattern Selection Matrix, Build-vs-Buy, & Day-1 Ratchets. | Architects & lead engineers |
 | **[03. Convergent Assurance, Testing & Orchestration](./03-convergent-assurance-and-testing.md)** | Killing the Infinite Audit Paradox, OWASP ASVS 5.0 / NIST SSDF, Mutation TDD, Scale-Invariant Agent Orchestration, & 4 Frontier Patterns. | Security, QA & multi-agent workflows |
@@ -20,7 +21,7 @@ Choose the page that matches your immediate question:
 ## Related Reference Docs
 
 - **[Project README](../README.md)** — Quickstart prompts, prerequisites, expected output, and pack catalog.
-- **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Full bootstrap (Mode 1), Day-N incremental pack install (Mode 2), and non-destructive upgrade (Mode 3) via [`interlinked.py`](../interlinked.py).
-- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 26 core items, 7 shims, 10 language/compute packs, 18 domain packs, 9 presets, and [`defaults.example.json`](../defaults.example.json).
+- **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Full bootstrap (Mode 1), Day-N Add Pack (Mode 2), Non-Destructive Upgrade (Mode 3), Stealth Mode via `.git/info/exclude` (Mode 4), & read-only MCP via [`interlinked.py`](../interlinked.py).
+- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 29 core items, 7 shims, 14 stacks, 26 domains, 12 presets, [`pack.schema.json`](../pack.schema.json), and [`defaults.example.json`](../defaults.example.json).
 - **[Empirical Evaluation Harness (`evals/`)](../evals/README.md)** — Reproducible 3-arm A/B/C benchmark comparing bare repos, auto `/init`, and `interlinked`.
 - **[Language & Compute Packs](../templates/stacks/README.md)** · **[Domain Packs](../templates/domains/README.md)** — How to author and register new modular packs.
