@@ -1,0 +1,25 @@
+{
+  "id": "typescript-node",
+  "name": "TypeScript / Node",
+  "description": "High-assurance TypeScript/Node conventions: strict compiler checks, runtime boundary schemas, prototype/XSS/injection kill-list, and fast-check PBT guidance.",
+  "detectFiles": [
+    "tsconfig.json",
+    "package.json"
+  ],
+  "recommendedCommands": {
+    "singleTest": "pnpm vitest run <path/to/file.test.ts> -t \"<name>\"",
+    "fullTest": "pnpm test",
+    "typecheck": "pnpm tsc --noEmit",
+    "lint": "pnpm lint",
+    "securityGate": "pnpm audit --audit-level=high"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/typescript-node/rules/typescript-node.md",
+      "target": ".agents/rules/typescript-node.md"
+    }
+  ],
+  "agentsRoutingEntries": [
+    "- [`typescript-node.md`](./.agents/rules/typescript-node.md) — TypeScript/Node strict typecheck, boundary schemas, security kill-list, and PBT standards."
+  ]
+}

@@ -1,11 +1,13 @@
 ---
-description: Security hygiene, secrets handling, input boundary validation, and destructive operation gates.
+description: Secure-by-default coding standards aligned with OWASP ASVS 5.0, NIST SSDF, and CWE Top 25—enforcing boundary parsing, deny-by-default auth, resource bounds, and secrets hygiene.
 ---
 
 # Security & Safety Standards
 
-- **Zero secrets in source or logs:** Never hardcode API keys, tokens, passwords, or private keys in code, tests, docs, or commit messages. Never print secret values in terminal output.
-- **Respect `.env` and ignore files:** Keep local secrets in ignored environment files (e.g., `.env.local`) and document required variable names—without values—in an example file (e.g., `.env.example`).
-- **Validate untrusted boundaries:** Treat user input, external API payloads, file paths, and environment data as untrusted. Guard against injection, path traversal, and unsafe deserialization.
-- **Least privilege by default:** Request the narrowest IAM scopes, file permissions, and CORS/network allowances needed for the feature.
-- **Gate irreversible actions:** Require explicit user confirmation before destructive database operations, production deployments, deleting user/production data, or altering authentication/authorization boundaries.
+- **Parse, don't validate at boundaries:** Convert all untrusted input (HTTP, IPC, CLI, files, env) into narrow, validated domain types at the ingestion boundary using strict allowlists (type, length, range, format).
+- **Centralized, deny-by-default authorization:** Enforce authentication and object/action authorization server-side in centralized components (`CWE-862/863`); never rely on UI hiding or caller discipline.
+- **Explicit resource bounds:** Bound every loop, buffer/payload size, upload size, concurrency pool, retry count, and network/DB timeout to prevent DoS, OOM, and hangs.
+- **Structured interfaces only (zero string assembly):** Use parameterized queries/ORMs (`CWE-89`), argv arrays instead of shell strings (`CWE-78`), canonicalized paths verified inside an allowed root (`CWE-22`), context-aware output encoding (`CWE-79`), and never deserialize untrusted data with unsafe native formats (`CWE-502`).
+- **Fail closed:** On auth, crypto, permission, or parse failure, deny access and propagate an explicit error—never fall back to permissive defaults.
+- **Zero secrets in source or logs:** Keep secrets in gitignored env/secret managers (document only variable names in `.env.example`); never print secret values to logs or terminal output.
+- **Gate irreversible actions:** Require explicit user approval before destructive DB/data operations, production deploys, or altering authentication/authorization boundaries.

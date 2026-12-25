@@ -1,6 +1,16 @@
 # Stack Packs (Modular Overlays)
 
-Stack packs extend the stack-agnostic core with language-, framework-, or platform-specific rules, skills, and detection hints (for example: `typescript-node`, `python`, `cloudflare-workers`, `go`).
+Stack packs extend the stack-agnostic core with language-, framework-, or platform-specific deterministic assurance gates, kill-lists, and fuzz/PBT standards.
+
+## Included Packs
+
+| Pack ID | Language / Stack | Auto-Detect Markers | Manifest |
+| :--- | :--- | :--- | :--- |
+| `rust` | Rust | `Cargo.toml` | [`rust/pack.json`](./rust/pack.json) |
+| `typescript-node` | TypeScript / Node | `tsconfig.json`, `package.json` | [`typescript-node/pack.json`](./typescript-node/pack.json) |
+| `python` | Python | `pyproject.toml`, `requirements.txt` | [`python/pack.json`](./python/pack.json) |
+| `go` | Go | `go.mod` | [`go/pack.json`](./go/pack.json) |
+| `c-cpp` | C / C++ | `CMakeLists.txt`, `meson.build`, `compile_commands.json` | [`c-cpp/pack.json`](./c-cpp/pack.json) |
 
 ## How a Pack Is Structured
 
@@ -8,9 +18,9 @@ Create a directory under `templates/stacks/<pack-id>/` following [`_example-pack
 
 ```text
 templates/stacks/<pack-id>/
-├── pack.json                  # Pack metadata, detection hints, and file mappings
+├── pack.json                  # Pack metadata, detection hints, commands, & file mappings
 ├── rules/
-│   └── <pack-id>.md           # Concise stack-specific conventions (no generic filler)
+│   └── <pack-id>.md           # Concise stack-specific assurance standards (no generic filler)
 └── skills/                    # Optional stack-specific workflows
     └── <skill-name>/SKILL.md
 ```
@@ -22,11 +32,11 @@ templates/stacks/<pack-id>/
 
 ```json
 {
-  "id": "typescript-node",
-  "name": "TypeScript / Node",
-  "manifest": "templates/stacks/typescript-node/pack.json",
-  "detectFiles": ["package.json", "tsconfig.json"]
+  "id": "my-stack",
+  "name": "My Stack",
+  "manifest": "templates/stacks/my-stack/pack.json",
+  "detectFiles": ["my-stack.config.json"]
 }
 ```
 
-3. Keep pack rules focused strictly on **stack-specific** pitfalls, tooling conventions, and verification steps—never repeat rules that already live in `templates/core/.agents/rules/`.
+3. Keep pack rules focused strictly on **stack-specific** deterministic gates, language footguns, and verification tools—never repeat universal rules from `templates/core/.agents/rules/`.

@@ -45,13 +45,15 @@
 
 ## Context Routing (Load On Demand)
 
-- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, tooling > prose) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (secrets, boundaries)
+- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, tooling > prose) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (ASVS/CWE defaults)
 - **Skills (`.agents/skills/`):**
   - [`orient-codebase`](./.agents/skills/orient-codebase/SKILL.md) — Fast cold-start orientation & handoff pickup.
   - [`plan-and-verify`](./.agents/skills/plan-and-verify/SKILL.md) — Planning & verification for Tier 2/3 work.
   - [`systematic-debug`](./.agents/skills/systematic-debug/SKILL.md) — 4-phase root-cause debugging.
+  - [`convergent-audit`](./.agents/skills/convergent-audit/SKILL.md) — Bounded security & fault audit with retraction pass & sign-off.
+  - [`performance-audit`](./.agents/skills/performance-audit/SKILL.md) — Measure-first bottleneck & complexity optimization.
   - [`compound-and-prune`](./.agents/skills/compound-and-prune/SKILL.md) — Capture landmines, graduate rules to tooling, prune bloat.
   - [`audit-context`](./.agents/skills/audit-context/SKILL.md) — Verify commands, links, examples, and <=100-line budget.
   - [`session-handoff`](./.agents/skills/session-handoff/SKILL.md) — Write crisp `.agents/handoff.md` before switching sessions/tools.
   - [`record-decision`](./.agents/skills/record-decision/SKILL.md) — Log ADRs under `docs/decisions/`.
-- **Docs:** [`docs/architecture.md`](./docs/architecture.md) · [`docs/decisions/`](./docs/decisions/0000-template.md)
+- **Docs:** [`docs/architecture.md`](./docs/architecture.md) · [`docs/assurance-ledger.md`](./docs/assurance-ledger.md) · [`docs/decisions/`](./docs/decisions/0000-template.md)

@@ -1,0 +1,21 @@
+---
+description: High-assurance Go standards covering go vet, staticcheck, -race testing, govulncheck, goroutine/timeout/error safety, and native Go fuzzing.
+---
+
+# Go Assurance Standards
+
+## Deterministic Gates (Run Before Semantic Audit)
+- **Static Analysis:** `go vet ./...` and `staticcheck ./...` (or `golangci-lint run`).
+- **Concurrency & Tests:** Always include `-race`: `go test -race -v -run <TestName> ./<pkg>` for fast iteration, then `go test -race ./...`.
+- **Supply Chain:** `govulncheck ./...` (reachability-aware vulnerability check).
+
+## Go Kill-List
+- **Zero ignored errors:** Never discard returned `error` values silently (including `Close()` on writable files/responses); wrap with context (`fmt.Errorf("...: %w", err)`).
+- **Mandatory timeouts & context propagation:** Never use `http.DefaultClient` or `http.ListenAndServe` without explicit timeouts (`ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`) and `context.Context` deadlines.
+- **Goroutine & channel lifecycle safety:** Every spawned goroutine must have a clear exit path tied to `ctx.Done()` or a closed channel to prevent goroutine leaks. Guard all shared map/struct mutations with synchronization (verified under `-race`).
+- **Bounded readers & resource cleanup:** Wrap untrusted HTTP/network bodies with `io.LimitReader` / `http.MaxBytesReader`. Never place `defer` inside unbounded loops.
+- **Injection & template safety:** Use `html/template` (never `text/template`) for HTML output, parameterized SQL queries, `filepath.Clean` + root containment checks (`filepath.Rel` / `os.Root` in Go 1.24+) for untrusted paths, and `crypto/rand` (never `math/rand`) for security tokens.
+
+## Verification & Efficiency
+- **Native Fuzzing:** Add `FuzzXxx(f *testing.F)` targets (`go test -fuzz=...`) for every custom parser, decoder, or protocol handler.
+- **Measure before optimizing:** Use `go test -bench=. -benchmem` and `pprof` before optimizing allocations; fix contention, unbounded slice growth, and N+1 network/DB calls first.

@@ -1,0 +1,25 @@
+{
+  "id": "python",
+  "name": "Python",
+  "description": "High-assurance Python conventions: Ruff (including Bandit S rules), Pyright/Mypy strict typing, pip-audit, unsafe deserialization/injection kill-list, and Hypothesis PBT.",
+  "detectFiles": [
+    "pyproject.toml",
+    "requirements.txt"
+  ],
+  "recommendedCommands": {
+    "singleTest": "pytest <path/to/test_file.py> -k \"<test_name>\" -v",
+    "fullTest": "pytest",
+    "lint": "ruff check . && ruff format --check .",
+    "typecheck": "pyright",
+    "securityGate": "ruff check --select S . && pip-audit"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/python/rules/python.md",
+      "target": ".agents/rules/python.md"
+    }
+  ],
+  "agentsRoutingEntries": [
+    "- [`python.md`](./.agents/rules/python.md) — Python Ruff/Pyright/pip-audit gates, unsafe deserialization/shell kill-list, and Hypothesis PBT standards."
+  ]
+}

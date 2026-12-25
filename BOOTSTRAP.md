@@ -52,8 +52,10 @@ Once approved, write the planned files into the **target repository**:
 2. **Copy & render core files** from `templates/core/` to their `target` paths in `manifest.json`.
 3. **Copy selected shims** from `templates/shims/` to their `target` paths. (Use the pointer files as-is—do **not** use OS symlinks, which break on Windows without symlink privileges.)
 4. **Apply selected stack packs** (if any):
-   - Copy pack rules/skills into `.agents/rules/` and `.agents/skills/`.
-   - Add a 1-line link in `AGENTS.md`'s Context Routing section rather than pasting full rules into root `AGENTS.md`.
+   - Read each selected pack's `pack.json` from `manifest.json` (`packs`).
+   - Copy its `files` into `.agents/rules/` (and `.agents/skills/` if present).
+   - Add its `agentsRoutingEntries` as a concise link in `AGENTS.md`'s Context Routing section—never paste full stack rules into root `AGENTS.md`.
+   - Use the pack's `recommendedCommands` as reference patterns if the target repo does not yet define a single-test or lint/security command.
 5. **Shard complex subdirectories (optional):** If the repo is a monorepo or has tricky isolated subsystems (e.g., `db/migrations/`, `infra/`), create minimal local `AGENTS.md` files (10–25 lines) inside those folders for local-only commands/invariants instead of inflating the root file.
 6. **Replace all `{{PLACEHOLDERS}}`:**
    - Fill every placeholder with verified facts from the target repo or user answers.

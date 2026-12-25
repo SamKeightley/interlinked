@@ -1,0 +1,25 @@
+{
+  "id": "rust",
+  "name": "Rust",
+  "description": "High-assurance Rust conventions: Clippy/Miri/cargo-audit deterministic gates, unsafe invariants, panic-free production paths, and proptest/cargo-fuzz guidance.",
+  "detectFiles": [
+    "Cargo.toml"
+  ],
+  "recommendedCommands": {
+    "singleTest": "cargo test <test_name> -- --nocapture",
+    "fullTest": "cargo test --all-targets",
+    "lint": "cargo clippy --all-targets --all-features -- -D warnings",
+    "formatCheck": "cargo fmt --all -- --check",
+    "securityGate": "cargo audit && cargo deny check",
+    "ubGate": "cargo +nightly miri test"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/rust/rules/rust.md",
+      "target": ".agents/rules/rust.md"
+    }
+  ],
+  "agentsRoutingEntries": [
+    "- [`rust.md`](./.agents/rules/rust.md) — Rust deterministic gates (Clippy, Miri, cargo-audit), unsafe/panic kill-list, and fuzz/PBT standards."
+  ]
+}

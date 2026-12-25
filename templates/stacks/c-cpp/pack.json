@@ -1,0 +1,25 @@
+{
+  "id": "c-cpp",
+  "name": "C / C++",
+  "description": "High-assurance C/C++ conventions: strict warnings-as-errors, clang-tidy, ASan/UBSan/TSan sanitizers, MISRA/CERT memory-safety kill-list, compiler hardening, and libFuzzer.",
+  "detectFiles": [
+    "CMakeLists.txt",
+    "meson.build",
+    "compile_commands.json"
+  ],
+  "recommendedCommands": {
+    "buildStrict": "cmake --build build -- -Wall -Wextra -Werror",
+    "lint": "clang-tidy -p build <file>",
+    "sanitizerTests": "ctest --test-dir build-asan --output-on-failure",
+    "hardeningFlags": "-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -Wl,-z,relro,-z,now"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/c-cpp/rules/c-cpp.md",
+      "target": ".agents/rules/c-cpp.md"
+    }
+  ],
+  "agentsRoutingEntries": [
+    "- [`c-cpp.md`](./.agents/rules/c-cpp.md) — C/C++ strict warnings, clang-tidy, ASan/UBSan/TSan gates, memory-safety kill-list, and fuzzing standards."
+  ]
+}

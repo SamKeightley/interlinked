@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, adaptive task tiers, and self-auditing skills.",
+  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, adaptive task tiers, convergent security/fault assurance, and language stack packs.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -32,7 +32,7 @@
       "source": "templates/core/.agents/rules/security.md",
       "target": ".agents/rules/security.md",
       "required": true,
-      "purpose": "Secrets hygiene, safe defaults, input boundary validation, and destructive action gates."
+      "purpose": "OWASP ASVS 5.0 / NIST SSDF / CWE Top 25 secure coding defaults: boundary parsing, deny-by-default auth, resource bounds, and secrets hygiene."
     },
     {
       "id": "skill-orient-codebase",
@@ -54,6 +54,20 @@
       "target": ".agents/skills/systematic-debug/SKILL.md",
       "required": true,
       "purpose": "4-phase root-cause debugging (reproduce, isolate, falsifiable hypothesis with 2-cycle stop rule, minimal regression-tested fix)."
+    },
+    {
+      "id": "skill-convergent-audit",
+      "source": "templates/core/.agents/skills/convergent-audit/SKILL.md",
+      "target": ".agents/skills/convergent-audit/SKILL.md",
+      "required": true,
+      "purpose": "Bounded security & fault audit with deterministic gates, quote-first reachability, zero-findings permission, adversarial retraction pass, and objective Sign-Off Verdict."
+    },
+    {
+      "id": "skill-performance-audit",
+      "source": "templates/core/.agents/skills/performance-audit/SKILL.md",
+      "target": ".agents/skills/performance-audit/SKILL.md",
+      "required": true,
+      "purpose": "Measure-first efficiency audit targeting measured algorithmic, I/O, and memory bottlenecks while forbidding unmeasured micro-optimizations."
     },
     {
       "id": "skill-compound-and-prune",
@@ -90,6 +104,14 @@
       "required": false,
       "default": true,
       "purpose": "Concise living architecture overview for fast session onboarding."
+    },
+    {
+      "id": "doc-assurance-ledger",
+      "source": "templates/core/docs/assurance-ledger.md",
+      "target": "docs/assurance-ledger.md",
+      "required": false,
+      "default": true,
+      "purpose": "Finite threat model, attack-surface coverage matrix, accepted risks, and audit sign-off history for convergent audits."
     },
     {
       "id": "doc-adr-template",
@@ -130,7 +152,52 @@
       "notes": "Optional: Antigravity natively reads AGENTS.md; include only if using tools that strictly require GEMINI.md."
     }
   ],
-  "packs": [],
+  "packs": [
+    {
+      "id": "rust",
+      "name": "Rust",
+      "manifest": "templates/stacks/rust/pack.json",
+      "detectFiles": [
+        "Cargo.toml"
+      ]
+    },
+    {
+      "id": "typescript-node",
+      "name": "TypeScript / Node",
+      "manifest": "templates/stacks/typescript-node/pack.json",
+      "detectFiles": [
+        "tsconfig.json",
+        "package.json"
+      ]
+    },
+    {
+      "id": "python",
+      "name": "Python",
+      "manifest": "templates/stacks/python/pack.json",
+      "detectFiles": [
+        "pyproject.toml",
+        "requirements.txt"
+      ]
+    },
+    {
+      "id": "go",
+      "name": "Go",
+      "manifest": "templates/stacks/go/pack.json",
+      "detectFiles": [
+        "go.mod"
+      ]
+    },
+    {
+      "id": "c-cpp",
+      "name": "C / C++",
+      "manifest": "templates/stacks/c-cpp/pack.json",
+      "detectFiles": [
+        "CMakeLists.txt",
+        "meson.build",
+        "compile_commands.json"
+      ]
+    }
+  ],
   "packsDirectory": "templates/stacks",
   "gitignoreRecommended": [
     ".agents/handoff.md"

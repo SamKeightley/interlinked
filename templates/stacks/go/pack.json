@@ -1,0 +1,24 @@
+{
+  "id": "go",
+  "name": "Go",
+  "description": "High-assurance Go conventions: go vet, staticcheck, race detector, govulncheck, concurrency/timeout kill-list, and native go test -fuzz.",
+  "detectFiles": [
+    "go.mod"
+  ],
+  "recommendedCommands": {
+    "singleTest": "go test -race -v -run <TestName> ./<pkg>",
+    "fullTest": "go test -race ./...",
+    "lint": "go vet ./... && staticcheck ./...",
+    "securityGate": "govulncheck ./...",
+    "fuzz": "go test -fuzz=<FuzzName> -fuzztime=30s ./<pkg>"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/go/rules/go.md",
+      "target": ".agents/rules/go.md"
+    }
+  ],
+  "agentsRoutingEntries": [
+    "- [`go.md`](./.agents/rules/go.md) — Go vet/staticcheck/race/govulncheck gates, concurrency & timeout kill-list, and native fuzzing standards."
+  ]
+}
