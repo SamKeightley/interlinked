@@ -70,6 +70,13 @@
       "purpose": "Lean 1-page requirements and Given/When/Then acceptance spec discovery before ambiguous or Tier 3 features."
     },
     {
+      "id": "skill-agent-orchestration",
+      "source": "templates/core/.agents/skills/agent-orchestration/SKILL.md",
+      "target": ".agents/skills/agent-orchestration/SKILL.md",
+      "required": true,
+      "purpose": "Scale-invariant Contract-First Fan-Out/Fan-In execution (1 or N parallel agents) and frontier patterns (clean-room blind test/impl, differential oracles, mutation hardening, seeded DST)."
+    },
+    {
       "id": "skill-plan-and-verify",
       "source": "templates/core/.agents/skills/plan-and-verify/SKILL.md",
       "target": ".agents/skills/plan-and-verify/SKILL.md",
