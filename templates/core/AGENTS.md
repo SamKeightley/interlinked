@@ -22,17 +22,17 @@
 
 | Policy | Scope |
 | :--- | :--- |
-| **Do freely** | Read code, trace callers/graphs, run local tests/linters/builds, make focused edits within scope. |
-| **Ask first** | Add/upgrade dependencies, alter public APIs or DB schemas, rename/delete shared modules, change CI/infra, or do broad refactors. |
-| **Never do** | Commit secrets/env files, run destructive resets (`reset --hard`, `DROP`, force-push) unapproved, weaken/skip checks or characterization tests, imitate quarantined legacy code, or guess past 2 failed bug hypotheses. |
+| **Do freely** | Read code, trace callers/graphs, run local tests/linters/builds, make focused edits on a feature branch. |
+| **Ask first** | Add/upgrade dependencies, alter public APIs or DB schemas, rename/delete shared modules, change CI/infra, merge PRs, or do broad refactors. |
+| **Never do** | Push directly to `main`, pass `--no-verify`, force-push shared branches, commit secrets/env files, run unapproved destructive resets (`reset --hard`, `DROP`), weaken checks/characterization tests, imitate quarantined legacy code, or guess past 2 failed bug hypotheses. |
 
 ## Task-Tier Routing
 
 | Tier | Scope | Required Rigor |
 | :--- | :--- | :--- |
-| **Tier 1** | Localized fix / 1–2 files | Edit directly, run single test + lint, report concisely. No ceremony. |
-| **Tier 2** | Multi-file feature or refactor | Brief plan + blast-radius check (`plan-and-verify` / `safe-refactor`), affected suite, fresh-context diff review. |
-| **Tier 3** | Schema, auth, infra, architecture | Explicit approval upfront, full suite, fresh-context verifier, log ADR (`record-decision`). |
+| **Tier 1** | Localized fix / 1–2 files | Edit directly, run single test + lint, atomic commit, report concisely. No ceremony. |
+| **Tier 2** | Multi-file feature or refactor | Brief plan + blast-radius check (`plan-and-verify` / `safe-refactor`), affected suite, fresh-context diff review, Draft PR. |
+| **Tier 3** | Schema, auth, infra, architecture | Explicit approval upfront, full suite, fresh-context verifier, Draft PR, log ADR (`record-decision`). |
 
 ## Canonical Examples vs. Legacy Quarantine
 
@@ -48,7 +48,7 @@
 
 ## Context Routing (Load On Demand)
 
-- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, fitness functions) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (ASVS/CWE defaults)
+- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, fitness functions) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (ASVS/CWE defaults) · [`git-workflow.md`](./.agents/rules/git-workflow.md) (atomic commits, Draft PRs)
 - **Skills (`.agents/skills/`):**
   - [`orient-codebase`](./.agents/skills/orient-codebase/SKILL.md) — Structural-first orientation (LSP/dep-graph) & handoff pickup.
   - [`plan-and-verify`](./.agents/skills/plan-and-verify/SKILL.md) — Planning, blast-radius check, & fresh-context review (Tier 2/3).
@@ -56,8 +56,9 @@
   - [`systematic-debug`](./.agents/skills/systematic-debug/SKILL.md) — 4-phase root-cause debugging.
   - [`convergent-audit`](./.agents/skills/convergent-audit/SKILL.md) — Bounded security & fault audit with retraction pass & sign-off.
   - [`performance-audit`](./.agents/skills/performance-audit/SKILL.md) — Measure-first bottleneck & complexity optimization.
+  - [`git-pr-workflow`](./.agents/skills/git-pr-workflow/SKILL.md) — Atomic Conventional Commits, PR slicing/stacking, & Draft PRs.
   - [`compound-and-prune`](./.agents/skills/compound-and-prune/SKILL.md) — Capture landmines, graduate to linters/fitness functions, prune bloat.
   - [`audit-context`](./.agents/skills/audit-context/SKILL.md) — Verify commands, links, examples, and <=100-line budget.
   - [`session-handoff`](./.agents/skills/session-handoff/SKILL.md) — Write crisp `.agents/handoff.md` before switching sessions/tools.
   - [`record-decision`](./.agents/skills/record-decision/SKILL.md) — Log ADRs under `docs/decisions/`.
-- **Docs:** [`docs/architecture.md`](./docs/architecture.md) · [`docs/assurance-ledger.md`](./docs/assurance-ledger.md) · [`docs/decisions/`](./docs/decisions/0000-template.md)
+- **Docs & GitHub:** [`docs/architecture.md`](./docs/architecture.md) · [`docs/assurance-ledger.md`](./docs/assurance-ledger.md) · [`docs/decisions/`](./docs/decisions/0000-template.md) · [`.github/pull_request_template.md`](./.github/pull_request_template.md)

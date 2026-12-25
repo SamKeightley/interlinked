@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, brownfield/monorepo mastery, convergent security/fault assurance, and language stack packs.",
+  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, brownfield/monorepo mastery, convergent security/fault assurance, Git/GitHub PR hygiene, and language stack packs.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -33,6 +33,13 @@
       "target": ".agents/rules/security.md",
       "required": true,
       "purpose": "OWASP ASVS 5.0 / NIST SSDF / CWE Top 25 secure coding defaults: boundary parsing, deny-by-default auth, resource bounds, and secrets hygiene."
+    },
+    {
+      "id": "rule-git-workflow",
+      "source": "templates/core/.agents/rules/git-workflow.md",
+      "target": ".agents/rules/git-workflow.md",
+      "required": true,
+      "purpose": "Protected main, short-lived branches and worktree isolation, atomic Conventional Commits, explicit staging, Draft PRs, and forbidden Git flags."
     },
     {
       "id": "skill-orient-codebase",
@@ -75,6 +82,13 @@
       "target": ".agents/skills/performance-audit/SKILL.md",
       "required": true,
       "purpose": "Measure-first efficiency audit targeting measured algorithmic, I/O, and memory bottlenecks while forbidding unmeasured micro-optimizations."
+    },
+    {
+      "id": "skill-git-pr-workflow",
+      "source": "templates/core/.agents/skills/git-pr-workflow/SKILL.md",
+      "target": ".agents/skills/git-pr-workflow/SKILL.md",
+      "required": true,
+      "purpose": "Split multi-concern diffs into atomic Conventional Commits, enforce 200-400 LOC PR sizing/stacking, and open reviewer-first Draft PRs via gh CLI."
     },
     {
       "id": "skill-compound-and-prune",
@@ -127,6 +141,14 @@
       "required": false,
       "default": true,
       "purpose": "Lightweight ADR template referenced by the record-decision skill."
+    },
+    {
+      "id": "github-pr-template",
+      "source": "templates/core/.github/pull_request_template.md",
+      "target": ".github/pull_request_template.md",
+      "required": false,
+      "default": true,
+      "purpose": "Reviewer-first 5-section Pull Request template matching the git-pr-workflow skill."
     }
   ],
   "shims": [
