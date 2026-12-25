@@ -2,15 +2,20 @@
 
 Stack packs extend the stack-agnostic core with language-, framework-, or platform-specific deterministic assurance gates, kill-lists, and fuzz/PBT standards.
 
-## Included Packs
+## Included Packs (10 Packs)
 
-| Pack ID | Language / Stack | Auto-Detect Markers | Manifest |
+| Pack ID | Language / Compute Stack | Auto-Detect Markers | Manifest |
 | :--- | :--- | :--- | :--- |
 | `rust` | Rust | `Cargo.toml` | [`rust/pack.json`](./rust/pack.json) |
 | `typescript-node` | TypeScript / Node | `tsconfig.json`, `package.json` | [`typescript-node/pack.json`](./typescript-node/pack.json) |
 | `python` | Python | `pyproject.toml`, `requirements.txt` | [`python/pack.json`](./python/pack.json) |
 | `go` | Go | `go.mod` | [`go/pack.json`](./go/pack.json) |
 | `c-cpp` | C / C++ | `CMakeLists.txt`, `meson.build`, `compile_commands.json` | [`c-cpp/pack.json`](./c-cpp/pack.json) |
+| `gpu-shaders` | GPU Shaders (WGSL / Slang / HLSL / CUDA / GLSL) | `*.wgsl`, `*.slang`, `*.hlsl`, `*.cu`, `*.glsl` | [`gpu-shaders/pack.json`](./gpu-shaders/pack.json) |
+| `zig` | Zig | `build.zig`, `build.zig.zon` | [`zig/pack.json`](./zig/pack.json) |
+| `csharp-dotnet` | C# / .NET | `*.csproj`, `*.sln`, `*.slnx`, `Directory.Build.props` | [`csharp-dotnet/pack.json`](./csharp-dotnet/pack.json) |
+| `java-kotlin-jvm` | Java / Kotlin (JVM) | `pom.xml`, `build.gradle`, `build.gradle.kts`, `settings.gradle.kts` | [`java-kotlin-jvm/pack.json`](./java-kotlin-jvm/pack.json) |
+| `sql` | SQL (PostgreSQL / SQLite) | `*.sql`, `sqlc.yaml`, `sqitch.plan`, `flyway.conf`, `alembic.ini` | [`sql/pack.json`](./sql/pack.json) |
 
 ## How a Pack Is Structured
 

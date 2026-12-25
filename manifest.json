@@ -1,11 +1,13 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "11.3.1",
+  "version": "12.0.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
-  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with Dual-Sympathy agent-legible code laws, Mechanical Sympathy, scale-invariant agent orchestration, convergent security/network/systems assurance, risk-stratified Git/PR hygiene, code-to-docs parity, 5 language packs, and 14 orthogonal domain packs.",
+  "description": "Universal, agent-driven project bootstrap kit with deterministic Python assembly (interlinked.py), Mode 3 non-destructive lockfile upgrades, Hub-and-Spoke AGENTS.md + .agents/INDEX.md, Dual-Sympathy agent-legible code laws, Mechanical Sympathy, scale-invariant agent orchestration, convergent security/formal/numerical/systems assurance, 7 thin agent shims, 10 language/compute packs, 18 orthogonal domain packs, 9 presets, and an empirical evals/ benchmark harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
+  "assemblerScript": "interlinked.py",
+  "lockfile": ".agents/interlinked.lock.json",
   "core": [
     {
       "id": "agents-root",
@@ -222,6 +224,27 @@
       "source": "templates/shims/GEMINI.md",
       "target": "GEMINI.md",
       "notes": "Optional: Antigravity natively reads AGENTS.md; include only if using tools that strictly require GEMINI.md."
+    },
+    {
+      "id": "windsurf",
+      "agent": "Windsurf",
+      "source": "templates/shims/.windsurfrules",
+      "target": ".windsurfrules",
+      "notes": "Thin 5-line pointer directing Windsurf to AGENTS.md and .agents/."
+    },
+    {
+      "id": "cline",
+      "agent": "Cline",
+      "source": "templates/shims/.clinerules",
+      "target": ".clinerules",
+      "notes": "Thin 5-line pointer directing Cline to AGENTS.md and .agents/."
+    },
+    {
+      "id": "aider",
+      "agent": "Aider",
+      "source": "templates/shims/CONVENTIONS.md",
+      "target": "CONVENTIONS.md",
+      "notes": "Thin 5-line pointer directing Aider (--read CONVENTIONS.md) to AGENTS.md and .agents/."
     }
   ],
   "packs": [
@@ -267,6 +290,61 @@
         "CMakeLists.txt",
         "meson.build",
         "compile_commands.json"
+      ]
+    },
+    {
+      "id": "gpu-shaders",
+      "name": "GPU Shaders (WGSL / Slang / HLSL / CUDA / GLSL)",
+      "manifest": "templates/stacks/gpu-shaders/pack.json",
+      "detectFiles": [
+        "*.wgsl",
+        "*.slang",
+        "*.hlsl",
+        "*.cu",
+        "*.glsl"
+      ]
+    },
+    {
+      "id": "zig",
+      "name": "Zig",
+      "manifest": "templates/stacks/zig/pack.json",
+      "detectFiles": [
+        "build.zig",
+        "build.zig.zon"
+      ]
+    },
+    {
+      "id": "csharp-dotnet",
+      "name": "C# / .NET",
+      "manifest": "templates/stacks/csharp-dotnet/pack.json",
+      "detectFiles": [
+        "*.csproj",
+        "*.sln",
+        "*.slnx",
+        "Directory.Build.props"
+      ]
+    },
+    {
+      "id": "java-kotlin-jvm",
+      "name": "Java / Kotlin (JVM)",
+      "manifest": "templates/stacks/java-kotlin-jvm/pack.json",
+      "detectFiles": [
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle.kts"
+      ]
+    },
+    {
+      "id": "sql",
+      "name": "SQL (PostgreSQL / SQLite)",
+      "manifest": "templates/stacks/sql/pack.json",
+      "detectFiles": [
+        "*.sql",
+        "sqlc.yaml",
+        "sqitch.plan",
+        "flyway.conf",
+        "alembic.ini"
       ]
     }
   ],
@@ -341,6 +419,26 @@
       "id": "networking-and-transport",
       "name": "Networking, P2P & Resilient Transport",
       "manifest": "templates/domains/networking-and-transport/pack.json"
+    },
+    {
+      "id": "numerical-and-dsp",
+      "name": "Numerical Analysis, Floating-Point & DSP Math",
+      "manifest": "templates/domains/numerical-and-dsp/pack.json"
+    },
+    {
+      "id": "formal-methods",
+      "name": "Formal Verification, Model Checking & Hoare Contracts",
+      "manifest": "templates/domains/formal-methods/pack.json"
+    },
+    {
+      "id": "ai-and-agent-systems",
+      "name": "Local AI, Neural Inference & Agentic MCP Tooling",
+      "manifest": "templates/domains/ai-and-agent-systems/pack.json"
+    },
+    {
+      "id": "data-and-storage",
+      "name": "Storage Engines, Transaction Isolation & Query Engineering",
+      "manifest": "templates/domains/data-and-storage/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",
@@ -370,6 +468,7 @@
       "description": "Game engines, GPU/shader renderers, audio DSP, embedded firmware, and low-level hardware/FFI.",
       "domains": [
         "systems-and-hardware",
+        "numerical-and-dsp",
         "concurrency-and-resilience",
         "testing-architecture",
         "architecture-health"
@@ -379,6 +478,7 @@
       "description": "Programming languages, compilers, DSLs, static analyzers, formatters, and formal/SMT provers.",
       "domains": [
         "parsers-compilers-and-provers",
+        "formal-methods",
         "testing-architecture",
         "architecture-health"
       ]
@@ -398,8 +498,28 @@
       "domains": [
         "api-design",
         "data-migrations",
+        "data-and-storage",
         "observability",
         "devops-release",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "ai-agent-platform": {
+      "description": "Local AI inference pipelines, RAG/eval harnesses, and custom MCP servers or agent tooling.",
+      "domains": [
+        "ai-and-agent-systems",
+        "api-design",
+        "observability",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "numerical-dsp": {
+      "description": "Scientific computing, physics solvers, audio DSP, signal processing, and cross-ISA numerical engines.",
+      "domains": [
+        "numerical-and-dsp",
+        "systems-and-hardware",
         "testing-architecture",
         "architecture-health"
       ]

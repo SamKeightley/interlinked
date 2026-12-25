@@ -1,6 +1,6 @@
 # <img src="../assets/interlinked-logo.jpg" width="32" height="32" align="top" alt="interlinked logo" /> Engineering Wiki — `interlinked`
 
-> *Within cells interlinked* — the theoretical foundations, empirical research, and operational playbooks behind `interlinked` (`v11.1.0`).
+> *Within cells interlinked* — the theoretical foundations, empirical research, and operational playbooks behind `interlinked` (`v12.0.0`).
 
 ![Hub-and-Spoke Agent Context Architecture](./assets/hub-and-spoke-architecture.svg)
 
@@ -20,6 +20,7 @@ Choose the page that matches your immediate question:
 ## Related Reference Docs
 
 - **[Project README](../README.md)** — Quickstart prompts, prerequisites, expected output, and pack catalog.
-- **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Step-by-step full bootstrap and Day-N incremental pack installation runbook.
-- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 26 core items, 4 shims, 5 language packs, and 14 domain packs.
-- **[Language Packs](../templates/stacks/README.md)** · **[Domain Packs](../templates/domains/README.md)** — How to author and register new modular packs.
+- **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Full bootstrap (Mode 1), Day-N incremental pack install (Mode 2), and non-destructive upgrade (Mode 3) via [`interlinked.py`](../interlinked.py).
+- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 26 core items, 7 shims, 10 language/compute packs, 18 domain packs, 9 presets, and [`defaults.example.json`](../defaults.example.json).
+- **[Empirical Evaluation Harness (`evals/`)](../evals/README.md)** — Reproducible 3-arm A/B/C benchmark comparing bare repos, auto `/init`, and `interlinked`.
+- **[Language & Compute Packs](../templates/stacks/README.md)** · **[Domain Packs](../templates/domains/README.md)** — How to author and register new modular packs.

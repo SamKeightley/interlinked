@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Validate manifest, packs, frontmatter, budget, placeholders, and links
         run: |
@@ -23,15 +23,30 @@ jobs:
           root = pathlib.Path(".")
           manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
           example_pack = json.loads((root / "templates/stacks/_example-pack/pack.json").read_text(encoding="utf-8"))
-          json.loads((root / "defaults.example.json").read_text(encoding="utf-8"))
+          defaults = json.loads((root / "defaults.example.json").read_text(encoding="utf-8"))
           print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']}) & defaults.example.json")
 
+          shim_ids = {s["id"] for s in manifest.get("shims", [])}
           domain_ids = {d["id"] for d in manifest.get("domains", [])}
+          bad_default_shims = [s for s in defaults.get("shims", []) if s not in shim_ids]
+          bad_default_domains = [d for d in defaults.get("defaultDomains", []) if d not in domain_ids]
+          if bad_default_shims or bad_default_domains:
+              sys.exit(f"Invalid IDs in defaults.example.json: shims={bad_default_shims}, domains={bad_default_domains}")
+
+          ver_tag = f"v{manifest['version']}"
+          for doc_path in (root / "README.md", root / "wiki/Home.md"):
+              if ver_tag not in doc_path.read_text(encoding="utf-8"):
+                  sys.exit(f"Version parity mismatch: {ver_tag} not found in {doc_path}")
+          print(f"Defaults schema & cross-doc version parity OK ({ver_tag})")
+
           for preset_id, preset in manifest.get("presets", {}).items():
               unknown = [d for d in preset.get("domains", []) if d not in domain_ids]
               if unknown:
                   sys.exit(f"Unknown domain(s) in preset '{preset_id}': {unknown}")
           print(f"Presets OK ({len(manifest.get('presets', {}))} presets validated)")
+
+          if not (root / manifest["assemblerScript"]).exists():
+              sys.exit(f"Missing assemblerScript: {manifest['assemblerScript']}")
 
           missing = []
           for item in manifest["core"] + manifest["shims"]:
@@ -113,20 +128,36 @@ jobs:
           broken = []
           md_files = (
               list((root / "templates/core").rglob("*.md"))
+              + list((root / "templates/stacks").rglob("*.md"))
+              + list((root / "templates/domains").rglob("*.md"))
               + list((root / "wiki").rglob("*.md"))
+              + list((root / "evals").rglob("*.md"))
               + [
                   root / "README.md",
-                  root / "templates/stacks/README.md",
-                  root / "templates/domains/README.md",
+                  root / "AGENTS.md",
+                  root / "BOOTSTRAP.md",
               ]
           )
           for mf in md_files:
-              text = mf.read_text(encoding="utf-8")
-              for m in re.finditer(r"\]\((\.{1,2}/[^)#]+)", text):
-                  target = (mf.parent / m.group(1)).resolve()
+              text = re.sub(r"```.*?```", "", mf.read_text(encoding="utf-8"), flags=re.S)
+              for m in re.finditer(r'\]\((\.{1,2}/[^)#\s]+)|src="(\.{1,2}/[^"]+)"', text):
+                  rel = m.group(1) or m.group(2)
+                  # Skip .agents-relative links inside pack rules that resolve after install into .agents/rules/
+                  if "templates/domains/" in mf.as_posix() and rel.startswith("./") and (root / "templates/core/.agents/rules" / rel[2:]).exists():
+                      continue
+                  target = (mf.parent / rel).resolve()
                   if not target.exists():
-                      broken.append(f"{mf} -> {m.group(1)}")
+                      broken.append(f"{mf} -> {rel}")
+          for shim in manifest["shims"]:
+              shim_lines = len((root / shim["source"]).read_text(encoding="utf-8").splitlines())
+              if shim_lines > 15:
+                  sys.exit(f"Shim exceeds 15-line thin pointer budget: {shim['source']} ({shim_lines}L)")
           if broken:
               sys.exit(f"Broken relative links: {'; '.join(broken)}")
-          print(f"Internal links OK ({len(md_files)} markdown files checked)")
+          print(f"Internal links & thin shims OK ({len(md_files)} markdown files checked)")
           PY
+
+      - name: Run interlinked.py unit tests & eval harness validation
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 evals/run_eval.py --validate

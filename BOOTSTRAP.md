@@ -12,19 +12,24 @@ You are bootstrapping or expanding a **target repository** using templates from 
   2. Present a compact `CREATE / MERGE / SKIP` plan and ask: *"Reply `yes` to apply, or list any overrides."*
   3. Copy the pack's `files` into `.agents/rules/` and `.agents/skills/` (never silently overwriting custom rules).
   4. Append each pack's `indexEntries` under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`**—never inflate root `AGENTS.md`.
-  5. Verify links and zero broken paths, then hand off.
+  5. Verify links and zero broken paths (via `python <tmp>/interlinked.py check --target .` if Python 3 is available), then hand off.
+- **Mode 3 — Non-Destructive Upgrade (`interlinked.py upgrade`):** Target repo already has `.agents/interlinked.lock.json` and the user wants to pull newer `interlinked` rules/skills without overwriting custom `AGENTS.md`, `docs/`, or locally edited rules →
+  1. Acquire the latest (or pinned tag/SHA) `interlinked` into OS temp (`$TMPDIR` / `$env:TEMP`).
+  2. Preview with `python <tmp>/interlinked.py upgrade --target . --dry-run`, confirm with the user, then run `python <tmp>/interlinked.py upgrade --target .`.
+  3. Unmodified spoke files update cleanly; locally customized spoke files are reported as `SKIP (customized)`; `.agents/INDEX.md` and `.agents/interlinked.lock.json` refresh automatically, followed by `check`. Remove `<tmp>`.
 
 ---
 
 ## Phase 1: Fetch Catalog & Personal Defaults
 
-1. **Acquire `interlinked` cleanly (1 step):**
-   - If pointed at GitHub rather than an existing local checkout, shallow-clone **once over HTTPS** into a temporary scratch directory:
-     `git clone --depth 1 https://github.com/SamKeightley/interlinked.git <tmp-interlinked>`
-   - If the repository is private and standard clone fails auth, pass GitHub CLI credentials over HTTPS:
-     `git -c "credential.helper=!gh auth git-credential" clone --depth 1 https://github.com/SamKeightley/interlinked.git <tmp-interlinked>`
+1. **Acquire `interlinked` cleanly into OS temp (1 step):**
+   - If pointed at GitHub rather than an existing local checkout, shallow-clone **once over HTTPS** into an explicit OS temp directory (`$TMPDIR/interlinked` on POSIX, `$env:TEMP\interlinked` on Windows—never inside the target repo so interrupted runs cannot leave nested clones behind):
+     `git clone --depth 1 https://github.com/SamKeightley/interlinked.git <os-tmp>/interlinked`
+     *(Optionally pin a release tag or commit SHA with `--branch <tag>` for reproducible team rollouts.)*
+   - If using a private fork and standard clone fails auth, pass GitHub CLI credentials over HTTPS:
+     `git -c "credential.helper=!gh auth git-credential" clone --depth 1 <url> <os-tmp>/interlinked`
      *(Avoid `gh repo clone` where SSH keys may be unconfigured, avoid unauthenticated `raw.githubusercontent.com` on private repos, and **never** redirect binary `.tar.gz` streams with Windows PowerShell `>`, which corrupts archives via UTF-16 encoding.)*
-   - Delete `<tmp-interlinked>` during Phase 5. Only fall back to individual `raw.githubusercontent.com` / `gh api` reads if Git is unavailable.
+   - Delete `<os-tmp>/interlinked` during Phase 5. Only fall back to individual `raw.githubusercontent.com` / `gh api` reads if Git is unavailable.
 2. Read `manifest.json` (`core`, `shims`, `packs`, `domains`, `presets`, `placeholders`).
 3. Check for reusable personal defaults (if accessible) in `~/.interlinked.json` (or `defaults.json` in a local checkout; see `defaults.example.json` for schema). If present, apply those preferences automatically without re-asking.
 4. Do not crawl unrelated boilerplate files before inspecting the target repo.
@@ -65,9 +70,15 @@ Before asking the user anything, inspect the **target repository** (read-only) t
 
 ---
 
-## Phase 4: Install & Tailor (Apply the Non-Discoverable Filter)
+## Phase 4: Install & Tailor (Deterministic Fast Path Preferred)
 
 Once approved, write the planned files into the **target repository**:
+
+- **Preferred Fast Path (Python 3 available — cuts ~85–90% of token burn & latency):**
+  1. Emit a compact `vars.json` in OS temp containing `"preset"`, `"packs"`, `"domains"`, `"shims"`, `"emitGlobShims"` (`true` if the user wants zero-hop conditional `.cursor/rules/*.mdc`, `.claude/rules/*.md`, or `.github/instructions/*.instructions.md` pointers), `"skipPaths"`, and `"placeholders"` (applying the **Non-Discoverable Filter** below).
+  2. Run `python <os-tmp>/interlinked/interlinked.py apply --vars <os-tmp>/vars.json --target <target-repo>` (add `--force` only if the user explicitly approved replacing an existing `AGENTS.md`). This deterministically copies all core/pack/shim files with exact LF endings, registers `.agents/INDEX.md`, merges `.gitignore`, writes `.agents/interlinked.lock.json` (enabling future **Mode 3** upgrades), and runs `check` in `<50 ms`.
+  3. Add any approved sharded local `AGENTS.md` files (10–25 lines) and `.cursorignore`, then prune any irrelevant rows in root `AGENTS.md`.
+- **Fallback Pure-Agent Path (if Python 3 is unavailable):** Follow steps 1–8 below manually:
 
 1. **Apply the Non-Discoverable Filter:** Every line in root `AGENTS.md` must pass this test: *Could an agent infer this in 2 seconds from manifests or listing directories?* If yes, leave it out. Never write generic coding sermons, style rules already enforced by linters, or exhaustive file trees.
 2. **Copy & render core files** from `templates/core/` to their `target` paths in `manifest.json` (including `.agents/INDEX.md`).
@@ -89,7 +100,7 @@ Once approved, write the planned files into the **target repository**:
 
 ## Phase 5: Verify & Hand Off
 
-Before finishing, run these checks on the **target repository**:
+Before finishing, run these checks on the **target repository** (run `python <os-tmp>/interlinked/interlinked.py check --target <target-repo>` when Python 3 is available, or verify manually):
 
 1. **Zero leftover placeholders:** Search created/updated files for `\{\{[A-Z0-9_]+\}\}` *(strict uppercase token regex avoids false positives on language template syntax like Go `{{.ImportPath}}`)* and resolve any remaining tokens.
 2. **Valid internal links, `INDEX.md`, & line endings:** Confirm every relative path in `AGENTS.md`, sharded `AGENTS.md` files, `.agents/INDEX.md`, `docs/`, `.agents/rules/`, and `.agents/skills/` resolves on disk (with exact filename casing), every installed pack is listed in `.agents/INDEX.md`, and created files honor the repo's line-ending policy (`LF` vs `CRLF`).
