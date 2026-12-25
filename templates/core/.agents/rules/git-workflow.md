@@ -1,5 +1,5 @@
 ---
-description: Git and GitHub workflow standards covering protected main, worktree isolation, parallel agent disjoint ownership, atomic Conventional Commits, zero AI co-author trailers, .git-blame-ignore-revs, and Draft PRs.
+description: Git and GitHub workflow standards covering protected main, worktree isolation, parallel agent disjoint ownership, atomic Conventional Commits, zero AI co-author trailers, risk-stratified history alignment, and Draft PRs.
 ---
 
 # Git & GitHub Workflow Standards
@@ -11,6 +11,9 @@ description: Git and GitHub workflow standards covering protected main, worktree
   - Subject (`<= 72` chars, imperative, no trailing period): `<type>(<optional-scope>): <summary>` (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`, `ci`, `build`; add `!` for breaking changes).
   - Body (for non-trivial commits): state *why* and key trade-offs—never narrate the diff line by line.
 - **Zero AI attribution trailers:** Never append `Co-Authored-By:` for an AI model/agent or *"Generated with / Pulled by <Agent>"* footers to commits or PRs—human authors hold sole legal, copyright, and maintenance responsibility. Only include an explicit `Assisted-by:` trailer if a specific external upstream project mandates it.
-- **Never rewrite shared history (use `.git-blame-ignore-revs`):** Only clean unpushed local branches (or purge leaked secrets with immediate key rotation). For mass formatting/codemod sweeps on existing repos, isolate the sweep in one commit and record its full SHA in `.git-blame-ignore-revs`.
+- **Risk-stratified history alignment (present pros/cons, get explicit approval):**
+  - *Solo / private / pre-public repos (0 external forks, 0 active collaborators):* Controlled history rewrite (`git filter-repo` or `rebase -i --root`) or a clean launch squash is valid—always create a full `git bundle` backup first, strip AI trailers/WIP noise, re-verify tests, re-sign if enabled, and push via `--force-with-lease`.
+  - *Active team / public / pinned repos:* Never rewrite published history—tag `archive/pre-standards`, isolate mass formatting sweeps in `.git-blame-ignore-revs`, and enforce standards strictly forward via CI.
+  - *Leaked secrets (any repo):* Rotate/revoke credentials first, then scrub history with `git filter-repo` + `--force-with-lease`.
 - **Explicit staging & Draft PRs:** Stage exact file paths (`git add <paths>`) and inspect `git diff --cached --stat` before committing. Open Draft PRs (`gh pr create --draft`) sized under ~200–400 lines of logic (slice larger features into stacked vertical PRs).
-- **Forbidden Git flags:** Never pass `--no-verify`, never force-push shared branches (only `--force-with-lease` on unmerged personal branches with approval), and never commit secrets or `.agents/handoff.md`.
+- **Forbidden Git flags:** Never pass `--no-verify`, never use bare `--force` on shared branches (only `--force-with-lease` with explicit approval), and never commit secrets or `.agents/handoff.md`.
