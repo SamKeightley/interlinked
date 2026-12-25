@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "10.0.0",
+  "version": "11.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with scale-invariant agent orchestration, modularization/pattern selection, convergent security/network/systems assurance, risk-stratified Git/PR hygiene, code-to-docs parity, 5 language packs, and 14 orthogonal domain packs.",
+  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with Dual-Sympathy agent-legible code laws, Mechanical Sympathy, scale-invariant agent orchestration, convergent security/network/systems assurance, risk-stratified Git/PR hygiene, code-to-docs parity, 5 language packs, and 14 orthogonal domain packs.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -26,6 +26,13 @@
       "target": ".agents/rules/engineering.md",
       "required": true,
       "purpose": "Deep modules (Ousterhout), Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, build-vs-buy minimalism (with clean-room exception), cross-platform env hygiene, and fitness functions."
+    },
+    {
+      "id": "rule-agent-legibility",
+      "source": "templates/core/.agents/rules/agent-legibility.md",
+      "target": ".agents/rules/agent-legibility.md",
+      "required": true,
+      "purpose": "The 7 Laws of Dual-Sympathy (Human + Agent) Code: Locality of Behavior, literal grep-ability, explicit inline contracts, inverted-pyramid file anatomy, high signal-to-token density, explicit effects, and unambiguous domain naming."
     },
     {
       "id": "rule-verification",
