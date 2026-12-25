@@ -6,6 +6,10 @@
     "pyproject.toml",
     "requirements.txt"
   ],
+  "globs": [
+    "**/*.py",
+    "pyproject.toml"
+  ],
   "recommendedCommands": {
     "singleTest": "pytest <path/to/test_file.py> -k \"<test_name>\" -v",
     "affectedTest": "pytest <path/to/package_tests/> -v",

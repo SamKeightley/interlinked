@@ -2,6 +2,15 @@
   "id": "web-engineering",
   "name": "Full-Stack Web Platform Engineering",
   "description": "Production web engineering standards beneath UI/UX: Use-the-Platform progressive enhancement, rendering mode discipline, HTTP security headers (CSP/HSTS/CORS/SRI), caching/asset budgets, technical SEO, and network resilience.",
+  "globs": [
+    "**/*.html",
+    "**/*.tsx",
+    "**/*.jsx",
+    "**/*.css",
+    "**/next.config.*",
+    "**/vite.config.*",
+    "**/astro.config.*"
+  ],
   "files": [
     {
       "source": "templates/domains/web-engineering/rules/web-engineering.md",

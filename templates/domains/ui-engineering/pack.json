@@ -2,6 +2,15 @@
   "id": "ui-engineering",
   "name": "UI / UX Engineering, HCI & Accessibility",
   "description": "Combines HCI visual craft with production UI engineering: 3-tier design tokens, view/logic separation, 5 mandatory UI states, WCAG 2.2 AA (axe-core + keyboard Tab test), async race safety, and CWV/frame-budget verification.",
+  "globs": [
+    "**/*.tsx",
+    "**/*.jsx",
+    "**/*.vue",
+    "**/*.svelte",
+    "**/*.css",
+    "**/*.scss",
+    "**/*.html"
+  ],
   "files": [
     {
       "source": "templates/domains/ui-engineering/rules/ui-engineering.md",

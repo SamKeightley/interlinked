@@ -16,7 +16,7 @@ Deliver owner-reassuring assurance with finite coverage and hard exit criteria�
 
 - **Zero-Findings Permission:** Returning `0 confirmed findings` when all checked surfaces satisfy the threat model is a **successful audit**. Never invent theoretical risks to look thorough.
 - **Separate Lanes:** Run **Lane A (Security & Trust Boundaries)** and **Lane B (Reliability & Faults)** separately. Do **not** mix code style or unmeasured micro-optimizations into an assurance audit (use `performance-audit` for efficiency).
-- **Respect the Ledger:** Read `docs/assurance-ledger.md` first. Skip items marked `Accepted Risk` (unless their assumption changed) and unchanged `Verified` surfaces unless a full baseline re-audit was explicitly requested.
+- **Respect the Ledger (With Transitive Invalidation):** Read `docs/assurance-ledger.md` first. Skip items marked `Accepted Risk` (unless their assumption changed) and unchanged `Verified` surfaces—**except** when a modified downstream helper is called by an untouched `Verified` entry point (trace reverse callers via `git diff <verified_sha>..HEAD` + dependency/call graph so compositional regressions are never missed).
 
 ## Phase 1: Deterministic Gate First
 
@@ -34,7 +34,7 @@ In `docs/assurance-ledger.md`, ensure every in-scope surface is listed (or focus
 - External entry points (HTTP/RPC/IPC endpoints, CLI args, file/format parsers, webhooks).
 - AuthN / AuthZ / session / token boundaries.
 - Data sinks (SQL/DB queries, filesystem paths, shell/process spawns, outbound HTTP/SSRF, deserialization, HTML rendering).
-- Concurrency, state machines, and `unsafe`/FFI blocks.
+- Concurrency, state machines, control loops (checking **STAMP/STPA** boundary hazards: unsafe control actions, stale/missing feedback, blast-radius bulkheads, degraded safe-mode fallback, and RPO/RTO targets), and `unsafe`/FFI blocks.
 - Core domain invariants (funds, quotas, tenant isolation, cryptographic guarantees).
 
 ## Phase 3: Quote-First Semantic Audit
@@ -47,12 +47,12 @@ Every **Candidate Finding** MUST include all four fields or be discarded immedia
 3. **Impact & Class:** Concrete failure mode + CWE/invariant violated.
 4. **Severity:** `Blocker` (exploitable RCE/Auth bypass/data loss/crash), `High`, `Medium`, or `Low`.
 
-## Phase 4: Adversarial Retraction Pass ("Defense Attorney")
+## Phase 4: Symmetric Adversarial Retraction Pass ("Defense Attorney")
 
 Before reporting any candidate to the user, run a **fresh-context retraction pass**—ideally delegating to an isolated read-only verifier subagent (so the reviewer has zero builder/auditor confirmation bias), or explicitly switching roles to act as a defense attorney trying to **disprove** every candidate finding:
-- Check upstream callers (via LSP/references), middleware, validation layers, type invariants, and existing tests.
+- **Symmetric Quote-First Retraction (Mandatory):** Retracting a finding requires the exact same rigor as raising one—cite verbatim `file:line` evidence (upstream callers via LSP/references, middleware, validation layers, type invariants, or existing tests) proving the path is unreachable or mitigated. Never retract by assuming upstream validation exists without quoting it.
 - Confirm whether the attacker model in `docs/assurance-ledger.md` actually permits the claimed input.
-- **Retract** any candidate that is unreachable, already mitigated upstream, or purely theoretical (*"could fail if..."* with no concrete path).
+- **Retract** any candidate proven unreachable, already mitigated upstream, or purely theoretical (*"could fail if..."* with no concrete path).
 
 ## Phase 5: Remediate, Update Ledger & Issue Verdict
 

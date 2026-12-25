@@ -5,6 +5,10 @@
   "detectFiles": [
     "go.mod"
   ],
+  "globs": [
+    "**/*.go",
+    "go.mod"
+  ],
   "recommendedCommands": {
     "singleTest": "go test -race -v -run <TestName> ./<pkg>",
     "affectedTest": "go test -race ./<pkg>/...",

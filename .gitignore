@@ -11,3 +11,7 @@ desktop.ini
 .env.*
 *.tmp
 defaults.json
+
+# Python bytecode
+__pycache__/
+*.py[cod]

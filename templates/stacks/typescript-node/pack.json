@@ -6,6 +6,15 @@
     "tsconfig.json",
     "package.json"
   ],
+  "globs": [
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mts",
+    "**/*.js",
+    "**/*.jsx",
+    "package.json",
+    "tsconfig.json"
+  ],
   "recommendedCommands": {
     "singleTest": "pnpm vitest run <path/to/file.test.ts> -t \"<name>\"",
     "affectedTest": "pnpm --filter ...<pkg> test",

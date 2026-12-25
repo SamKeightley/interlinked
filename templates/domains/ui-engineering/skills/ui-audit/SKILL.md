@@ -14,7 +14,7 @@ Verify that a UI is constructed to production engineering standards—not merely
 ## Ground Rules
 
 - **Zero-Findings Permission:** If all automated checks, keyboard flows, state checks, and token checks pass, issue **`PASS — Production-Ready UI`** without inventing cosmetic churn.
-- **Automated Scanners Are Not Enough:** `axe-core` catches ~20% of WCAG issues; always combine automated scans with the manual/browser **Keyboard Tab & Focus Test**.
+- **Automated Scanners Are Not Enough:** Automated engines like `axe-core` catch ~57% of total WCAG issue volume (~30–40% of distinct WCAG success criteria), leaving keyboard, focus, and semantic criteria uncovered; always combine automated scans with the manual/browser **Keyboard Tab & Focus Test**.
 
 ## Phase 1: Automated Structural & Accessibility Gate
 

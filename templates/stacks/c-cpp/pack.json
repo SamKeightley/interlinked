@@ -7,6 +7,15 @@
     "meson.build",
     "compile_commands.json"
   ],
+  "globs": [
+    "**/*.c",
+    "**/*.h",
+    "**/*.cc",
+    "**/*.cpp",
+    "**/*.cxx",
+    "**/*.hpp",
+    "CMakeLists.txt"
+  ],
   "recommendedCommands": {
     "buildStrict": "cmake --build build -- -Wall -Wextra -Werror",
     "affectedTest": "ctest --test-dir build -R <suite_regex> --output-on-failure",

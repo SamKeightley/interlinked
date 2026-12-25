@@ -5,6 +5,10 @@
   "detectFiles": [
     "Cargo.toml"
   ],
+  "globs": [
+    "**/*.rs",
+    "Cargo.toml"
+  ],
   "recommendedCommands": {
     "singleTest": "cargo test <test_name> -- --nocapture",
     "affectedTest": "cargo test -p <crate_name>",
