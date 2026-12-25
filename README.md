@@ -16,13 +16,13 @@ A pure agent-driven engineering harness that equips any repository—greenfield,
 
 ## 60-Second Quickstart
 
-**Prerequisites:** Any coding agent (Antigravity, Claude Code, Codex, Cursor, GitHub Copilot) opened inside your target repository, with read access to this repo via GitHub URL or local path.
+**Prerequisites:** Any coding agent (Antigravity, Claude Code, Codex, Cursor, GitHub Copilot) opened inside your target repository, with access to GitHub.
 
 ### Option A — Full Bootstrap (One-Word Confirm)
 
 Paste this prompt into your coding agent from inside your **target repository**:
 
-> Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/interlinked` (or local path `d:\-agent-tool-boilerplate`) and bootstrap this repository. Present the pre-selected Setup Card and wait for my `yes` (or overrides) before writing files.
+> Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/interlinked` and bootstrap this repository. Present the pre-selected Setup Card and wait for my `yes` (or overrides) before writing files.
 
 > [!TIP]
 > **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets: `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `legacy-onboard`.

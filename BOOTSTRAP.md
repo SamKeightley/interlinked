@@ -16,11 +16,12 @@ You are bootstrapping or expanding a **target repository** using templates from 
 
 ---
 
-## Phase 1: Load Catalog & Personal Defaults (1 Read)
+## Phase 1: Fetch Catalog & Personal Defaults
 
-1. Read `manifest.json` in `interlinked` (`core`, `shims`, `packs`, `domains`, `presets`, `placeholders`).
-2. Check for reusable personal defaults (if accessible) in `~/.interlinked.json` (or a local `defaults.json` in the `interlinked` checkout; see `defaults.example.json` for schema). If present, apply those preferences automatically without re-asking.
-3. Do not crawl unrelated boilerplate files before inspecting the target repo.
+1. **Acquire `interlinked` (if remote):** If pointed at `https://github.com/SamKeightley/interlinked` rather than a local clone, shallow-clone it once into a temporary directory (`git clone --depth 1 https://github.com/SamKeightley/interlinked.git <tmp-interlinked>`) so all template reads and copies are fast and exact (remove `<tmp-interlinked>` in Phase 5). If Git clone is unavailable, fetch files directly from `https://raw.githubusercontent.com/SamKeightley/interlinked/main/<path>`.
+2. Read `manifest.json` (`core`, `shims`, `packs`, `domains`, `presets`, `placeholders`).
+3. Check for reusable personal defaults (if accessible) in `~/.interlinked.json` (or `defaults.json` in a local checkout; see `defaults.example.json` for schema). If present, apply those preferences automatically without re-asking.
+4. Do not crawl unrelated boilerplate files before inspecting the target repo.
 
 ---
 
@@ -87,7 +88,7 @@ Before finishing, run these checks on the **target repository**:
 1. **Zero leftover placeholders:** Search created/updated files for `{{` or `}}` and resolve any remaining template tokens.
 2. **Valid internal links, `INDEX.md`, & example pointers:** Confirm every relative path in `AGENTS.md`, `.agents/INDEX.md`, `.agents/rules/`, and `.agents/skills/` resolves on disk and every installed pack is listed in `.agents/INDEX.md`.
 3. **Strict token budget check:** Confirm root `AGENTS.md` is **under 100 lines** (ideally ~50–65 lines), contains no generic filler, and that no shim duplicates rules from `AGENTS.md`.
-4. **Non-regression check:** Confirm no application source files were accidentally altered (e.g., check `git status` if Git is initialized).
+4. **Non-regression & cleanup:** Confirm no application source files were accidentally altered (e.g., check `git status` if Git is initialized), and delete any temporary `interlinked` clone created in Phase 1.
 
 Finish with a short summary:
 - Files created, merged, or skipped (including any stack/domain packs and sharded `AGENTS.md` files).
