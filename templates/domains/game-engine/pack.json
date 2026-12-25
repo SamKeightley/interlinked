@@ -1,0 +1,19 @@
+{
+  "id": "game-engine",
+  "name": "Real-Time Game Engine & GPU Rendering",
+  "description": "Hard real-time engine engineering standards: zero steady-state frame allocations, quantitative binary/CPU-us/GPU-ms budgets, fixed-timestep & rollback determinism, audited GPU HAL/shader ABI parity, and sandboxed scripting VMs.",
+  "files": [
+    {
+      "source": "templates/domains/game-engine/rules/game-engine.md",
+      "target": ".agents/rules/game-engine.md"
+    },
+    {
+      "source": "templates/domains/game-engine/skills/frame-budget-audit/SKILL.md",
+      "target": ".agents/skills/frame-budget-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`game-engine.md`](./rules/game-engine.md) — Zero steady-state allocs, binary/CPU/GPU budgets, rollback determinism, GPU HAL/shader ABI parity, & VM sandboxing.",
+    "- Skill: [`frame-budget-audit`](./skills/frame-budget-audit/SKILL.md) — Measure and gate binary size, frame allocations, CPU us/GPU ms budgets, and validation layers."
+  ]
+}

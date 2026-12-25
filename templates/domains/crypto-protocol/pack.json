@@ -1,0 +1,19 @@
+{
+  "id": "crypto-protocol",
+  "name": "Cryptography, Consensus & ZK Protocols",
+  "description": "High-assurance standards for deterministic ledgers, post-quantum cryptography, zero-knowledge proofs, Sans-I/O protocol cores, crash-safe WAL/P2P runtimes, and atomic-swap contracts.",
+  "files": [
+    {
+      "source": "templates/domains/crypto-protocol/rules/crypto-protocol.md",
+      "target": ".agents/rules/crypto-protocol.md"
+    },
+    {
+      "source": "templates/domains/crypto-protocol/skills/protocol-audit/SKILL.md",
+      "target": ".agents/skills/protocol-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`crypto-protocol.md`](./rules/crypto-protocol.md) — Consensus determinism firewall, frozen golden vectors, constant-time/zeroization, ZK soundness, & Sans-I/O separation.",
+    "- Skill: [`protocol-audit`](./skills/protocol-audit/SKILL.md) — Bounded cryptographic & consensus verification (NIST vectors, firewall/DAG checks, soundness & conservation)."
+  ]
+}

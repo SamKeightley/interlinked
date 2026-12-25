@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "7.0.0",
+  "version": "8.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with brownfield mastery, convergent security/fault assurance, Git/PR hygiene, code-to-docs parity, language packs, and opt-in domain packs.",
+  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with brownfield mastery, convergent security/fault assurance, Git/PR hygiene, code-to-docs parity, language packs, and 12 opt-in domain packs (web, API, legacy, crypto/ZK, game engines, compilers).",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -301,6 +301,21 @@
       "id": "legacy-migration",
       "name": "Legacy Codebase & Git History Migration",
       "manifest": "templates/domains/legacy-migration/pack.json"
+    },
+    {
+      "id": "crypto-protocol",
+      "name": "Cryptography, Consensus & ZK Protocols",
+      "manifest": "templates/domains/crypto-protocol/pack.json"
+    },
+    {
+      "id": "game-engine",
+      "name": "Real-Time Game Engine & GPU Rendering",
+      "manifest": "templates/domains/game-engine/pack.json"
+    },
+    {
+      "id": "compiler-lang",
+      "name": "Compilers, Languages & Formal Verification",
+      "manifest": "templates/domains/compiler-lang/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",
