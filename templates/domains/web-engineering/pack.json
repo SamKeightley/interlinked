@@ -1,0 +1,19 @@
+{
+  "id": "web-engineering",
+  "name": "Full-Stack Web Platform Engineering",
+  "description": "Production web engineering standards beneath UI/UX: Use-the-Platform progressive enhancement, rendering mode discipline, HTTP security headers (CSP/HSTS/CORS/SRI), caching/asset budgets, technical SEO, and network resilience.",
+  "files": [
+    {
+      "source": "templates/domains/web-engineering/rules/web-engineering.md",
+      "target": ".agents/rules/web-engineering.md"
+    },
+    {
+      "source": "templates/domains/web-engineering/skills/web-audit/SKILL.md",
+      "target": ".agents/skills/web-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`web-engineering.md`](./rules/web-engineering.md) — Progressive enhancement, rendering modes, CSP/HSTS/CORS security, caching/assets, & technical SEO.",
+    "- Skill: [`web-audit`](./skills/web-audit/SKILL.md) — Convergent web platform audit (security headers, caching, bundles, media, SEO, & resilience)."
+  ]
+}

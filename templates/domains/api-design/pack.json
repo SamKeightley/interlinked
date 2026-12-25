@@ -1,0 +1,14 @@
+{
+  "id": "api-design",
+  "name": "API, Protocol & CLI Contract Design",
+  "description": "High-craft public interface standards covering RFC 9457 error envelopes, idempotency keys, cursor pagination, response bounds, rate-limit headers, additive versioning, and machine-friendly CLIs.",
+  "files": [
+    {
+      "source": "templates/domains/api-design/rules/api-design.md",
+      "target": ".agents/rules/api-design.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`api-design.md`](./rules/api-design.md) — RFC 9457 errors, idempotency keys, cursor pagination, response caps, & ergonomic CLIs."
+  ]
+}

@@ -286,6 +286,21 @@
       "id": "devops-release",
       "name": "DevOps, Containers & Release Hygiene",
       "manifest": "templates/domains/devops-release/pack.json"
+    },
+    {
+      "id": "web-engineering",
+      "name": "Full-Stack Web Platform Engineering",
+      "manifest": "templates/domains/web-engineering/pack.json"
+    },
+    {
+      "id": "api-design",
+      "name": "API, Protocol & CLI Contract Design",
+      "manifest": "templates/domains/api-design/pack.json"
+    },
+    {
+      "id": "legacy-migration",
+      "name": "Legacy Codebase & Git History Migration",
+      "manifest": "templates/domains/legacy-migration/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",
