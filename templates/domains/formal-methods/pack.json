@@ -1,0 +1,19 @@
+{
+  "id": "formal-methods",
+  "name": "Formal Methods, Design-by-Contract & Model Checking",
+  "description": "Universal standards for executable Design-by-Contract invariants, bounded model checking (Kani, CBMC, CrossHair), protocol/concurrency model checking (TLA+, Quint, Alloy, Stateright), and CI proof parity.",
+  "files": [
+    {
+      "source": "templates/domains/formal-methods/rules/formal-methods.md",
+      "target": ".agents/rules/formal-methods.md"
+    },
+    {
+      "source": "templates/domains/formal-methods/skills/model-check/SKILL.md",
+      "target": ".agents/skills/model-check/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`formal-methods.md`](./rules/formal-methods.md) — Executable Design-by-Contract, `check_rep()` invariants, Kani/CBMC/CrossHair BMC, & TLA+/Quint/Stateright models.",
+    "- Skill: [`model-check`](./skills/model-check/SKILL.md) — Author and run `check_rep()` invariants, BMC proof harnesses, and protocol model checks with counterexample capture."
+  ]
+}

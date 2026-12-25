@@ -1,0 +1,33 @@
+{
+  "id": "csharp-dotnet",
+  "name": "C# / .NET",
+  "description": "High-assurance C#/.NET conventions: /warnaserror and Roslyn analyzers, nullable safety, async/CancellationToken discipline, Span/ArrayPool zero-alloc paths, and NetArchTest/Stryker.NET.",
+  "detectFiles": [
+    "*.csproj",
+    "*.sln",
+    "*.slnx",
+    "Directory.Build.props"
+  ],
+  "globs": [
+    "**/*.cs",
+    "**/*.csproj",
+    "Directory.Build.props"
+  ],
+  "recommendedCommands": {
+    "singleTest": "dotnet test --filter \"FullyQualifiedName~<TestName>\"",
+    "affectedTest": "dotnet test <Project.Tests.csproj>",
+    "fullTest": "dotnet test --configuration Release",
+    "lint": "dotnet build /warnaserror",
+    "formatCheck": "dotnet format --verify-no-changes",
+    "securityGate": "dotnet list package --vulnerable --include-transitive"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/csharp-dotnet/rules/csharp-dotnet.md",
+      "target": ".agents/rules/csharp-dotnet.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`csharp-dotnet.md`](./rules/csharp-dotnet.md) — C#/.NET deterministic gates (/warnaserror, dotnet format, Roslyn, vulnerable packages), nullability/async/Span kill-list, and NetArchTest/Stryker.NET standards."
+  ]
+}

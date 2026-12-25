@@ -1,0 +1,33 @@
+{
+  "id": "java-kotlin-jvm",
+  "name": "Java / Kotlin (JVM)",
+  "description": "High-assurance Java and Kotlin conventions: Error Prone/NullAway/SpotBugs/Detekt/Ktlint gates, null-safety and Virtual Thread pinning kill-list, ArchUnit, JMH, and PITest.",
+  "detectFiles": [
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle.kts"
+  ],
+  "globs": [
+    "**/*.java",
+    "**/*.kt",
+    "**/*.kts"
+  ],
+  "recommendedCommands": {
+    "singleTest": "./gradlew test --tests \"<FullyQualifiedTest>\"",
+    "affectedTest": "./gradlew :<module>:check",
+    "fullTest": "./gradlew check",
+    "mavenVerify": "./mvnw verify",
+    "lint": "./gradlew checkstyleMain spotbugsMain detekt ktlintCheck",
+    "securityGate": "./gradlew dependencyCheckAnalyze"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/java-kotlin-jvm/rules/java-kotlin-jvm.md",
+      "target": ".agents/rules/java-kotlin-jvm.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`java-kotlin-jvm.md`](./rules/java-kotlin-jvm.md) — Java/Kotlin deterministic gates (Error Prone, NullAway, Detekt/Ktlint, OWASP), null/pinning kill-list, ArchUnit, JMH, and PITest standards."
+  ]
+}

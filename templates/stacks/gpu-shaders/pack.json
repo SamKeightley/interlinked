@@ -1,0 +1,42 @@
+{
+  "id": "gpu-shaders",
+  "name": "GPU / Shaders (WGSL, Slang, HLSL, CUDA, GLSL)",
+  "description": "High-assurance GPU and shader conventions: static validation (naga, spirv-val, dxc, slangc, nvcc), warp/memory/barrier kill-list, host-shader ABI parity, and differential testing.",
+  "detectFiles": [
+    "*.wgsl",
+    "*.slang",
+    "*.hlsl",
+    "*.cu",
+    "*.glsl"
+  ],
+  "globs": [
+    "**/*.wgsl",
+    "**/*.slang",
+    "**/*.hlsl",
+    "**/*.cu",
+    "**/*.glsl",
+    "**/*.comp",
+    "**/*.frag",
+    "**/*.vert"
+  ],
+  "recommendedCommands": {
+    "singleTest": "ctest --test-dir build -R <kernel_test> --output-on-failure",
+    "affectedTest": "ctest --test-dir build -R <shader_suite> --output-on-failure",
+    "fullTest": "ctest --test-dir build --output-on-failure",
+    "validateWgsl": "naga <shader.wgsl>",
+    "validateSpirv": "spirv-val <shader.spv>",
+    "compileHlsl": "dxc -T cs_6_6 -E main -WX <shader.hlsl>",
+    "compileSlang": "slangc -warnings-as-errors all -target spirv <shader.slang> -o <out.spv>",
+    "compileCuda": "nvcc --ptxas-options=-v -Xcompiler -Wall,-Werror <kernel.cu>",
+    "lint": "glslangValidator -V <shader.glsl> && spirv-val <shader.spv>"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/gpu-shaders/rules/gpu-shaders.md",
+      "target": ".agents/rules/gpu-shaders.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`gpu-shaders.md`](./rules/gpu-shaders.md) — GPU/shader validation gates (naga, spirv-val, dxc, slangc, nvcc), warp/memory/barrier kill-list, host-shader ABI parity, and differential testing."
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "id": "sql",
+  "name": "SQL (PostgreSQL / SQLite / Migrations)",
+  "description": "High-assurance SQL conventions: sqlfluff/squawk/EXPLAIN gates, bounded mutations, PostgreSQL RLS tenant isolation, DB-enforced constraints, lock-safe DDL, and SQLite WAL/STRICT hygiene.",
+  "detectFiles": [
+    "*.sql",
+    "sqlc.yaml",
+    "sqitch.plan",
+    "flyway.conf",
+    "alembic.ini"
+  ],
+  "globs": [
+    "**/*.sql"
+  ],
+  "recommendedCommands": {
+    "singleTest": "pg_prove <tests/sql/target.sql>",
+    "affectedTest": "pg_prove <tests/sql/suite/*.sql>",
+    "fullTest": "pg_prove tests/sql/*.sql",
+    "lint": "sqlfluff lint .",
+    "formatCheck": "sqlfluff lint --dialect <postgres|sqlite> <path.sql>",
+    "migrationLint": "squawk <migrations/*.sql>",
+    "planCheck": "psql \"$DATABASE_URL\" -c \"EXPLAIN (ANALYZE, BUFFERS) <query>;\""
+  },
+  "files": [
+    {
+      "source": "templates/stacks/sql/rules/sql.md",
+      "target": ".agents/rules/sql.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`sql.md`](./rules/sql.md) — SQL deterministic gates (sqlfluff, squawk, EXPLAIN), query/RLS/lock-safe DDL kill-list, DB-enforced constraints, and SQLite WAL/STRICT standards."
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "zig",
+  "name": "Zig",
+  "description": "High-assurance Zig conventions: zig build test/fmt gates, explicit allocator injection, errdefer cleanup, deterministic OOM testing, checked casts, and comptime ABI assertions.",
+  "detectFiles": [
+    "build.zig",
+    "build.zig.zon"
+  ],
+  "globs": [
+    "**/*.zig",
+    "build.zig",
+    "build.zig.zon"
+  ],
+  "recommendedCommands": {
+    "singleTest": "zig test <file.zig> --test-filter <test_name>",
+    "affectedTest": "zig build test -Doptimize=Debug",
+    "fullTest": "zig build test && zig build test -Doptimize=ReleaseSafe",
+    "formatCheck": "zig fmt --check .",
+    "buildReleaseSafe": "zig build -Doptimize=ReleaseSafe"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/zig/rules/zig.md",
+      "target": ".agents/rules/zig.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`zig.md`](./rules/zig.md) — Zig deterministic gates (zig build test, zig fmt, ReleaseSafe), allocator/errdefer/OOM kill-list, checked casts, and comptime layout assertions."
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "id": "ai-and-agent-systems",
+  "name": "AI Pipelines, Model Inference & Agent Tools",
+  "description": "Universal standards for LLM/ML pipelines, local model inference, and MCP/CLI agent tooling covering eval-driven ratchets, safe weight loading, quantization drift, resource ceilings, Lethal Trifecta security, and token-frugal tool contracts.",
+  "files": [
+    {
+      "source": "templates/domains/ai-and-agent-systems/rules/ai-and-agent-systems.md",
+      "target": ".agents/rules/ai-and-agent-systems.md"
+    },
+    {
+      "source": "templates/domains/ai-and-agent-systems/skills/eval-and-tool-audit/SKILL.md",
+      "target": ".agents/skills/eval-and-tool-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`ai-and-agent-systems.md`](./rules/ai-and-agent-systems.md) — Golden eval ratchets, safe tensor loading, quantization drift, resource budgets, Lethal Trifecta defense, & MCP/CLI hygiene.",
+    "- Skill: [`eval-and-tool-audit`](./skills/eval-and-tool-audit/SKILL.md) — Bounded audit of eval ratchets, model weight safety, quantization drift, prompt-injection boundaries, & MCP tool contracts."
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "numerical-and-dsp",
+  "name": "Numerical Computing, Floating-Point & Audio DSP",
+  "description": "Universal standards for floating-point algorithms, scientific solvers, shaders, simulations, and real-time audio/DSP pipelines covering IEEE 754 edge cases, numerical conditioning, cross-ISA determinism, and filter stability.",
+  "globs": [
+    "**/*.rs",
+    "**/*.c",
+    "**/*.cpp",
+    "**/*.py",
+    "**/*.wgsl",
+    "**/*.slang"
+  ],
+  "files": [
+    {
+      "source": "templates/domains/numerical-and-dsp/rules/numerical-and-dsp.md",
+      "target": ".agents/rules/numerical-and-dsp.md"
+    },
+    {
+      "source": "templates/domains/numerical-and-dsp/skills/numerical-audit/SKILL.md",
+      "target": ".agents/skills/numerical-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`numerical-and-dsp.md`](./rules/numerical-and-dsp.md) — IEEE 754 traps, FTZ/DAZ subnormals, numerical conditioning, cross-ISA determinism, & DSP filter stability.",
+    "- Skill: [`numerical-audit`](./skills/numerical-audit/SKILL.md) — Bounded verification of IEEE 754 edge inputs, conditioning/cancellation, cross-ISA determinism, & DSP stability."
+  ]
+}

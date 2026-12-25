@@ -1,0 +1,20 @@
+{
+  "id": "data-and-storage",
+  "name": "Databases, Query Plans & Storage Engines",
+  "description": "Universal standards for relational databases, embedded SQLite, and custom storage engines covering transaction isolation anomaly defense, query plan/index discipline, WAL/page checksums, RUM Conjecture tradeoffs, and mmap safety.",
+  "globs": [
+    "**/*.sql",
+    "**/migrations/**",
+    "**/db/**",
+    "**/storage/**"
+  ],
+  "files": [
+    {
+      "source": "templates/domains/data-and-storage/rules/data-and-storage.md",
+      "target": ".agents/rules/data-and-storage.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`data-and-storage.md`](./rules/data-and-storage.md) — Transaction isolation anomalies, `EXPLAIN (ANALYZE, BUFFERS)` index discipline, storage checksums, RUM tradeoffs, & SQLite defaults."
+  ]
+}
