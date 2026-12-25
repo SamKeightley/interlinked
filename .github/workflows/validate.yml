@@ -103,10 +103,15 @@ jobs:
           print(f"Placeholder parity OK ({len(declared)} placeholders declared and used)")
 
           broken = []
-          md_files = list((root / "templates/core").rglob("*.md")) + [
-              root / "templates/stacks/README.md",
-              root / "templates/domains/README.md",
-          ]
+          md_files = (
+              list((root / "templates/core").rglob("*.md"))
+              + list((root / "wiki").rglob("*.md"))
+              + [
+                  root / "README.md",
+                  root / "templates/stacks/README.md",
+                  root / "templates/domains/README.md",
+              ]
+          )
           for mf in md_files:
               text = mf.read_text(encoding="utf-8")
               for m in re.finditer(r"\]\((\.{1,2}/[^)#]+)", text):
@@ -115,5 +120,5 @@ jobs:
                       broken.append(f"{mf} -> {m.group(1)}")
           if broken:
               sys.exit(f"Broken relative links: {'; '.join(broken)}")
-          print("Internal template links OK")
+          print(f"Internal links OK ({len(md_files)} markdown files checked)")
           PY

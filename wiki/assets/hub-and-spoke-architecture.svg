@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" role="img" aria-labelledby="title desc">
+  <title id="title">Hub-and-Spoke Agent Context Architecture</title>
+  <desc id="desc">Diagram showing thin tool shims routing into a permanently 52-line root AGENTS.md hub, which delegates on-demand to .agents/INDEX.md across core rules, skills, language packs, and orthogonal domain packs.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .title { fill: #f8fafc; font: 700 20px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .subtitle { fill: #94a3b8; font: 400 13px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .label { fill: #f8fafc; font: 600 13px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .meta { fill: #cbd5e1; font: 400 11.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .mono { fill: #e2e8f0; font: 600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .badge { fill: #0f172a; font: 700 10.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .card { fill: #1e293b; stroke: #334155; stroke-width: 1.5; rx: 10; }
+      .hub { fill: #1e293b; stroke: #56b4e9; stroke-width: 2.2; rx: 12; }
+      .index { fill: #1e293b; stroke: #009e73; stroke-width: 2; rx: 12; }
+      .pack { fill: #1e293b; stroke: #e69f00; stroke-width: 1.5; rx: 10; }
+      .line { stroke: #64748b; stroke-width: 1.8; fill: none; }
+      .line-accent { stroke: #56b4e9; stroke-width: 2; fill: none; }
+      .line-green { stroke: #009e73; stroke-width: 1.8; fill: none; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#56b4e9"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#009e73"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="960" height="440" rx="14"/>
+
+  <!-- Header -->
+  <text x="36" y="42" class="title">Hub-and-Spoke Context Architecture</text>
+  <text x="36" y="64" class="subtitle">Always-loaded root stays frozen at 52 lines (&lt;100 budget) while skills and packs scale without context rot.</text>
+
+  <!-- Column 1: Thin Shims -->
+  <text x="36" y="104" class="meta">1. THIN POINTER SHIMS</text>
+  <rect class="card" x="36" y="118" width="184" height="50"/>
+  <text x="52" y="140" class="mono">CLAUDE.md</text>
+  <text x="52" y="157" class="meta">@AGENTS.md (Windows-safe)</text>
+
+  <rect class="card" x="36" y="180" width="184" height="50"/>
+  <text x="52" y="202" class="mono">.cursor/rules/*.mdc</text>
+  <text x="52" y="219" class="meta">alwaysApply pointer</text>
+
+  <rect class="card" x="36" y="242" width="184" height="50"/>
+  <text x="52" y="264" class="mono">copilot-instructions</text>
+  <text x="52" y="281" class="meta">Zero duplicated rules</text>
+
+  <rect class="card" x="36" y="304" width="184" height="50"/>
+  <text x="52" y="326" class="mono">GEMINI.md (opt.)</text>
+  <text x="52" y="343" class="meta">Antigravity reads AGENTS.md</text>
+
+  <!-- Arrows Shims -> Hub -->
+  <path class="line" d="M 220 143 C 252 143, 250 225, 282 225" marker-end="url(#arrow)"/>
+  <path class="line" d="M 220 205 C 252 205, 250 230, 282 230" marker-end="url(#arrow)"/>
+  <path class="line" d="M 220 267 C 252 267, 250 240, 282 240" marker-end="url(#arrow)"/>
+  <path class="line" d="M 220 329 C 252 329, 250 248, 282 248" marker-end="url(#arrow)"/>
+
+  <!-- Column 2: Root Hub -->
+  <text x="286" y="104" class="meta">2. ALWAYS-LOADED HUB</text>
+  <rect class="hub" x="286" y="118" width="218" height="236"/>
+  <rect x="302" y="132" width="104" height="20" rx="10" fill="#56b4e9"/>
+  <text x="313" y="146" class="badge">52 LINES FIXED</text>
+  <text x="302" y="174" class="mono">AGENTS.md</text>
+  <text x="302" y="198" class="meta">• Single / Affected / Full cmds</text>
+  <text x="302" y="218" class="meta">• Always / Ask / Never bounds</text>
+  <text x="302" y="238" class="meta">• Task-Tier Router (1 / 2 / 3)</text>
+  <text x="302" y="258" class="meta">• Canonical vs. Quarantine</text>
+  <text x="302" y="278" class="meta">• Known Landmines</text>
+  <text x="302" y="298" class="meta">• Pointer to .agents/INDEX.md</text>
+  <text x="302" y="330" class="meta" fill="#56b4e9">Non-Discoverable Filter Only</text>
+
+  <!-- Arrow Hub -> Index -->
+  <path class="line-accent" d="M 504 236 L 548 236" marker-end="url(#arrow-blue)"/>
+
+  <!-- Column 3: On-Demand Index -->
+  <text x="554" y="104" class="meta">3. ON-DEMAND ROUTER</text>
+  <rect class="index" x="554" y="156" width="152" height="160"/>
+  <rect x="568" y="170" width="94" height="20" rx="10" fill="#009e73"/>
+  <text x="578" y="184" class="badge">ZERO ROOT COST</text>
+  <text x="568" y="212" class="mono">.agents/INDEX.md</text>
+  <text x="568" y="236" class="meta">Full catalog of</text>
+  <text x="568" y="254" class="meta">core rules, skills,</text>
+  <text x="568" y="272" class="meta">stacks &amp; domains.</text>
+  <text x="568" y="296" class="meta">Auto-discovered</text>
+
+  <!-- Arrows Index -> Spokes -->
+  <path class="line-green" d="M 706 196 C 728 196, 730 146, 752 146" marker-end="url(#arrow-green)"/>
+  <path class="line-green" d="M 706 222 C 728 222, 730 212, 752 212" marker-end="url(#arrow-green)"/>
+  <path class="line-green" d="M 706 250 C 728 250, 730 278, 752 278" marker-end="url(#arrow-green)"/>
+  <path class="line-green" d="M 706 276 C 728 276, 730 344, 752 344" marker-end="url(#arrow-green)"/>
+
+  <!-- Column 4: Modular Spokes -->
+  <text x="756" y="104" class="meta">4. MODULAR SPOKES</text>
+  <rect class="card" x="756" y="118" width="168" height="54"/>
+  <text x="770" y="140" class="label">6 Core Rules</text>
+  <text x="770" y="158" class="meta">Design, 7 Laws, Security, Git</text>
+
+  <rect class="card" x="756" y="184" width="168" height="54"/>
+  <text x="770" y="206" class="label">14 Core Skills</text>
+  <text x="770" y="224" class="meta">Audit, Debug, Refactor, Sync</text>
+
+  <rect class="pack" x="756" y="250" width="168" height="54"/>
+  <text x="770" y="272" class="label">5 Language Stacks</text>
+  <text x="770" y="290" class="meta">Rust, TS, Python, Go, C/C++</text>
+
+  <rect class="pack" x="756" y="316" width="168" height="54"/>
+  <text x="770" y="338" class="label">14 Domain Packs</text>
+  <text x="770" y="356" class="meta">Opt-in by engineering trait</text>
+
+  <!-- Footer -->
+  <text x="36" y="408" class="meta">Colorblind-safe Okabe-Ito palette • Version-controlled SVG • Paired with CI validation (.github/workflows/validate.yml)</text>
+</svg>

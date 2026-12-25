@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="title2 desc2">
+  <title id="title2">Scale-Invariant Execution &amp; Convergent Assurance Pipeline</title>
+  <desc id="desc2">Flow diagram of the 5-stage pipeline: Contract Freeze, Red Gate and Mutation Tests, Isolated Execution for 1 or N agents, Deterministic Gate and Fresh-Context Defense-Attorney Retraction, leading to an objective PASS or BLOCKED sign-off.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .title { fill: #f8fafc; font: 700 20px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .subtitle { fill: #94a3b8; font: 400 13px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .step { fill: #f8fafc; font: 700 13px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .meta { fill: #cbd5e1; font: 400 11.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .badge { fill: #0f172a; font: 700 10.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .box { fill: #1e293b; stroke: #334155; stroke-width: 1.6; rx: 10; }
+      .box-blue { fill: #1e293b; stroke: #56b4e9; stroke-width: 1.8; rx: 10; }
+      .box-amber { fill: #1e293b; stroke: #e69f00; stroke-width: 1.8; rx: 10; }
+      .box-green { fill: #1e293b; stroke: #009e73; stroke-width: 2; rx: 10; }
+      .arrow { stroke: #94a3b8; stroke-width: 1.8; fill: none; }
+      .loop { stroke: #d55e00; stroke-width: 1.6; stroke-dasharray: 5 4; fill: none; }
+    </style>
+    <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="a-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d55e00"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="960" height="360" rx="14"/>
+
+  <text x="36" y="42" class="title">Scale-Invariant Delivery &amp; Convergent Assurance Loop</text>
+  <text x="36" y="64" class="subtitle">Identical workflow for 1 sequential agent or N parallel worktrees—exits with objective proof instead of infinite audits.</text>
+
+  <!-- Stage 1 -->
+  <rect class="box-blue" x="36" y="106" width="156" height="148"/>
+  <rect x="48" y="118" width="64" height="19" rx="9" fill="#56b4e9"/>
+  <text x="58" y="131" class="badge">STAGE 1</text>
+  <text x="48" y="158" class="step">Contract Freeze</text>
+  <text x="48" y="179" class="meta">• spec-feature</text>
+  <text x="48" y="197" class="meta">• Public types/APIs</text>
+  <text x="48" y="215" class="meta">• Disjoint file slices</text>
+  <text x="48" y="233" class="meta">• Land contract first</text>
+
+  <path class="arrow" d="M 192 180 L 218 180" marker-end="url(#a1)"/>
+
+  <!-- Stage 2 -->
+  <rect class="box" x="222" y="106" width="156" height="148"/>
+  <rect x="234" y="118" width="64" height="19" rx="9" fill="#cc79a7"/>
+  <text x="244" y="131" class="badge">STAGE 2</text>
+  <text x="234" y="158" class="step">Red Spec Gate</text>
+  <text x="234" y="179" class="meta">• Failing spec tests</text>
+  <text x="234" y="197" class="meta">• Attack / negative</text>
+  <text x="234" y="215" class="meta">• Characterization</text>
+  <text x="234" y="233" class="meta">• Clean-room option</text>
+
+  <path class="arrow" d="M 378 180 L 404 180" marker-end="url(#a1)"/>
+
+  <!-- Stage 3 -->
+  <rect class="box" x="408" y="106" width="156" height="148"/>
+  <rect x="420" y="118" width="64" height="19" rx="9" fill="#56b4e9"/>
+  <text x="430" y="131" class="badge">STAGE 3</text>
+  <text x="420" y="158" class="step">Isolated Build</text>
+  <text x="420" y="179" class="meta">• 1 loop or N trees</text>
+  <text x="420" y="197" class="meta">• 7 Dual-Sympathy</text>
+  <text x="420" y="215" class="meta">• Single → Affected</text>
+  <text x="420" y="233" class="meta">• 2-hypothesis stop</text>
+
+  <path class="arrow" d="M 564 180 L 590 180" marker-end="url(#a1)"/>
+
+  <!-- Stage 4 -->
+  <rect class="box-amber" x="594" y="106" width="166" height="148"/>
+  <rect x="606" y="118" width="64" height="19" rx="9" fill="#e69f00"/>
+  <text x="616" y="131" class="badge">STAGE 4</text>
+  <text x="606" y="158" class="step">Verify &amp; Retract</text>
+  <text x="606" y="179" class="meta">• Deterministic tools</text>
+  <text x="606" y="197" class="meta">• Mutation / PBT / DST</text>
+  <text x="606" y="215" class="meta">• Quote-first findings</text>
+  <text x="606" y="233" class="meta">• Fresh defense pass</text>
+
+  <path class="arrow" d="M 760 180 L 786 180" marker-end="url(#a1)"/>
+
+  <!-- Stage 5 -->
+  <rect class="box-green" x="790" y="106" width="134" height="148"/>
+  <rect x="802" y="118" width="76" height="19" rx="9" fill="#009e73"/>
+  <text x="812" y="131" class="badge">SIGN-OFF</text>
+  <text x="802" y="158" class="step">Verdict</text>
+  <text x="802" y="179" class="meta">• Delta = 0 check</text>
+  <text x="802" y="197" class="meta">• Ledger updated</text>
+  <text x="802" y="215" class="meta">• sync-docs parity</text>
+  <text x="802" y="233" class="meta">• Draft PR (&lt;=400L)</text>
+
+  <!-- Bounded Feedback Loop -->
+  <path class="loop" d="M 677 254 L 677 294 L 486 294 L 486 258" marker-end="url(#a-orange)"/>
+  <text x="498" y="314" class="meta" fill="#f59e0b">Bounded Evaluator-Optimizer Cap: max 2 cycles → escalate to human on unresolved root cause</text>
+
+  <text x="36" y="340" class="meta">Zero-Findings Permission prevents speculative churn • Accepted Risks recorded once in docs/assurance-ledger.md</text>
+</svg>
