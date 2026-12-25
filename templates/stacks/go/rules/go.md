@@ -16,6 +16,7 @@ description: High-assurance Go standards covering go vet, staticcheck, -race tes
 - **Bounded readers & resource cleanup:** Wrap untrusted HTTP/network bodies with `io.LimitReader` / `http.MaxBytesReader`. Never place `defer` inside unbounded loops.
 - **Injection & template safety:** Use `html/template` (never `text/template`) for HTML output, parameterized SQL queries, `filepath.Clean` + root containment checks (`filepath.Rel` / `os.Root` in Go 1.24+) for untrusted paths, and `crypto/rand` (never `math/rand`) for security tokens.
 
-## Verification & Efficiency
+## Verification, Fitness Functions & Efficiency
+- **Architectural Fitness Functions:** Enforce encapsulation with Go's compiler-checked `internal/` packages and forbid illegal cross-layer imports via `depguard` in `golangci-lint`; map package dependencies via `go list -deps`.
 - **Native Fuzzing:** Add `FuzzXxx(f *testing.F)` targets (`go test -fuzz=...`) for every custom parser, decoder, or protocol handler.
 - **Measure before optimizing:** Use `go test -bench=. -benchmem` and `pprof` before optimizing allocations; fix contention, unbounded slice growth, and N+1 network/DB calls first.

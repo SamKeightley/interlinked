@@ -17,6 +17,7 @@ description: High-assurance C and C++ standards covering strict compiler warning
 - **Explicit bounds & error checks:** Validate every external length/count before allocation (`size * count` overflow check) and check every syscall/library return code (never silently ignore `malloc`, `read`, `write`, or crypto API failures).
 - **No format-string vulnerabilities:** Always pass a string literal as the format argument (`printf("%s", user_str)`, never `printf(user_str)`).
 
-## Verification & Efficiency
+## Verification, Fitness Functions & Efficiency
+- **Architectural Fitness Functions:** Enforce module boundaries with strict CMake `PRIVATE` vs. `PUBLIC` target visibility (`target_link_libraries`/`target_include_directories`) and `include-what-you-use` so internal headers cannot leak across components.
 - **Mandatory Fuzzing for Parsers:** Build `libFuzzer` (`-fsanitize=fuzzer,address,undefined`) or `AFL++` targets for every parser or binary/network protocol handler.
 - **Measure before optimizing:** Profile (`perf`, Tracy, Benchmark) before breaking abstractions or adding unsafe optimizations—never disable bounds checks or sanitizers in test builds to chase unmeasured speedups.

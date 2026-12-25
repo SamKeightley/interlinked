@@ -49,8 +49,8 @@ Every **Candidate Finding** MUST include all four fields or be discarded immedia
 
 ## Phase 4: Adversarial Retraction Pass ("Defense Attorney")
 
-Before reporting any candidate to the user, switch roles and actively try to **disprove** every candidate finding:
-- Check upstream callers, middleware, validation layers, type invariants, and existing tests.
+Before reporting any candidate to the user, run a **fresh-context retraction pass**—ideally delegating to an isolated read-only verifier subagent (so the reviewer has zero builder/auditor confirmation bias), or explicitly switching roles to act as a defense attorney trying to **disprove** every candidate finding:
+- Check upstream callers (via LSP/references), middleware, validation layers, type invariants, and existing tests.
 - Confirm whether the attacker model in `docs/assurance-ledger.md` actually permits the claimed input.
 - **Retract** any candidate that is unreachable, already mitigated upstream, or purely theoretical (*"could fail if..."* with no concrete path).
 

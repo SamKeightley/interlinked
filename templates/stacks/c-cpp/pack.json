@@ -9,6 +9,7 @@
   ],
   "recommendedCommands": {
     "buildStrict": "cmake --build build -- -Wall -Wextra -Werror",
+    "affectedTest": "ctest --test-dir build -R <suite_regex> --output-on-failure",
     "lint": "clang-tidy -p build <file>",
     "sanitizerTests": "ctest --test-dir build-asan --output-on-failure",
     "hardeningFlags": "-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -Wl,-z,relro,-z,now"

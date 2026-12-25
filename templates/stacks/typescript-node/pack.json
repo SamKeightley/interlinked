@@ -8,6 +8,7 @@
   ],
   "recommendedCommands": {
     "singleTest": "pnpm vitest run <path/to/file.test.ts> -t \"<name>\"",
+    "affectedTest": "pnpm --filter ...<pkg> test",
     "fullTest": "pnpm test",
     "typecheck": "pnpm tsc --noEmit",
     "lint": "pnpm lint",

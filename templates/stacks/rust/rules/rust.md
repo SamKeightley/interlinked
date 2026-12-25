@@ -17,6 +17,7 @@ description: High-assurance Rust standards covering deterministic gates (Clippy,
 - **Async executor hygiene:** Never hold a `std::sync::Mutex` guard across an `.await` point, and never run blocking filesystem/CPU/network calls directly on an async worker thread (offload via `spawn_blocking`).
 - **Path & command safety:** Canonicalize untrusted paths against an allowed base directory (`canonicalize` + `starts_with`), and pass arguments separately to `std::process::Command` (never shell-concatenate).
 
-## Verification & Efficiency
+## Verification, Fitness Functions & Efficiency
+- **Architectural Fitness Functions:** Enforce module/layer boundaries via workspace crate DAGs in `Cargo.toml`, `[workspace.lints]` (`clippy::unwrap_used`, `unsafe_code`), and `cargo-deny` crate bans; inspect blast radius with `cargo tree -i <crate>` and iterate via `cargo test -p <crate>` before full workspace runs.
 - **Fuzz & Property-Based Testing:** Use `proptest` for parsers, codecs, and state machines, and `cargo-fuzz` (`libFuzzer`) on any parser consuming untrusted bytes.
 - **Measure before optimizing:** Avoid premature `clone()` micro-elimination that complicates lifetimes; profile first (`cargo bench` / `criterion` / flamegraph) and focus on algorithmic complexity, lock contention, and unbounded allocations (`Vec::with_capacity` with explicit caps on untrusted lengths).

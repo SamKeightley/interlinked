@@ -1,6 +1,6 @@
 # Agent Tool Boilerplate
 
-A pure agent-driven starter kit designed around empirical context-engineering research and high-assurance software engineering. Point any coding agent (Antigravity, Claude Code, Codex, Cursor, GitHub Copilot, etc.) at this repository and it will inspect your target repo, install a razor-thin `AGENTS.md` + `.agents/` architecture tailored to your stack, and add Windows-safe thin shims for the tools you use.
+A pure agent-driven starter kit engineered for both greenfield projects and large, complex brownfield codebases. Point any coding agent (Antigravity, Claude Code, Codex, Cursor, GitHub Copilot, etc.) at this repository and it will inspect your target repo, install a razor-thin `AGENTS.md` + `.agents/` harness tailored to your stack, and add Windows-safe thin shims for the tools you use.
 
 ## How to Use (Copy-Paste Prompt)
 
@@ -10,16 +10,21 @@ From inside your **new or existing target repository**, give your coding agent:
 
 ## What Makes This Boilerplate Different
 
-Built to eliminate the common failure modes of AI coding workflows (context rot, bloated `/init` dumps, infinite speculative audits, coercive ceremonies, and stale docs):
+Built around empirical context-engineering, critical-software assurance, and large-monorepo harness research:
 
-- **Non-Discoverable Filter:** Root `AGENTS.md` stays strictly under **100 lines** and records only what agents cannot infer in 2 seconds from configs or directory trees—exact commands (including **single-test** commands), hard boundaries, canonical example files, and known landmines.
-- **Adaptive Task-Tier Routing:** Scales rigor proportionally (*Tier 1* localized fixes run directly with zero ceremony; *Tier 2* features get a brief plan; *Tier 3* schema/auth/architecture changes require approval + ADR).
-- **Convergent Security & Fault Assurance:** Kills the "Infinite Audit Paradox" via `convergent-audit` + `docs/assurance-ledger.md`—separating security and fault lanes, running deterministic gates first, enforcing quote-first reachability with explicit zero-findings permission, running an adversarial **defense-attorney retraction pass**, and issuing an objective `PASS — Release-Ready` / `BLOCKED` verdict.
+- **Non-Discoverable Filter (<100-Line Root):** `AGENTS.md` stays strictly under 100 lines and records only what agents cannot infer in 2 seconds—exact commands (**Single → Affected → Full** test progression), hard boundaries, canonical examples vs. legacy quarantine, and known landmines.
+- **Brownfield & Large-Codebase Mastery:**
+  - **Legacy Quarantine (Do Not Imitate):** Stops agents from acting as "mirrors with momentum" that copy adjacent legacy debt.
+  - **Safe Refactoring (`safe-refactor`):** Enforces characterization tests on *unmodified* code, structural blast-radius mapping, Strangler Fig vertical slices, and an immutable test gate.
+  - **Structural-First Navigation:** Prefers LSP (`find-references`, call hierarchy), workspace dependency graphs (`cargo tree`, `nx graph`, `go list`), and AST/code-graph MCP tools over blind text grep.
+  - **Fresh-Context Builder / Verifier Split:** Separates code authoring from read-only diff verification and retraction passes to eliminate confirmation bias.
+  - **Brownfield Onboarding Mode:** Detects monorepos/workspaces in `BOOTSTRAP.md`, recommends sharded local `AGENTS.md` files, and suggests context-exclusion rules for generated/vendored directories.
+- **Adaptive Task-Tier Routing:** Scales rigor proportionally (*Tier 1* localized fixes run directly with zero ceremony; *Tier 2* features get blast-radius planning + affected suite; *Tier 3* schema/auth/architecture changes require approval + ADR).
+- **Convergent Security & Fault Assurance:** Kills the "Infinite Audit Paradox" via `convergent-audit` + `docs/assurance-ledger.md`—deterministic gates first, quote-first reachability with explicit zero-findings permission, adversarial **defense-attorney retraction pass**, and an objective `PASS — Release-Ready` / `BLOCKED` verdict.
 - **Measure-First Performance Auditing:** `performance-audit` requires baseline benchmarks/profiles before optimizing and forbids speculative micro-optimizations.
-- **Golden-Example Pointers Over Style Prose:** Points agents to 1 real exemplary file per pattern instead of 40 lines of style rules that drift.
-- **Compound, Graduate & Prune Lifecycle:** Captures hard-won lessons (`compound-and-prune`), graduates recurring failures into deterministic linters/tests, and deletes prose rules so context stays lean over time.
-- **Self-Auditing Context & Clean Session Handoffs:** Includes `audit-context` (context health check), `systematic-debug` (2-hypothesis stop rule), and `session-handoff` (gitignored `.agents/handoff.md`) for zero-rot continuity across sessions or tools.
-- **Language Assurance Stack Packs:** Auto-detected modular packs for **Rust**, **TypeScript/Node**, **Python**, **Go**, and **C/C++** providing deterministic gates, language kill-lists, and fuzz/PBT standards.
+- **Compound, Graduate & Prune Lifecycle:** `compound-and-prune` graduates recurring failures into deterministic linters or **Architectural Fitness Functions** and deletes superseded prose so context stays lean over time.
+- **Self-Auditing Context & Clean Session Handoffs:** Includes `audit-context`, `systematic-debug` (2-hypothesis stop rule), and `session-handoff` (gitignored `.agents/handoff.md`).
+- **Language Assurance Stack Packs:** Auto-detected packs for **Rust**, **TypeScript/Node**, **Python**, **Go**, and **C/C++** with deterministic gates, kill-lists, fitness functions, affected-test commands, and fuzz/PBT guidance.
 - **Single Source of Truth + Windows-Safe Shims:** `AGENTS.md` and `.agents/` are canonical; `CLAUDE.md`, `GEMINI.md`, Cursor `.mdc`, and Copilot files are tiny pointers (no fragile cross-platform symlinks).
 
 ## Repository Layout
@@ -28,20 +33,20 @@ Built to eliminate the common failure modes of AI coding workflows (context rot,
 .
 ├── README.md              # Human overview & usage prompt
 ├── AGENTS.md              # Dual-mode router for agents landing in this repo
-├── BOOTSTRAP.md           # Step-by-step agent onboarding protocol
+├── BOOTSTRAP.md           # Step-by-step agent onboarding protocol (Greenfield + Brownfield)
 ├── manifest.json          # Machine-readable catalog of templates, shims, & packs
 └── templates/
-    ├── core/              # Installed into every target repo (AGENTS.md, 3 rules, 9 skills, docs)
+    ├── core/              # Installed into every target repo (AGENTS.md, 3 rules, 10 skills, docs)
     ├── shims/             # Optional thin tool-specific pointer files
     └── stacks/            # Language assurance packs (rust, typescript-node, python, go, c-cpp)
 ```
 
 ## Included Language Stack Packs
 
-- [`rust`](templates/stacks/rust/pack.json) — Clippy, Miri, `cargo-audit`/`cargo-deny`, unsafe/panic kill-list, `proptest`/`cargo-fuzz`.
-- [`typescript-node`](templates/stacks/typescript-node/pack.json) — Strict `tsc`, runtime boundary schemas, prototype/XSS/ReDoS/injection kill-list, `fast-check`.
-- [`python`](templates/stacks/python/pack.json) — Ruff (`S`/Bandit), Pyright/Mypy, `pip-audit`, deserialization/shell/SSRF kill-list, `hypothesis`.
-- [`go`](templates/stacks/go/pack.json) — `go vet`, `staticcheck`, `-race`, `govulncheck`, goroutine/timeout/error kill-list, native `go test -fuzz`.
-- [`c-cpp`](templates/stacks/c-cpp/pack.json) — `-Wall -Wextra -Werror`, `clang-tidy`, ASan/UBSan/TSan, MISRA/CERT memory-safety kill-list, hardening flags, `libFuzzer`.
+- [`rust`](templates/stacks/rust/pack.json) — Clippy, Miri, `cargo-audit`/`cargo-deny`, crate DAG fitness functions, unsafe/panic kill-list, `proptest`/`cargo-fuzz`.
+- [`typescript-node`](templates/stacks/typescript-node/pack.json) — Strict `tsc`, runtime boundary schemas, `dependency-cruiser`/boundary fitness functions, prototype/XSS/ReDoS kill-list, `fast-check`.
+- [`python`](templates/stacks/python/pack.json) — Ruff (`S`/Bandit), Pyright/Mypy, `pip-audit`, `import-linter`/`tach` fitness functions, deserialization/shell/SSRF kill-list, `hypothesis`.
+- [`go`](templates/stacks/go/pack.json) — `go vet`, `staticcheck`, `-race`, `govulncheck`, `internal/` + `depguard` fitness functions, goroutine/timeout kill-list, native `go test -fuzz`.
+- [`c-cpp`](templates/stacks/c-cpp/pack.json) — `-Wall -Wextra -Werror`, `clang-tidy`, ASan/UBSan/TSan, CMake `PRIVATE`/`PUBLIC` fitness functions, MISRA/CERT kill-list, hardening flags, `libFuzzer`.
 
 See [templates/stacks/README.md](templates/stacks/README.md) to add additional stack packs.

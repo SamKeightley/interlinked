@@ -17,10 +17,11 @@ Ask: *Would a fresh agent discover this in 2 seconds from manifests, types, or t
 - **If YES:** Do not record it. Skip to Step 4 if stale rules already exist.
 - **If NO** (e.g., an undocumented CLI flag, a library bug, an impossible tool path, a subtle architectural invariant): proceed to Step 2.
 
-## Step 2: Rule Graduation Check (Tooling > Prose)
+## Step 2: Rule Graduation Check (Tooling & Fitness Functions > Prose)
 
 Before writing any English instruction, check whether the failure can be prevented **deterministically**:
-- Can a linter rule, formatter setting, strict compiler/type check, unit/architecture test, or git hook catch it automatically?
+- **Code/style/bug rule:** Can a linter rule, formatter setting, strict compiler/type check, unit/PBT test, or git hook catch it automatically?
+- **Architectural boundary rule:** Can an **architectural fitness function** (e.g., Rust workspace crate DAG / `cargo-deny`, TS `dependency-cruiser` / `no-restricted-imports`, Python `import-linter` / `tach`, Go `internal/` / `depguard`, CMake `PRIVATE` targets) enforce it mechanically?
 - **If YES:** Implement (or propose) the deterministic check instead of adding prose—and **delete** any existing prose rule that the check now supersedes.
 
 ## Step 3: Place Remaining Prose in the Narrowest Scope

@@ -7,7 +7,9 @@
   ],
   "recommendedCommands": {
     "singleTest": "go test -race -v -run <TestName> ./<pkg>",
+    "affectedTest": "go test -race ./<pkg>/...",
     "fullTest": "go test -race ./...",
+    "depGraph": "go list -f '{{.ImportPath}} -> {{.Imports}}' ./...",
     "lint": "go vet ./... && staticcheck ./...",
     "securityGate": "govulncheck ./...",
     "fuzz": "go test -fuzz=<FuzzName> -fuzztime=30s ./<pkg>"

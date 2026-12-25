@@ -16,6 +16,7 @@ description: High-assurance TypeScript and Node.js standards covering strict com
 - **Prototype pollution & ReDoS:** Guard dynamic object key lookups (`Object.hasOwn`, `Map`, or allowlisted keys; reject `__proto__`/`constructor`/`prototype`). Avoid catastrophic-backtracking regexes on untrusted input and enforce input length caps.
 - **Async & timeout hygiene:** Never leave floating unawaited promises; attach `AbortSignal.timeout(...)` to outbound HTTP/IPC calls and enforce request body size limits on servers.
 
-## Verification & Efficiency
+## Verification, Fitness Functions & Efficiency
+- **Architectural Fitness Functions:** Enforce layer and package boundaries mechanically with `dependency-cruiser`, `eslint-plugin-boundaries`, or `no-restricted-imports`; on monorepos, verify downstream blast radius via workspace filters (`pnpm --filter ...<pkg> test`, `nx affected -t test`, or `turbo run test --filter=...<pkg>`).
 - **Property-Based Testing:** Use `fast-check` for parsers, validators, serializers, and core domain invariants.
 - **Event-loop protection:** Never run synchronous I/O (`*Sync`) or heavy synchronous CPU loops on request-handling paths; benchmark before micro-optimizing and fix N+1 queries or unbounded in-memory caches first.

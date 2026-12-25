@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, adaptive task tiers, convergent security/fault assurance, and language stack packs.",
+  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, brownfield/monorepo mastery, convergent security/fault assurance, and language stack packs.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -11,21 +11,21 @@
       "source": "templates/core/AGENTS.md",
       "target": "AGENTS.md",
       "required": true,
-      "purpose": "Lean (<100 lines) canonical root instructions: exact commands, autonomy boundaries, adaptive task tiers, canonical examples, known landmines, and on-demand routing."
+      "purpose": "Lean (<100 lines) canonical root instructions: exact commands (single/affected/full), autonomy boundaries, adaptive task tiers, canonical examples vs. legacy quarantine, known landmines, and on-demand routing."
     },
     {
       "id": "rule-engineering",
       "source": "templates/core/.agents/rules/engineering.md",
       "target": ".agents/rules/engineering.md",
       "required": true,
-      "purpose": "Scope discipline, canonical-example mimicry, deterministic tooling over prose, error handling, and dependency hygiene."
+      "purpose": "Scope discipline, canonical-example mimicry, legacy quarantine, architectural fitness functions, blast-radius checks, and dependency hygiene."
     },
     {
       "id": "rule-verification",
       "source": "templates/core/.agents/rules/verification.md",
       "target": ".agents/rules/verification.md",
       "required": true,
-      "purpose": "Evidence-based completion, single-test-first iteration, test integrity, and 2-hypothesis stop condition."
+      "purpose": "Evidence-based completion, single/affected/full test progression, immutable characterization test integrity, and 2-hypothesis stop condition."
     },
     {
       "id": "rule-security",
@@ -39,14 +39,21 @@
       "source": "templates/core/.agents/skills/orient-codebase/SKILL.md",
       "target": ".agents/skills/orient-codebase/SKILL.md",
       "required": true,
-      "purpose": "Fast cold-start orientation checking ephemeral handoffs, sharded AGENTS.md files, and keeping docs synchronized."
+      "purpose": "Structural-first orientation (LSP/code-graph/workspace dep-graph) checking ephemeral handoffs, sharded AGENTS.md files, and legacy quarantine."
     },
     {
       "id": "skill-plan-and-verify",
       "source": "templates/core/.agents/skills/plan-and-verify/SKILL.md",
       "target": ".agents/skills/plan-and-verify/SKILL.md",
       "required": true,
-      "purpose": "Structured planning, incremental implementation, and verification for Tier 2 and Tier 3 tasks."
+      "purpose": "Blast-radius mapping, compact planning, incremental implementation, and fresh-context Builder/Verifier review for Tier 2 and Tier 3 tasks."
+    },
+    {
+      "id": "skill-safe-refactor",
+      "source": "templates/core/.agents/skills/safe-refactor/SKILL.md",
+      "target": ".agents/skills/safe-refactor/SKILL.md",
+      "required": true,
+      "purpose": "Brownfield legacy refactoring: characterization tests on unmodified code, structural impact mapping, Strangler Fig vertical slices, and immutable test gates."
     },
     {
       "id": "skill-systematic-debug",
@@ -60,7 +67,7 @@
       "source": "templates/core/.agents/skills/convergent-audit/SKILL.md",
       "target": ".agents/skills/convergent-audit/SKILL.md",
       "required": true,
-      "purpose": "Bounded security & fault audit with deterministic gates, quote-first reachability, zero-findings permission, adversarial retraction pass, and objective Sign-Off Verdict."
+      "purpose": "Bounded security & fault audit with deterministic gates, quote-first reachability, zero-findings permission, fresh-context retraction pass, and objective Sign-Off Verdict."
     },
     {
       "id": "skill-performance-audit",
@@ -74,7 +81,7 @@
       "source": "templates/core/.agents/skills/compound-and-prune/SKILL.md",
       "target": ".agents/skills/compound-and-prune/SKILL.md",
       "required": true,
-      "purpose": "Capture non-discoverable lessons, graduate recurring failures into deterministic tooling, and prune stale prose to prevent context rot."
+      "purpose": "Capture non-discoverable lessons, graduate recurring failures into deterministic linters or architectural fitness functions, and prune stale prose."
     },
     {
       "id": "skill-audit-context",
@@ -209,11 +216,13 @@
     "CMD_INSTALL": "Command to install project dependencies.",
     "CMD_DEV": "Command to start the local development environment or server.",
     "CMD_TEST_SINGLE": "Fast command to run a single test file or single test case during iteration.",
+    "CMD_TEST_AFFECTED": "Command to test only the modified package/crate/affected dependency graph in large repos (omit row if single-package repo).",
     "CMD_TEST": "Command to run the full automated test suite.",
     "CMD_LINT": "Command to run linting and formatting checks.",
     "CMD_TYPECHECK": "Command to run static type checking (omit row if not applicable).",
     "CMD_BUILD": "Command to produce a production build or package.",
     "CANONICAL_EXAMPLE_ROWS": "Markdown table rows mapping key code patterns (e.g., API route, service, test) to 1 exemplary real file path.",
+    "LEGACY_QUARANTINE": "Directories or legacy patterns agents must NOT imitate, pointing to their modern replacement (remove line if greenfield/none).",
     "KNOWN_LANDMINES": "Non-obvious environment quirks, tool limitations, ruled-out approaches, and hard project-specific constraints.",
     "ARCHITECTURE_OVERVIEW": "High-level summary of components, boundaries, and data flow.",
     "KEY_INVARIANTS": "Critical assumptions, contracts, or invariants that must not be broken."
