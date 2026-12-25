@@ -28,7 +28,7 @@ You are bootstrapping or expanding a **target repository** using templates from 
 Before asking the user anything, inspect the **target repository** (read-only) to infer as much as possible:
 
 1. **Project scale & mode:** Classify the repo as **Greenfield** (empty/brand new), **Standard Existing**, or **Large Brownfield / Monorepo** (multi-crate, multi-package workspace, or >50 source files). Check if Git is initialized.
-2. **Stack, workspace & tooling:** Inspect manifests and configs (`Cargo.toml` including `[workspace]`, `package.json`, `pnpm-workspace.yaml`, `nx.json`, `turbo.json`, `pyproject.toml`, `go.mod`, `go.work`, `CMakeLists.txt`, `Makefile`, `justfile`, CI workflows, etc.).
+2. **Stack, workspace & policy signals:** Inspect manifests and configs (`Cargo.toml` including `[workspace]`, `package.json`, `pnpm-workspace.yaml`, `nx.json`, `turbo.json`, `pyproject.toml`, `go.mod`, `go.work`, `CMakeLists.txt`, `Makefile`, `justfile`, CI workflows, `.gitattributes`, pinned toolchain files like `rust-toolchain.toml`/`.nvmrc`/`.python-version`). Note if the repo enforces a **Zero-Dependency / Clean-Room** policy (e.g., zero external `crates.io` deps or `#![forbid(unsafe_code)]`) so you record that invariant explicitly in `AGENTS.md`.
 3. **Executable commands (critical):** Extract exact install, dev, **single-test**, **affected/package test** (for workspaces/monorepos), full test, lint/format, typecheck, and build commands—including exact package manager and runner flags.
 4. **Canonical example files:** In existing codebases, identify 1–3 clean, representative files (e.g., an API route, service module, UI view, or test file) that exemplify the repo's real idioms—so `AGENTS.md` points to code instead of prose style rules.
 5. **Brownfield / Monorepo Signals (skip if greenfield):**
@@ -45,7 +45,7 @@ Ask **only** what you could not infer from Phase 2 (keep it to 2–5 short quest
 - **Project summary** (only if greenfield or no README/description): 1–2 sentence description of what the project will be and its intended stack.
 - **Agent shims:** Ask which coding agents will be used so you only install needed shims from `manifest.json` (`shims`).
   - *Note:* Antigravity and Codex natively read `AGENTS.md` and `.agents/` — `GEMINI.md` is only needed if the user also uses tools that strictly require `GEMINI.md`.
-- **Language packs & opt-in domain packs:** Recommend matching language `packs` and relevant `domains` (`testing-architecture`, `architecture-health`, `ui-engineering`, `data-migrations`, `observability`, `devops-release`) and confirm—install *only* the domains this repo genuinely uses.
+- **Language packs & opt-in domain packs:** Recommend matching language `packs` and relevant `domains` (`testing-architecture`, `architecture-health`, `ui-engineering`, `web-engineering`, `api-design`, `legacy-migration`, `data-migrations`, `observability`, `devops-release`, `crypto-protocol`, `game-engine`, `compiler-lang`) and confirm—install *only* the domains this repo genuinely uses.
 - **Git / PR policy:** Confirm whether to keep the default **PR-first policy** (short-lived branches, atomic Conventional Commits, Draft PRs, never push directly to `main`) or relax it for a solo scratch repo.
 - **Brownfield-specific questions (only for existing/large repos):**
   - **Legacy Quarantine:** Which directories or old patterns must agents **NOT** imitate (and what should they mirror instead)?
@@ -55,7 +55,7 @@ Alongside your questions, present a concise **Bootstrap Plan** listing every tar
 - `CREATE` — file does not exist in target repo.
 - `MERGE` — file exists; preserve existing project-specific content and integrate missing sections cleanly.
 - `SKIP` — file exists and should be left untouched (explain why).
-- Also note if you will append `.agents/handoff.md` to `.gitignore`, propose any sharded subdirectory `AGENTS.md` files (for large workspaces), or suggest context-exclusion patterns (e.g., `.cursorignore`) for generated/vendored directories.
+- Also note if you will append `.agents/handoff.md` to `.gitignore`, recommend `.gitattributes` (`* text=auto eol=lf`) and pinned toolchain files if missing, propose any sharded subdirectory `AGENTS.md` files (for large workspaces), or suggest context-exclusion patterns (e.g., `.cursorignore`) for generated/vendored directories.
 
 **Non-Destructive Rule:** Never silently overwrite existing files in the target repository. Wait for the user's answers/approval before writing.
 
