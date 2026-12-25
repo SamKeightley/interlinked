@@ -57,7 +57,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ## Modular Pack Catalog
 
-Install *only* the packs matching your repository's languages and orthogonal engineering traits (`manifest.json` `v11.3.0`):
+Install *only* the packs matching your repository's languages and orthogonal engineering traits (`manifest.json` `v11.3.1`):
 
 ### Language Assurance Packs (`templates/stacks/` — 5 Packs)
 - [`rust`](./templates/stacks/rust/pack.json) · [`typescript-node`](./templates/stacks/typescript-node/pack.json) · [`python`](./templates/stacks/python/pack.json) · [`go`](./templates/stacks/go/pack.json) · [`c-cpp`](./templates/stacks/c-cpp/pack.json)
