@@ -34,6 +34,7 @@ Ask **only** what you could not infer from Phase 2 (keep it to 2–5 short quest
 - **Agent shims:** Ask which coding agents will be used so you only install needed shims from `manifest.json` (`shims`).
   - *Note:* Antigravity and Codex natively read `AGENTS.md` and `.agents/` — `GEMINI.md` is only needed if the user also uses tools that strictly require `GEMINI.md`.
 - **Stack packs:** Recommend matching `packs` from `manifest.json` for the detected/chosen stack(s) and confirm.
+- **Git / PR policy:** Confirm whether to keep the default **PR-first policy** (short-lived branches, atomic Conventional Commits, Draft PRs, never push directly to `main`) or relax it for a solo scratch repo.
 - **Brownfield-specific questions (only for existing/large repos):**
   - **Legacy Quarantine:** Which directories or old patterns must agents **NOT** imitate (and what should they mirror instead)?
   - **Crown Jewels / Landmines:** Which 2–3 subsystems have the highest blast radius or non-obvious environment/tool traps?

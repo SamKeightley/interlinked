@@ -22,6 +22,7 @@ Built around empirical context-engineering, critical-software assurance, and lar
 - **Adaptive Task-Tier Routing:** Scales rigor proportionally (*Tier 1* localized fixes run directly with zero ceremony; *Tier 2* features get blast-radius planning + affected suite; *Tier 3* schema/auth/architecture changes require approval + ADR).
 - **Convergent Security & Fault Assurance:** Kills the "Infinite Audit Paradox" via `convergent-audit` + `docs/assurance-ledger.md`—deterministic gates first, quote-first reachability with explicit zero-findings permission, adversarial **defense-attorney retraction pass**, and an objective `PASS — Release-Ready` / `BLOCKED` verdict.
 - **Measure-First Performance Auditing:** `performance-audit` requires baseline benchmarks/profiles before optimizing and forbids speculative micro-optimizations.
+- **Git & GitHub PR Hygiene:** `git-workflow.md`, `git-pr-workflow`, and `.github/pull_request_template.md` enforce protected `main`, short-lived branches / worktree isolation, atomic Conventional Commits (separating refactors from behavior), <=400-line PRs (or stacked PRs), and reviewer-first Draft PRs with explicit Reviewer Focus Areas.
 - **Compound, Graduate & Prune Lifecycle:** `compound-and-prune` graduates recurring failures into deterministic linters or **Architectural Fitness Functions** and deletes superseded prose so context stays lean over time.
 - **Self-Auditing Context & Clean Session Handoffs:** Includes `audit-context`, `systematic-debug` (2-hypothesis stop rule), and `session-handoff` (gitignored `.agents/handoff.md`).
 - **Language Assurance Stack Packs:** Auto-detected packs for **Rust**, **TypeScript/Node**, **Python**, **Go**, and **C/C++** with deterministic gates, kill-lists, fitness functions, affected-test commands, and fuzz/PBT guidance.
@@ -36,7 +37,7 @@ Built around empirical context-engineering, critical-software assurance, and lar
 ├── BOOTSTRAP.md           # Step-by-step agent onboarding protocol (Greenfield + Brownfield)
 ├── manifest.json          # Machine-readable catalog of templates, shims, & packs
 └── templates/
-    ├── core/              # Installed into every target repo (AGENTS.md, 3 rules, 10 skills, docs)
+    ├── core/              # Installed into every target repo (AGENTS.md, 4 rules, 11 skills, docs, PR template)
     ├── shims/             # Optional thin tool-specific pointer files
     └── stacks/            # Language assurance packs (rust, typescript-node, python, go, c-cpp)
 ```
