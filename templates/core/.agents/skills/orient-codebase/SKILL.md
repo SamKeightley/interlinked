@@ -27,5 +27,6 @@ Build an accurate mental model quickly—especially on large codebases—without
    - Run `git status --short` and `git log -n 10 --oneline` to see active work and conventions.
 5. **Jump straight to the active slice:**
    - Open the relevant Canonical Example file from `AGENTS.md` and the specific source/test files for the task—never recursively dump large directory trees.
-6. **Flag stale context:**
+6. **Flag stale context & upstream `interlinked` updates:**
    - If `AGENTS.md` commands, canonical examples, quarantine rules, or landmines are out of date, note the drift (or run `audit-context` if widespread).
+   - **Non-blocking upstream version check:** If `.agents/interlinked.lock.json` exists and network access is available, compare its `interlinkedVersion` against `upstreamManifestUrl` (default `https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json`, or run `interlinked.py check-update --target .`). If a newer upstream release is available, mention it briefly and offer a **Mode 3 non-destructive upgrade** (`upgrade --dry-run`)—never auto-upgrade mid-task without user approval, and skip silently when offline.

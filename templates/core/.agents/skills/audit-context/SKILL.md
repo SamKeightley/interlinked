@@ -28,6 +28,9 @@ Treat repository agent instructions like production code: test them for drift, b
    - Flag contradictory rules across `AGENTS.md`, `.agents/rules/`, and sharded subdirectory `AGENTS.md` files.
 5. **Ephemeral Hygiene:**
    - Check whether `.agents/handoff.md` is gitignored and whether a stale handoff file from an old completed task should be deleted.
+6. **Upstream `interlinked` Version Freshness:**
+   - Compare `.agents/interlinked.lock.json` (`interlinkedVersion` / `interlinkedCommit`) against `upstreamManifestUrl` (`https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json`) or run `interlinked.py check-update --target .` (skip gracefully if offline).
+   - Flag version drift (or pre-lockfile `.agents/` installs lacking `.agents/interlinked.lock.json`) and recommend a **Mode 3 non-destructive upgrade** (`upgrade --dry-run`) so the repository stays aligned with the latest upstream rules and skills.
 
 ## Output
 

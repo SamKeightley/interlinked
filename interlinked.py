@@ -11,9 +11,14 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, BinaryIO
 
+DEFAULT_UPSTREAM_REPO = "https://github.com/SamKeightley/interlinked"
+DEFAULT_UPSTREAM_MANIFEST_URL = "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json"
 LOCK_REL = ".agents/interlinked.lock.json"
 INDEX_REL = ".agents/INDEX.md"
 FITNESS_REL = ".agents/fitness.json"
@@ -579,6 +584,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
         "schemaVersion": manifest.get("schemaVersion", "1.0.0"),
         "interlinkedVersion": manifest["version"],
         "interlinkedCommit": _git_head(kit_root),
+        "upstreamRepo": manifest.get("upstreamRepo", DEFAULT_UPSTREAM_REPO),
+        "upstreamManifestUrl": manifest.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL),
         "preset": preset_name,
         "packs": packs,
         "domains": domains,
@@ -1460,6 +1467,20 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
             },
             "annotations": ro_hints,
         },
+        {
+            "name": "check_update",
+            "description": "Compare a repository's installed interlinked version against upstream manifest.json (read-only, non-blocking offline fallback).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "upstreamUrl": {"type": "string", "description": "Optional upstream manifest.json HTTPS URL override."},
+                    "timeout": {"type": "number", "description": "HTTP timeout in seconds (default 3.0)."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
     ]
 
 
@@ -1535,6 +1556,16 @@ def _mcp_call_tool(
             min_confidence=float(arguments.get("minConfidence", 0.6)),
             max_commits=int(arguments.get("maxCommits", 200)),
             files_override=files_override,
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "check_update":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        payload = _evaluate_check_update(
+            tgt,
+            upstream_url=arguments.get("upstreamUrl"),
+            kit_root=kit_root if not arguments.get("upstreamUrl") else None,
+            timeout=float(arguments.get("timeout", 3.0)),
         )
         return ok_result(json.dumps(payload, indent=2))
 
@@ -1731,12 +1762,173 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         {
             "interlinkedVersion": manifest["version"],
             "interlinkedCommit": _git_head(kit_root),
+            "upstreamRepo": manifest.get("upstreamRepo", lock.get("upstreamRepo", DEFAULT_UPSTREAM_REPO)),
+            "upstreamManifestUrl": manifest.get(
+                "upstreamManifestUrl", lock.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL)
+            ),
             "managedFiles": dict(sorted(managed.items())),
         }
     )
     _write_text(lock_path, json.dumps(lock, indent=2) + "\n", newline, dry_run)
     print(f"Upgrade summary: updated={updated}, added={added}, skipped_customized={skipped_custom}, version={manifest['version']}")
     return 0 if dry_run else run_check(target, strict_ledger=False, as_json=False)
+
+
+def _parse_semver(version: str | None) -> tuple[int, int, int] | None:
+    if not isinstance(version, str):
+        return None
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", version.strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _evaluate_check_update(
+    target: Path,
+    upstream_url: str | None = None,
+    kit_root: Path | None = None,
+    timeout: float = 3.0,
+) -> dict[str, Any]:
+    target = target.resolve()
+    lock_path = target / LOCK_REL
+    lock: dict[str, Any] | None = None
+    installed_version: str | None = None
+    installed_commit: str | None = None
+    if lock_path.is_file():
+        try:
+            lock = json.loads(lock_path.read_text(encoding="utf-8"))
+            installed_version = lock.get("interlinkedVersion")
+            installed_commit = lock.get("interlinkedCommit")
+        except (OSError, json.JSONDecodeError) as exc:
+            return {
+                "ok": False,
+                "status": "INVALID_LOCKFILE",
+                "target": str(target),
+                "error": f"Could not parse {LOCK_REL}: {exc}",
+            }
+    elif not (target / ".agents").is_dir():
+        return {
+            "ok": True,
+            "status": "NOT_INSTALLED",
+            "target": str(target),
+            "installedVersion": None,
+            "upstreamVersion": None,
+            "updateAvailable": False,
+        }
+
+    eff_url = (
+        upstream_url
+        or (lock.get("upstreamManifestUrl") if lock else None)
+        or DEFAULT_UPSTREAM_MANIFEST_URL
+    )
+    eff_repo = (lock.get("upstreamRepo") if lock else None) or DEFAULT_UPSTREAM_REPO
+
+    upstream_manifest: dict[str, Any] | None = None
+    source_desc = eff_url
+    if kit_root is not None:
+        mpath = kit_root.resolve() / "manifest.json"
+        source_desc = str(mpath)
+        try:
+            upstream_manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return {
+                "ok": False,
+                "status": "ERROR",
+                "target": str(target),
+                "installedVersion": installed_version,
+                "error": f"Could not read local upstream manifest at {mpath}: {exc}",
+            }
+    else:
+        parsed = urllib.parse.urlparse(eff_url)
+        if parsed.scheme not in ("https", "http"):
+            return {
+                "ok": False,
+                "status": "ERROR",
+                "target": str(target),
+                "installedVersion": installed_version,
+                "error": f"Unsupported upstream URL scheme (must be http/https): {eff_url}",
+            }
+        req = urllib.request.Request(eff_url, headers={"User-Agent": "interlinked-check-update"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                upstream_manifest = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            return {
+                "ok": True,
+                "status": "OFFLINE",
+                "target": str(target),
+                "installedVersion": installed_version,
+                "installedCommit": installed_commit,
+                "upstreamVersion": None,
+                "upstreamSource": source_desc,
+                "updateAvailable": False,
+                "note": f"Could not reach upstream ({exc}); skipped non-blockingly.",
+            }
+
+    upstream_version = upstream_manifest.get("version")
+    inst_sv = _parse_semver(installed_version)
+    up_sv = _parse_semver(upstream_version)
+
+    if lock is None:
+        status = "UPDATE_AVAILABLE"
+        update_available = True
+        note = "Pre-lockfile .agents/ installation detected; re-bootstrap or adopt lockfile to track upgrades."
+    elif inst_sv is not None and up_sv is not None:
+        if inst_sv < up_sv:
+            status = "UPDATE_AVAILABLE"
+            update_available = True
+            note = f"Run Mode 3 upgrade: clone {eff_repo} to OS temp and execute `python <tmp>/interlinked/interlinked.py upgrade --target . --dry-run`."
+        else:
+            status = "UP_TO_DATE"
+            update_available = False
+            note = "Installed interlinked baseline matches or exceeds upstream."
+    elif installed_version != upstream_version:
+        status = "UPDATE_AVAILABLE"
+        update_available = True
+        note = f"Version string differs ({installed_version} vs {upstream_version})."
+    else:
+        status = "UP_TO_DATE"
+        update_available = False
+        note = "Installed interlinked baseline matches upstream."
+
+    return {
+        "ok": True,
+        "status": status,
+        "target": str(target),
+        "installedVersion": installed_version,
+        "installedCommit": installed_commit,
+        "upstreamVersion": upstream_version,
+        "upstreamRepo": eff_repo,
+        "upstreamSource": source_desc,
+        "updateAvailable": update_available,
+        "note": note,
+    }
+
+
+def cmd_check_update(args: argparse.Namespace) -> int:
+    kit_root = Path(args.kit_root) if args.kit_root else None
+    payload = _evaluate_check_update(
+        Path(args.target),
+        upstream_url=args.upstream_url,
+        kit_root=kit_root,
+        timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        st = payload["status"]
+        inst = payload.get("installedVersion") or "untracked"
+        up = payload.get("upstreamVersion") or "unreachable"
+        print(f"interlinked check-update: {st} (installed={inst}, upstream={up})")
+        if payload.get("note"):
+            print(f"  {payload['note']}")
+        if payload.get("error"):
+            print(f"  [ERR] {payload['error']}")
+    if not payload.get("ok", False):
+        return 1
+    if args.strict and payload.get("status") in ("UPDATE_AVAILABLE", "OFFLINE"):
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1799,6 +1991,15 @@ def main(argv: list[str] | None = None) -> int:
     pu.add_argument("--overlay", default=None)
     pu.add_argument("--dry-run", action="store_true")
     pu.set_defaults(func=cmd_upgrade)
+
+    pcu = sub.add_parser("check-update", help="Compare installed interlinked version against upstream manifest.json")
+    pcu.add_argument("--target", required=True)
+    pcu.add_argument("--upstream-url", default=None, help="Optional upstream manifest.json HTTPS URL")
+    pcu.add_argument("--kit-root", default=None, help="Optional local upstream kit directory (offline comparison)")
+    pcu.add_argument("--timeout", type=float, default=3.0, help="HTTP timeout in seconds (default 3.0)")
+    pcu.add_argument("--strict", action="store_true", help="Exit non-zero if behind upstream or offline")
+    pcu.add_argument("--json", action="store_true")
+    pcu.set_defaults(func=cmd_check_update)
 
     ns = p.parse_args(argv)
     return int(ns.func(ns))

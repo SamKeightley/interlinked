@@ -4,7 +4,7 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), zero-dependency deterministic engine (`interlinked.py`: `apply`, `check`, `verify`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, `mcp`), modular rules, on-demand Super-Agent skills, and Windows-safe cross-agent shims.
+A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), zero-dependency deterministic engine (`interlinked.py`: `apply`, `check`, `check-update`, `verify`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, `mcp`), modular rules, on-demand Super-Agent skills, and Windows-safe cross-agent shims.
 
 ---
 
@@ -63,7 +63,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 15 core lifecycle skills, living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v13.0.0`):** Install *only* the packs matching your repository's active stacks and traits.
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v13.1.0`):** Install *only* the packs matching your repository's active stacks and traits.
 - **Ring 2 (Open Community Packs & Org Overlays):** Author private or domain-specific packs conforming to [`pack.schema.json`](./pack.schema.json), validate mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
@@ -112,7 +112,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── README.md                       # Quickstart, wiki map, & 3-Ring pack catalog
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Mode 1 Bootstrap, Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
-├── interlinked.py                  # Zero-dep Python stdlib engine (apply, check, verify, upgrade, cochange, validate-pack, mcp)
+├── interlinked.py                  # Zero-dep Python stdlib engine (apply, check, check-update, verify, upgrade, cochange, validate-pack, mcp)
 ├── manifest.json                   # Authoritative catalog (29 core, 7 shims, 14 stacks, 26 domains, 12 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for Ring 1 & Ring 2 community packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults

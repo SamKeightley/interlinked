@@ -813,11 +813,11 @@ class TestInterlinked(unittest.TestCase):
         # Verify initialize
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "interlinked")
 
-        # Verify tools/list: all 5 tools with strictly read-only hints
+        # Verify tools/list: all 6 tools with strictly read-only hints
         tools = responses[1]["result"]["tools"]
         self.assertEqual(
             [t["name"] for t in tools],
-            ["list_packs", "read_rule", "read_skill", "run_check", "run_cochange"],
+            ["list_packs", "read_rule", "read_skill", "run_check", "run_cochange", "check_update"],
         )
         for tool in tools:
             self.assertTrue(tool["annotations"]["readOnlyHint"], tool["name"])
@@ -860,6 +860,73 @@ class TestInterlinked(unittest.TestCase):
         capped = interlinked._cap_mcp_text(big)
         self.assertLessEqual(len(capped.encode("utf-8")), interlinked.MCP_MAX_OUTPUT_BYTES)
         self.assertIn("[truncated at 16 KB limit]", capped)
+
+    def test_check_update_statuses_and_offline_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "repo"
+            target.mkdir()
+            vars_file = _write_vars(
+                Path(td) / "vars.json",
+                {
+                    "packs": ["rust"],
+                    "domains": ["testing-architecture"],
+                    "shims": ["claude"],
+                    "placeholders": _sample_placeholders(),
+                },
+            )
+
+            # 1. Not installed yet
+            rc0, out0 = _run_cli("check-update", "--target", str(target), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc0, 0, out0)
+            self.assertEqual(json.loads(out0)["status"], "NOT_INSTALLED")
+
+            # 2. Apply and verify UP_TO_DATE against local kit
+            rc_apply, out_apply = _run_cli("apply", "--vars", str(vars_file), "--target", str(target))
+            self.assertEqual(rc_apply, 0, out_apply)
+            rc1, out1 = _run_cli("check-update", "--target", str(target), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc1, 0, out1)
+            p1 = json.loads(out1)
+            self.assertEqual(p1["status"], "UP_TO_DATE")
+            self.assertFalse(p1["updateAvailable"])
+
+            # 3. Simulate older installed lockfile -> UPDATE_AVAILABLE (and strict returns 1)
+            lock_path = target / interlinked.LOCK_REL
+            lock_data = json.loads(lock_path.read_text(encoding="utf-8"))
+            self.assertIn("upstreamManifestUrl", lock_data)
+            lock_data["interlinkedVersion"] = "11.2.0"
+            lock_path.write_text(json.dumps(lock_data, indent=2) + "\n", encoding="utf-8")
+
+            rc2, out2 = _run_cli("check-update", "--target", str(target), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc2, 0, out2)
+            p2 = json.loads(out2)
+            self.assertEqual(p2["status"], "UPDATE_AVAILABLE")
+            self.assertTrue(p2["updateAvailable"])
+            self.assertEqual(p2["installedVersion"], "11.2.0")
+
+            rc2_strict, _ = _run_cli(
+                "check-update", "--target", str(target), "--kit-root", str(KIT_ROOT), "--strict", "--json"
+            )
+            self.assertEqual(rc2_strict, 1)
+
+            # 4. Pre-lockfile legacy .agents/ directory -> UPDATE_AVAILABLE
+            lock_path.unlink()
+            rc3, out3 = _run_cli("check-update", "--target", str(target), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc3, 0, out3)
+            self.assertEqual(json.loads(out3)["status"], "UPDATE_AVAILABLE")
+
+            # 5. Unreachable URL degrades gracefully to OFFLINE (exit 0 without --strict)
+            rc4, out4 = _run_cli(
+                "check-update",
+                "--target",
+                str(target),
+                "--upstream-url",
+                "http://127.0.0.1:1/manifest.json",
+                "--timeout",
+                "0.3",
+                "--json",
+            )
+            self.assertEqual(rc4, 0, out4)
+            self.assertEqual(json.loads(out4)["status"], "OFFLINE")
 
 
 if __name__ == "__main__":

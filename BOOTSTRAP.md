@@ -13,9 +13,9 @@ You are bootstrapping or expanding a **target repository** using templates from 
   3. Copy the pack's `files` into `.agents/rules/` and `.agents/skills/` (never silently overwriting custom rules).
   4. Append each pack's `indexEntries` under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`**—never inflate root `AGENTS.md`.
   5. Verify links and zero broken paths (via `python <tmp>/interlinked.py check --target .` if Python 3 is available), then hand off.
-- **Mode 3 — Non-Destructive Upgrade (`interlinked.py upgrade`):** Target repo already has `.agents/interlinked.lock.json` and the user wants to pull newer `interlinked` rules/skills without overwriting custom `AGENTS.md`, `docs/`, or locally edited rules →
-  1. Acquire the latest (or pinned tag/SHA) `interlinked` into OS temp (`$TMPDIR` / `$env:TEMP`).
-  2. Preview with `python <tmp>/interlinked.py upgrade --target . --dry-run`, confirm with the user, then run `python <tmp>/interlinked.py upgrade --target .`.
+- **Mode 3 — Non-Destructive Upgrade (`interlinked.py upgrade`):** Target repo already has `.agents/interlinked.lock.json` (or `interlinked.py check-update --target .` reports `UPDATE_AVAILABLE`) and the user wants to pull newer `interlinked` rules/skills without overwriting custom `AGENTS.md`, `docs/`, or locally edited rules →
+  1. Acquire the latest (or pinned tag/SHA) `interlinked` into OS temp (`$TMPDIR` / `$env:TEMP`) and confirm version delta via `python <tmp>/interlinked/interlinked.py check-update --target . --kit-root <tmp>/interlinked`.
+  2. Preview with `python <tmp>/interlinked/interlinked.py upgrade --target . --dry-run`, confirm with the user, then run `python <tmp>/interlinked/interlinked.py upgrade --target .`.
   3. Unmodified spoke files update cleanly; locally customized spoke files are reported as `SKIP (customized)`; `.agents/INDEX.md` and `.agents/interlinked.lock.json` refresh automatically, followed by `check`. Remove `<tmp>`.
 - **Mode 4 — Stealth / External-Repo Mode (`--stealth` via `.git/info/exclude`):** Working on an external OSS or enterprise repository where agent files cannot be committed → run `python <tmp>/interlinked.py apply --vars <os-tmp>/vars.json --target <target-repo> --stealth`. All installed files are routed into local-only `.git/info/exclude` (never modifying `.gitignore`), keeping `git status` 100% clean.
 - **Zero-Write Read-Only Mode (`interlinked.py mcp`):** On strictly read-only codebases, run `python <tmp>/interlinked.py mcp --target <target-repo>` as a stdio MCP server exposing `list_packs`, `read_rule`, `read_skill`, `run_check`, and `run_cochange` with zero disk writes.
@@ -24,8 +24,9 @@ You are bootstrapping or expanding a **target repository** using templates from 
 
 ## Phase 1: Fetch Catalog & Personal Defaults
 
-1. **Acquire `interlinked` cleanly into OS temp (1 step):**
-   - If pointed at GitHub rather than an existing local checkout, shallow-clone **once over HTTPS** into an explicit OS temp directory (`$TMPDIR/interlinked` on POSIX, `$env:TEMP\interlinked` on Windows—never inside the target repo so interrupted runs cannot leave nested clones behind):
+1. **Acquire latest `interlinked` cleanly into OS temp (1 step):**
+   - If using an existing local `interlinked` checkout, check that it matches upstream `https://github.com/SamKeightley/interlinked` (`git fetch` / compare `manifest.json` `version` against upstream) before applying so you never bootstrap from a stale copy.
+   - If pointed at GitHub rather than a local checkout, shallow-clone **once over HTTPS** into an explicit OS temp directory (`$TMPDIR/interlinked` on POSIX, `$env:TEMP\interlinked` on Windows—never inside the target repo so interrupted runs cannot leave nested clones behind):
      `git clone --depth 1 https://github.com/SamKeightley/interlinked.git <os-tmp>/interlinked`
      *(Optionally pin a release tag or commit SHA with `--branch <tag>` for reproducible team rollouts.)*
    - If using a private fork and standard clone fails auth, pass GitHub CLI credentials over HTTPS:
