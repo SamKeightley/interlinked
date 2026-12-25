@@ -1,0 +1,19 @@
+{
+  "id": "crypto-and-protocols",
+  "name": "Cryptography, Wire Protocols & Deterministic State",
+  "description": "Universal standards for any code handling cryptography, keys/auth, encrypted storage, wire codecs, deterministic Sans-I/O state machines, financial ledgers, consensus, or zero-knowledge systems.",
+  "files": [
+    {
+      "source": "templates/domains/crypto-and-protocols/rules/crypto-and-protocols.md",
+      "target": ".agents/rules/crypto-and-protocols.md"
+    },
+    {
+      "source": "templates/domains/crypto-and-protocols/skills/protocol-audit/SKILL.md",
+      "target": ".agents/skills/protocol-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`crypto-and-protocols.md`](./rules/crypto-and-protocols.md) — Constant-time & zeroization, CSPRNG/AEAD, NIST/RFC vectors, Sans-I/O determinism, & canonical wire formats.",
+    "- Skill: [`protocol-audit`](./skills/protocol-audit/SKILL.md) — Bounded verification of crypto hygiene, test vectors, determinism firewalls, soundness, & wire integrity."
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "concurrency-and-resilience",
+  "name": "Concurrency, Distributed Systems & Crash Safety",
+  "description": "Universal standards for multi-threaded, async, networked, and crash-safe persistent software: lock-ordering hierarchies, bounded queues/backpressure, crash-safe atomic persistence, fault isolation, and deterministic concurrency testing.",
+  "files": [
+    {
+      "source": "templates/domains/concurrency-and-resilience/rules/concurrency-and-resilience.md",
+      "target": ".agents/rules/concurrency-and-resilience.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`concurrency-and-resilience.md`](./rules/concurrency-and-resilience.md) — Lock ordering, bounded queues/backpressure, crash-safe atomic persistence, & concurrency testing."
+  ]
+}

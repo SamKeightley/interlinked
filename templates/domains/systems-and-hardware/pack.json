@@ -1,0 +1,19 @@
+{
+  "id": "systems-and-hardware",
+  "name": "Real-Time Systems, Hardware, GPU & Low-Level FFI",
+  "description": "Universal standards for real-time loops, graphics/GPU compute, audio DSP, game engines, embedded firmware, OS drivers, and low-level unsafe/FFI codebases: zero-alloc hot paths, hard latency/size budgets, HAL quarantine, and ABI layout parity.",
+  "files": [
+    {
+      "source": "templates/domains/systems-and-hardware/rules/systems-and-hardware.md",
+      "target": ".agents/rules/systems-and-hardware.md"
+    },
+    {
+      "source": "templates/domains/systems-and-hardware/skills/realtime-budget-audit/SKILL.md",
+      "target": ".agents/skills/realtime-budget-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`systems-and-hardware.md`](./rules/systems-and-hardware.md) — Zero-alloc real-time paths, binary/RAM/latency budgets, unsafe/FFI HAL quarantine, & ABI layout parity.",
+    "- Skill: [`realtime-budget-audit`](./skills/realtime-budget-audit/SKILL.md) — Measure and gate allocations, binary/RAM/CPU/GPU budgets, ABI assertions, & hardware validation layers."
+  ]
+}

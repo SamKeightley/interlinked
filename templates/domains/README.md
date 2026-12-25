@@ -1,12 +1,12 @@
 # Domain Packs (Opt-In Capability Overlays)
 
-Domain packs add specialized engineering standards and on-demand skills for specific domains **without bloating root `AGENTS.md`**. Install only the packs your repository actually needs—either during initial bootstrap or incrementally on Day N via `BOOTSTRAP.md` (**Add Pack Mode**).
+Domain packs add specialized engineering standards and on-demand skills for orthogonal engineering traits **without bloating root `AGENTS.md`**. Install only the packs matching your repository's real traits—either during initial bootstrap or incrementally on Day N via `BOOTSTRAP.md` (**Add Pack Mode**).
 
-## Included Domain Packs (12 Packs)
+## Included Domain Packs (13 Packs)
 
-### General Software & Web Engineering
+### Application, Web & Delivery Engineering
 
-| Pack ID | Domain | Contents | Manifest |
+| Pack ID | Engineering Trait / Domain | Contents | Manifest |
 | :--- | :--- | :--- | :--- |
 | `testing-architecture` | Spec-First TDD & Mutation Hardening | Rule + `mutation-tdd` skill | [`testing-architecture/pack.json`](./testing-architecture/pack.json) |
 | `architecture-health` | Structural Health & Day-1 Ratchet | Rule + `architecture-review` skill | [`architecture-health/pack.json`](./architecture-health/pack.json) |
@@ -18,16 +18,17 @@ Domain packs add specialized engineering standards and on-demand skills for spec
 | `observability` | Logging, Tracing & Day-2 Operability | Rule | [`observability/pack.json`](./observability/pack.json) |
 | `devops-release` | Containers, CI Supply Chain & Releases | Rule | [`devops-release/pack.json`](./devops-release/pack.json) |
 
-### High-Assurance Systems Engineering
+### High-Assurance Systems & Foundations
 
-| Pack ID | Domain | Contents | Manifest |
+| Pack ID | Engineering Trait / Domain | Contents | Manifest |
 | :--- | :--- | :--- | :--- |
-| `crypto-protocol` | Cryptography, Consensus & ZK Protocols | Rule + `protocol-audit` skill | [`crypto-protocol/pack.json`](./crypto-protocol/pack.json) |
-| `game-engine` | Real-Time Game Engine & GPU Rendering | Rule + `frame-budget-audit` skill | [`game-engine/pack.json`](./game-engine/pack.json) |
-| `compiler-lang` | Compilers, Languages & Formal Verification | Rule + `compiler-verify` skill | [`compiler-lang/pack.json`](./compiler-lang/pack.json) |
+| `crypto-and-protocols` | Cryptography, Wire Protocols & Deterministic State | Rule + `protocol-audit` skill | [`crypto-and-protocols/pack.json`](./crypto-and-protocols/pack.json) |
+| `systems-and-hardware` | Real-Time Loops, GPU, Audio DSP, Embedded, Drivers & FFI | Rule + `realtime-budget-audit` skill | [`systems-and-hardware/pack.json`](./systems-and-hardware/pack.json) |
+| `parsers-compilers-and-provers` | Parsers, Codecs, DSLs, Analyzers, Compilers & Provers | Rule + `translator-verify` skill | [`parsers-compilers-and-provers/pack.json`](./parsers-compilers-and-provers/pack.json) |
+| `concurrency-and-resilience` | Concurrency, Backpressure & Crash-Safe Persistence | Rule | [`concurrency-and-resilience/pack.json`](./concurrency-and-resilience/pack.json) |
 
 ## How to Register a New Domain Pack
 
 1. Create `templates/domains/<pack-id>/` with `pack.json`, `rules/<pack-id>.md`, and optional `skills/<skill-name>/SKILL.md`.
-2. Include `indexEntries` in `pack.json` so installation appends links to `.agents/INDEX.md` (never inflating root `AGENTS.md`).
+2. Include `indexEntries` in `pack.json` (using paths relative to `.agents/INDEX.md`, e.g., `./rules/<id>.md` and `./skills/<name>/SKILL.md`) so installation registers cleanly without inflating root `AGENTS.md`.
 3. Register the pack in the root [`manifest.json`](../../manifest.json) under `"domains"`.

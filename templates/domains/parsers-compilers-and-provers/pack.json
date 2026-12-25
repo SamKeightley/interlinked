@@ -1,0 +1,19 @@
+{
+  "id": "parsers-compilers-and-provers",
+  "name": "Parsers, Codecs, Compilers & Formal Provers",
+  "description": "Universal standards for parsers, binary/media codecs, DSLs, query engines, linters, formatters, code generators, policy engines, compilers, and SMT/formal verifiers: fail-closed soundness, differential oracles, round-trip/idempotency/fixpoint laws, and zero-crash fuzzing.",
+  "files": [
+    {
+      "source": "templates/domains/parsers-compilers-and-provers/rules/parsers-compilers-and-provers.md",
+      "target": ".agents/rules/parsers-compilers-and-provers.md"
+    },
+    {
+      "source": "templates/domains/parsers-compilers-and-provers/skills/translator-verify/SKILL.md",
+      "target": ".agents/skills/translator-verify/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`parsers-compilers-and-provers.md`](./rules/parsers-compilers-and-provers.md) — Fail-closed soundness, differential oracles, round-trip/idempotency/fixpoint laws, & zero-crash fuzzing.",
+    "- Skill: [`translator-verify`](./skills/translator-verify/SKILL.md) — Verify soundness negative tests, differential equivalence, determinism, fixpoints, & parser fuzz resilience."
+  ]
+}
