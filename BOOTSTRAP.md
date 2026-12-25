@@ -1,13 +1,25 @@
 # Agent Bootstrap Protocol
 
-You are bootstrapping a **target repository** using templates from this boilerplate repository. Follow this protocol in order. Do **not** edit files inside the boilerplate repository itself.
+You are bootstrapping or expanding a **target repository** using templates from this boilerplate repository. Follow the applicable mode below. Do **not** edit files inside the boilerplate repository itself.
+
+---
+
+## Quick Mode Check
+
+- **Mode 1 — Full Bootstrap:** Target repo does not yet have `AGENTS.md` + `.agents/` installed → follow Phases 1–5 below.
+- **Mode 2 — Incremental "Add Pack" (Day-N Expansion):** Target repo is *already* bootstrapped and the user wants to add one or more stack packs (`templates/stacks/`) or domain packs (`templates/domains/`) →
+  1. Read `manifest.json` (`packs` and `domains`) and each requested pack's `pack.json`.
+  2. Present a brief `CREATE / MERGE / SKIP` file plan and wait for approval.
+  3. Copy the pack's `files` into `.agents/rules/` and `.agents/skills/` (never overwriting custom rules silently).
+  4. Append the pack's `indexEntries` (or `./rules/<file>` links) under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`**—do **not** inflate root `AGENTS.md`.
+  5. Verify links and zero broken paths, then hand off.
 
 ---
 
 ## Phase 1: Load the Catalog (1 Read)
 
 1. Read `manifest.json` in this boilerplate repository.
-2. Use `manifest.json` as your index of `core` files, optional `shims`, available `packs`, and `placeholders`. Do not crawl unrelated boilerplate files before inspecting the target repo.
+2. Use `manifest.json` as your index of `core` files, optional `shims`, language `packs`, opt-in `domains`, and `placeholders`. Do not crawl unrelated boilerplate files before inspecting the target repo.
 
 ---
 
@@ -33,7 +45,7 @@ Ask **only** what you could not infer from Phase 2 (keep it to 2–5 short quest
 - **Project summary** (only if greenfield or no README/description): 1–2 sentence description of what the project will be and its intended stack.
 - **Agent shims:** Ask which coding agents will be used so you only install needed shims from `manifest.json` (`shims`).
   - *Note:* Antigravity and Codex natively read `AGENTS.md` and `.agents/` — `GEMINI.md` is only needed if the user also uses tools that strictly require `GEMINI.md`.
-- **Stack packs:** Recommend matching `packs` from `manifest.json` for the detected/chosen stack(s) and confirm.
+- **Language packs & opt-in domain packs:** Recommend matching language `packs` and relevant `domains` (`testing-architecture`, `architecture-health`, `ui-engineering`, `data-migrations`, `observability`, `devops-release`) and confirm—install *only* the domains this repo genuinely uses.
 - **Git / PR policy:** Confirm whether to keep the default **PR-first policy** (short-lived branches, atomic Conventional Commits, Draft PRs, never push directly to `main`) or relax it for a solo scratch repo.
 - **Brownfield-specific questions (only for existing/large repos):**
   - **Legacy Quarantine:** Which directories or old patterns must agents **NOT** imitate (and what should they mirror instead)?
@@ -54,13 +66,13 @@ Alongside your questions, present a concise **Bootstrap Plan** listing every tar
 Once approved, write the planned files into the **target repository**:
 
 1. **Apply the Non-Discoverable Filter:** Every line in root `AGENTS.md` must pass this test: *Could an agent infer this in 2 seconds from manifests or listing directories?* If yes, leave it out. Never write generic coding sermons, style rules already enforced by linters, or exhaustive file trees.
-2. **Copy & render core files** from `templates/core/` to their `target` paths in `manifest.json`.
+2. **Copy & render core files** from `templates/core/` to their `target` paths in `manifest.json` (including `.agents/INDEX.md`).
 3. **Copy selected shims** from `templates/shims/` to their `target` paths. (Use the pointer files as-is—do **not** use OS symlinks, which break on Windows without symlink privileges.)
-4. **Apply selected stack packs** (if any):
-   - Read each selected pack's `pack.json` from `manifest.json` (`packs`).
-   - Copy its `files` into `.agents/rules/` (and `.agents/skills/` if present).
-   - Add its `agentsRoutingEntries` as a concise link in `AGENTS.md`'s Context Routing section—never paste full stack rules into root `AGENTS.md`.
-   - Use the pack's `recommendedCommands` as reference patterns if the target repo does not yet define a single-test, affected-test, or lint/security command.
+4. **Apply selected stack & domain packs** (if any):
+   - Read each selected pack's `pack.json` from `manifest.json` (`packs` and `domains`).
+   - Copy its `files` into `.agents/rules/` and `.agents/skills/`.
+   - Register every installed pack under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`** (using relative paths like `./rules/<file>.md` and `./skills/<name>/SKILL.md`)—never bloat root `AGENTS.md` with pack lists.
+   - Use language pack `recommendedCommands` as reference patterns if the target repo does not yet define a single-test, affected-test, or lint/security command.
 5. **Shard complex subdirectories (large repos / monorepos):** If approved, create minimal local `AGENTS.md` files (10–25 lines) inside high-complexity subsystems/packages (e.g., `crates/core/`, `db/migrations/`, `infra/`) for local-only commands, invariants, and landmines instead of inflating the root file.
 6. **Replace all `{{PLACEHOLDERS}}`:**
    - Fill every placeholder with verified facts from the target repo or user answers.
@@ -76,11 +88,11 @@ Once approved, write the planned files into the **target repository**:
 Before finishing, run these checks on the **target repository**:
 
 1. **Zero leftover placeholders:** Search created/updated files for `{{` or `}}` and resolve any remaining template tokens.
-2. **Valid internal links & example pointers:** Confirm every relative path and Canonical Example file referenced in `AGENTS.md`, `.agents/rules/`, and `.agents/skills/` actually exists in the target repo.
-3. **Strict token budget check:** Confirm root `AGENTS.md` is **under 100 lines**, contains no generic filler, and that no shim duplicates rules from `AGENTS.md`.
+2. **Valid internal links, `INDEX.md`, & example pointers:** Confirm every relative path in `AGENTS.md`, `.agents/INDEX.md`, `.agents/rules/`, and `.agents/skills/` resolves on disk and every installed pack is listed in `.agents/INDEX.md`.
+3. **Strict token budget check:** Confirm root `AGENTS.md` is **under 100 lines** (ideally ~50–65 lines), contains no generic filler, and that no shim duplicates rules from `AGENTS.md`.
 4. **Non-regression check:** Confirm no application source files were accidentally altered (e.g., check `git status` if Git is initialized).
 
 Finish with a short summary:
-- Files created, merged, or skipped (including any sharded subdirectory `AGENTS.md` files).
-- Any `TBD` items to populate once the project is scaffolded.
-- Suggested next step (e.g., *"Ready to start building—or run `convergent-audit`, `safe-refactor`, or `sync-docs` on a target module."*).
+- Files created, merged, or skipped (including any stack/domain packs and sharded `AGENTS.md` files).
+- Recommended **Day-1 Quality Ratchet** checks to wire into CI (strict compiler/types, complexity cap, `jscpd` clone ceiling, dead-code check, security/SCA gate).
+- Suggested next step (e.g., *"Ready to start building—or run `convergent-audit`, `architecture-review`, `mutation-tdd`, or `ui-audit` on a target module."*).

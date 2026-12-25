@@ -17,17 +17,17 @@ If the user pointed you here to set up a different repository:
 If the user asked you to edit, extend, or improve this boilerplate itself:
 
 ### Principles
-- **Non-discoverable & token-efficient:** Every line in `templates/core/AGENTS.md` is paid on every turn in every future project. Keep it strictly under **100 lines**—move policies to `.agents/rules/` and procedures to on-demand `.agents/skills/`.
+- **Non-discoverable & permanently lean:** Every line in `templates/core/AGENTS.md` is paid on every turn in every future project. Keep it strictly under **100 lines** (ideally ~50–65 lines) by registering rules, skills, and packs in `.agents/INDEX.md` and placing specialized capabilities in `templates/stacks/` or `templates/domains/`.
 - **Single source of truth:** Never duplicate substantive rules into `templates/shims/`. Shims must stay tiny pointers to `AGENTS.md` and `.agents/`.
 - **Non-coercive rigor:** Workflows must scale to task complexity (Tier 1 / 2 / 3) rather than forcing heavy ceremony on trivial edits.
-- **Keep `manifest.json` authoritative:** Whenever you add, rename, or remove a template, shim, placeholder, or stack pack, update `manifest.json` in the same change.
+- **Keep `manifest.json` authoritative:** Whenever you add, rename, or remove a template, shim, placeholder, stack pack, or domain pack, update `manifest.json` in the same change.
 - **Placeholder convention:** Use `{{UPPER_SNAKE_CASE}}` placeholders consistently across templates and list every core placeholder in `manifest.json`.
 - **Cross-agent compatibility:** Keep Markdown standard and portable. Every `SKILL.md` must include YAML frontmatter with lowercase hyphenated `name` and third-person `description` stating *what* and *when* to use it.
 
 ### Verification After Edits
-1. Confirm `manifest.json` is valid JSON.
-2. Confirm every `source` path in `manifest.json` exists on disk.
+1. Confirm `manifest.json` and all stack/domain `pack.json` files are valid JSON.
+2. Confirm every `source` and `manifest` path in `manifest.json` exists on disk.
 3. Confirm `templates/core/AGENTS.md` is under 100 lines.
-4. Confirm every `SKILL.md` has valid `name` and `description` frontmatter.
-5. Confirm every relative link inside `templates/core/` resolves cleanly once installed into a target repo.
-6. Confirm 100% parity between `{{PLACEHOLDERS}}` used in templates and keys documented in `manifest.json`.
+4. Confirm every `SKILL.md` and rule `.md` has valid frontmatter.
+5. Confirm every relative link inside `templates/core/`, `templates/stacks/README.md`, and `templates/domains/README.md` resolves cleanly.
+6. Confirm 100% parity between `{{PLACEHOLDERS}}` used in `templates/core/` and keys documented in `manifest.json`.

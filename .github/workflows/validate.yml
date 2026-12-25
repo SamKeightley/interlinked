@@ -1,0 +1,110 @@
+name: Validate Boilerplate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate manifest, packs, frontmatter, budget, placeholders, and links
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re, sys
+
+          root = pathlib.Path(".")
+          manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+          example_pack = json.loads((root / "templates/stacks/_example-pack/pack.json").read_text(encoding="utf-8"))
+          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']})")
+
+          missing = []
+          for item in manifest["core"] + manifest["shims"]:
+              if not (root / item["source"]).exists():
+                  missing.append(item["source"])
+
+          for group_key in ("packs", "domains"):
+              for entry in manifest.get(group_key, []):
+                  p_path = root / entry["manifest"]
+                  if not p_path.exists():
+                      missing.append(entry["manifest"])
+                      continue
+                  pj = json.loads(p_path.read_text(encoding="utf-8"))
+                  if pj["id"] != entry["id"]:
+                      sys.exit(f"Pack ID mismatch in {group_key}: {entry['id']} vs {pj['id']}")
+                  for f in pj.get("files", []):
+                      if not (root / f["source"]).exists():
+                          missing.append(f["source"])
+
+          for f in example_pack.get("files", []):
+              if not (root / f["source"]).exists():
+                  missing.append(f["source"])
+
+          if missing:
+              sys.exit(f"Missing source files: {', '.join(missing)}")
+          print(f"Paths OK ({len(manifest['core'])} core, {len(manifest['shims'])} shims, {len(manifest.get('packs', []))} stacks, {len(manifest.get('domains', []))} domains)")
+
+          agents_lines = len((root / "templates/core/AGENTS.md").read_text(encoding="utf-8").splitlines())
+          if agents_lines >= 100:
+              sys.exit(f"templates/core/AGENTS.md exceeds 100-line budget ({agents_lines} lines)")
+          print(f"Line budget OK: templates/core/AGENTS.md = {agents_lines} lines (< 100)")
+
+          skill_files = sorted(root.glob("templates/**/SKILL.md"))
+          for sf in skill_files:
+              raw = sf.read_text(encoding="utf-8")
+              m = re.match(r"^---\r?\n(.*?)\r?\n---", raw, re.S)
+              if not m:
+                  sys.exit(f"Missing YAML frontmatter in {sf}")
+              fm = m.group(1)
+              nm = re.search(r"^name:\s*([a-z0-9-]+)\s*$", fm, re.M)
+              dm = re.search(r"^description:\s*.+", fm, re.M)
+              if not nm or not dm:
+                  sys.exit(f"Invalid SKILL.md frontmatter in {sf}")
+              if nm.group(1) != sf.parent.name:
+                  sys.exit(f"Skill name '{nm.group(1)}' != folder '{sf.parent.name}' in {sf}")
+          print(f"Skills frontmatter OK ({len(skill_files)} skills validated)")
+
+          rule_files = sorted(list(root.glob("templates/core/.agents/rules/*.md")) +
+                              list(root.glob("templates/stacks/*/rules/*.md")) +
+                              list(root.glob("templates/domains/*/rules/*.md")))
+          for rf in rule_files:
+              raw = rf.read_text(encoding="utf-8")
+              m = re.match(r"^---\r?\n(.*?)\r?\n---", raw, re.S)
+              if not m or not re.search(r"^description:\s*.+", m.group(1), re.M):
+                  sys.exit(f"Missing description frontmatter in rule {rf}")
+          print(f"Rules frontmatter OK ({len(rule_files)} rules validated)")
+
+          used = set()
+          for f in (root / "templates/core").rglob("*"):
+              if f.is_file():
+                  for m in re.finditer(r"\{\{([A-Z0-9_]+)\}\}", f.read_text(encoding="utf-8")):
+                      used.add(m.group(1))
+          declared = set(manifest["placeholders"].keys())
+          undeclared = sorted(used - declared)
+          unused = sorted(declared - used)
+          if undeclared or unused:
+              sys.exit(f"Placeholder mismatch! Undeclared: {undeclared}, Unused: {unused}")
+          print(f"Placeholder parity OK ({len(declared)} placeholders declared and used)")
+
+          broken = []
+          md_files = list((root / "templates/core").rglob("*.md")) + [
+              root / "templates/stacks/README.md",
+              root / "templates/domains/README.md",
+          ]
+          for mf in md_files:
+              text = mf.read_text(encoding="utf-8")
+              for m in re.finditer(r"\]\((\.{1,2}/[^)#]+)", text):
+                  target = (mf.parent / m.group(1)).resolve()
+                  if not target.exists():
+                      broken.append(f"{mf} -> {m.group(1)}")
+          if broken:
+              sys.exit(f"Broken relative links: {'; '.join(broken)}")
+          print("Internal template links OK")
+          PY

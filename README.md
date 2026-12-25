@@ -1,54 +1,51 @@
 # Agent Tool Boilerplate
 
-A pure agent-driven starter kit engineered for both greenfield projects and large, complex brownfield codebases. Point any coding agent (Antigravity, Claude Code, Codex, Cursor, GitHub Copilot, etc.) at this repository and it will inspect your target repo, install a razor-thin `AGENTS.md` + `.agents/` harness tailored to your stack, and add Windows-safe thin shims for the tools you use.
+A pure agent-driven starter kit engineered for both greenfield projects and large, complex brownfield codebases—built on a **Hub-and-Spoke** architecture that keeps root `AGENTS.md` permanently razor-thin (~50 lines) while supporting unlimited modular language and domain packs.
 
 ## How to Use (Copy-Paste Prompt)
 
-From inside your **new or existing target repository**, give your coding agent:
+**Full Bootstrap** (from inside any new or existing target repository):
 
 > Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/agent-tool-boilerplate` (or local path `d:\-agent-tool-boilerplate`) and bootstrap this repository. Follow the non-destructive workflow, ask me only what you cannot infer from the repo, and wait for my approval on the file plan before writing files.
 
+**Add a Pack Later** (Day-N expansion on an already-bootstrapped repo):
+
+> Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/agent-tool-boilerplate` to install the `ui-engineering` and `testing-architecture` packs into this repository.
+
 ## What Makes This Boilerplate Different
 
-Built around empirical context-engineering, critical-software assurance, and large-monorepo harness research:
-
-- **Non-Discoverable Filter (<100-Line Root):** `AGENTS.md` stays strictly under 100 lines and records only what agents cannot infer in 2 seconds—exact commands (**Single → Affected → Full** test progression), hard boundaries, canonical examples vs. legacy quarantine, and known landmines.
-- **Brownfield & Large-Codebase Mastery:**
-  - **Legacy Quarantine (Do Not Imitate):** Stops agents from acting as "mirrors with momentum" that copy adjacent legacy debt.
-  - **Safe Refactoring (`safe-refactor`):** Enforces characterization tests on *unmodified* code, structural blast-radius mapping, Strangler Fig vertical slices, and an immutable test gate.
-  - **Structural-First Navigation:** Prefers LSP (`find-references`, call hierarchy), workspace dependency graphs (`cargo tree`, `nx graph`, `go list`), and AST/code-graph MCP tools over blind text grep.
-  - **Fresh-Context Builder / Verifier Split:** Separates code authoring from read-only diff verification and retraction passes to eliminate confirmation bias.
-  - **Brownfield Onboarding Mode:** Detects monorepos/workspaces in `BOOTSTRAP.md`, recommends sharded local `AGENTS.md` files, and suggests context-exclusion rules for generated/vendored directories.
-- **Adaptive Task-Tier Routing:** Scales rigor proportionally (*Tier 1* localized fixes run directly with zero ceremony; *Tier 2* features get blast-radius planning + affected suite; *Tier 3* schema/auth/architecture changes require approval + ADR).
-- **Convergent Security & Fault Assurance:** Kills the "Infinite Audit Paradox" via `convergent-audit` + `docs/assurance-ledger.md`—deterministic gates first, quote-first reachability with explicit zero-findings permission, adversarial **defense-attorney retraction pass**, and an objective `PASS — Release-Ready` / `BLOCKED` verdict.
-- **Measure-First Performance Auditing:** `performance-audit` requires baseline benchmarks/profiles before optimizing and forbids speculative micro-optimizations.
-- **Git & GitHub PR Hygiene:** `git-workflow.md`, `git-pr-workflow`, and `.github/pull_request_template.md` enforce protected `main`, short-lived branches / worktree isolation, atomic Conventional Commits (separating refactors from behavior), <=400-line PRs (or stacked PRs), and reviewer-first Draft PRs with explicit Reviewer Focus Areas.
-- **Professional Documentation & Code-to-Docs Parity:** `documentation.md` and `sync-docs` combine Diátaxis lane separation, Google Developer Style Guide tone (warm-neutral, active voice, zero friction words), cognitive ergonomics (F-pattern scanning, 2–4 line paragraphs, Dual Coding diagrams/tables, Expected Output), and mandatory same-PR code-to-docs parity with doctests and link checks.
-- **Compound, Graduate & Prune Lifecycle:** `compound-and-prune` graduates recurring failures into deterministic linters or **Architectural Fitness Functions** and deletes superseded prose so context stays lean over time.
-- **Self-Auditing Context & Clean Session Handoffs:** Includes `audit-context`, `systematic-debug` (2-hypothesis stop rule), and `session-handoff` (gitignored `.agents/handoff.md`).
-- **Language Assurance Stack Packs:** Auto-detected packs for **Rust**, **TypeScript/Node**, **Python**, **Go**, and **C/C++** with deterministic gates, kill-lists, fitness functions, affected-test commands, and fuzz/PBT guidance.
-- **Single Source of Truth + Windows-Safe Shims:** `AGENTS.md` and `.agents/` are canonical; `CLAUDE.md`, `GEMINI.md`, Cursor `.mdc`, and Copilot files are tiny pointers (no fragile cross-platform symlinks).
+- **Permanently Lean Hub-and-Spoke Core (~50-Line Root):** Root `AGENTS.md` stays strictly under 100 lines forever by offloading the full rules/skills catalog and installed packs to on-demand `.agents/INDEX.md`.
+- **Deep Software Design Built In:** Encodes Ousterhout's *Deep Modules*, *Functional Core / Imperative Shell*, *Knowledge-DRY vs. Rule of Three*, *Illegal States Unrepresentable*, and *Day-1 Quality Ratchets*.
+- **Brownfield & Large-Codebase Mastery:** Legacy Quarantine (stops "mirrors with momentum"), `safe-refactor` (characterization tests on unmodified code + Strangler Fig slices), structural-first navigation (LSP/code-graph/dep-graph), fresh-context Builder/Verifier split, and monorepo sharded `AGENTS.md` support.
+- **Convergent Security, Fault & Performance Assurance:** Kills the "Infinite Audit Paradox" via `convergent-audit` + `docs/assurance-ledger.md` (deterministic gates, quote-first reachability, zero-findings permission, fresh-context retraction pass, objective verdict) plus measure-first `performance-audit`.
+- **Git/GitHub PR Hygiene & Code-to-Docs Parity:** Enforces protected `main`, worktree isolation, atomic Conventional Commits, <=400-line Draft PRs with Reviewer Focus Areas, Diátaxis + Google Style Guide documentation, cognitive ergonomics, and same-PR `sync-docs`.
+- **Infinite Modular Expansion (`stacks/` + `domains/`):** Install only the language and domain packs each project genuinely uses—plus automated CI self-validation (`.github/workflows/validate.yml`) on this repo itself.
 
 ## Repository Layout
 
 ```text
 .
-├── README.md              # Human overview & usage prompt
-├── AGENTS.md              # Dual-mode router for agents landing in this repo
-├── BOOTSTRAP.md           # Step-by-step agent onboarding protocol (Greenfield + Brownfield)
-├── manifest.json          # Machine-readable catalog of templates, shims, & packs
+├── .github/workflows/validate.yml  # CI validator enforcing budget, schemas, frontmatter, & links
+├── README.md                       # Human overview & usage prompts
+├── AGENTS.md                       # Dual-mode router for agents landing in this repo
+├── BOOTSTRAP.md                    # Full bootstrap + incremental Day-N Add Pack protocol
+├── manifest.json                   # Machine-readable catalog of core, shims, stacks, & domains
 └── templates/
-    ├── core/              # Installed into every target repo (AGENTS.md, 5 rules, 12 skills, docs, PR template)
-    ├── shims/             # Optional thin tool-specific pointer files
-    └── stacks/            # Language assurance packs (rust, typescript-node, python, go, c-cpp)
+    ├── core/                       # Universal bedrock (~50-line AGENTS.md, INDEX.md, 5 rules, 12 skills, docs, PR template)
+    ├── shims/                      # Optional Windows-safe thin pointers (Claude, Cursor, Copilot, Gemini)
+    ├── stacks/                     # Language assurance packs (rust, typescript-node, python, go, c-cpp)
+    └── domains/                    # Opt-in domain packs (testing, architecture, UI, data, observability, DevOps)
 ```
 
-## Included Language Stack Packs
+## Included Packs
 
-- [`rust`](templates/stacks/rust/pack.json) — Clippy, Miri, `cargo-audit`/`cargo-deny`, crate DAG fitness functions, unsafe/panic kill-list, `proptest`/`cargo-fuzz`.
-- [`typescript-node`](templates/stacks/typescript-node/pack.json) — Strict `tsc`, runtime boundary schemas, `dependency-cruiser`/boundary fitness functions, prototype/XSS/ReDoS kill-list, `fast-check`.
-- [`python`](templates/stacks/python/pack.json) — Ruff (`S`/Bandit), Pyright/Mypy, `pip-audit`, `import-linter`/`tach` fitness functions, deserialization/shell/SSRF kill-list, `hypothesis`.
-- [`go`](templates/stacks/go/pack.json) — `go vet`, `staticcheck`, `-race`, `govulncheck`, `internal/` + `depguard` fitness functions, goroutine/timeout kill-list, native `go test -fuzz`.
-- [`c-cpp`](templates/stacks/c-cpp/pack.json) — `-Wall -Wextra -Werror`, `clang-tidy`, ASan/UBSan/TSan, CMake `PRIVATE`/`PUBLIC` fitness functions, MISRA/CERT kill-list, hardening flags, `libFuzzer`.
+### Language Packs (`templates/stacks/`)
+- [`rust`](templates/stacks/rust/pack.json) · [`typescript-node`](templates/stacks/typescript-node/pack.json) · [`python`](templates/stacks/python/pack.json) · [`go`](templates/stacks/go/pack.json) · [`c-cpp`](templates/stacks/c-cpp/pack.json)
 
-See [templates/stacks/README.md](templates/stacks/README.md) to add additional stack packs.
+### Opt-In Domain Packs (`templates/domains/`)
+- [`testing-architecture`](templates/domains/testing-architecture/pack.json) — Spec-first Red-Green TDD, `mutation-tdd` (`cargo-mutants`/`Stryker`/`mutmut`), PBT/oracles, deterministic fakes.
+- [`architecture-health`](templates/domains/architecture-health/pack.json) — Deep modules, Functional Core/Imperative Shell, `architecture-review` (cognitive complexity, `jscpd` clones, dead-code gates, CI ratchets).
+- [`ui-engineering`](templates/domains/ui-engineering/pack.json) — HCI craft + 3-tier design tokens, view/logic separation, 5 UI states, WCAG 2.2 AA (`axe-core` + Keyboard Tab Test), CWV/frame budgets (`ui-audit`).
+- [`data-migrations`](templates/domains/data-migrations/pack.json) — Expand-and-Contract zero-downtime schemas, additive contracts, rollback safety.
+- [`observability`](templates/domains/observability/pack.json) — Structured logging, correlation IDs, safe error separation, PII redaction, graceful shutdown.
+- [`devops-release`](templates/domains/devops-release/pack.json) — Multi-stage non-root containers, SHA-pinned CI actions, dependency vetting, SemVer releases.
