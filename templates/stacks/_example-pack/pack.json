@@ -1,0 +1,17 @@
+{
+  "id": "example-pack",
+  "name": "Example Stack Pack (Reference Only)",
+  "description": "Reference schema for creating modular stack packs. Not registered in root manifest.json.",
+  "detectFiles": [
+    "example.config.json"
+  ],
+  "files": [
+    {
+      "source": "templates/stacks/_example-pack/rules/stack-conventions.md",
+      "target": ".agents/rules/example-stack.md"
+    }
+  ],
+  "agentsRoutingEntries": [
+    "- [`example-stack.md`](./.agents/rules/example-stack.md) — Stack-specific conventions and tooling pitfalls."
+  ]
+}

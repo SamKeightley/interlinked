@@ -1,0 +1,121 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "agent-tool-boilerplate",
+  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ as the single source of truth.",
+  "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
+  "bootstrapGuide": "BOOTSTRAP.md",
+  "core": [
+    {
+      "id": "agents-root",
+      "source": "templates/core/AGENTS.md",
+      "target": "AGENTS.md",
+      "required": true,
+      "purpose": "Canonical concise root instructions, executable commands, guardrails, and context routing table."
+    },
+    {
+      "id": "rule-engineering",
+      "source": "templates/core/.agents/rules/engineering.md",
+      "target": ".agents/rules/engineering.md",
+      "required": true,
+      "purpose": "Scope discipline, minimal diffs, maintainability, and dependency hygiene."
+    },
+    {
+      "id": "rule-verification",
+      "source": "templates/core/.agents/rules/verification.md",
+      "target": ".agents/rules/verification.md",
+      "required": true,
+      "purpose": "Evidence-based completion, testing discipline, and reporting standards."
+    },
+    {
+      "id": "rule-security",
+      "source": "templates/core/.agents/rules/security.md",
+      "target": ".agents/rules/security.md",
+      "required": true,
+      "purpose": "Secrets hygiene, safe defaults, input validation, and destructive action gates."
+    },
+    {
+      "id": "skill-orient-codebase",
+      "source": "templates/core/.agents/skills/orient-codebase/SKILL.md",
+      "target": ".agents/skills/orient-codebase/SKILL.md",
+      "required": true,
+      "purpose": "On-demand workflow for fast cold-start orientation and keeping project maps fresh."
+    },
+    {
+      "id": "skill-plan-and-verify",
+      "source": "templates/core/.agents/skills/plan-and-verify/SKILL.md",
+      "target": ".agents/skills/plan-and-verify/SKILL.md",
+      "required": true,
+      "purpose": "On-demand workflow for planning, implementing, and verifying non-trivial multi-file changes."
+    },
+    {
+      "id": "skill-record-decision",
+      "source": "templates/core/.agents/skills/record-decision/SKILL.md",
+      "target": ".agents/skills/record-decision/SKILL.md",
+      "required": true,
+      "purpose": "On-demand workflow for logging Architecture Decision Records (ADRs) under docs/decisions/."
+    },
+    {
+      "id": "doc-architecture",
+      "source": "templates/core/docs/architecture.md",
+      "target": "docs/architecture.md",
+      "required": false,
+      "default": true,
+      "purpose": "Concise living architecture overview for fast session onboarding."
+    },
+    {
+      "id": "doc-adr-template",
+      "source": "templates/core/docs/decisions/0000-template.md",
+      "target": "docs/decisions/0000-template.md",
+      "required": false,
+      "default": true,
+      "purpose": "Lightweight ADR template referenced by the record-decision skill."
+    }
+  ],
+  "shims": [
+    {
+      "id": "claude",
+      "agent": "Claude Code",
+      "source": "templates/shims/CLAUDE.md",
+      "target": "CLAUDE.md",
+      "notes": "Thin pointer instructing Claude Code to follow AGENTS.md and .agents/."
+    },
+    {
+      "id": "cursor",
+      "agent": "Cursor",
+      "source": "templates/shims/.cursor/rules/agents.mdc",
+      "target": ".cursor/rules/agents.mdc",
+      "notes": "Always-applied Cursor rule pointing to AGENTS.md and .agents/."
+    },
+    {
+      "id": "copilot",
+      "agent": "GitHub Copilot",
+      "source": "templates/shims/.github/copilot-instructions.md",
+      "target": ".github/copilot-instructions.md",
+      "notes": "Thin pointer instructing GitHub Copilot to follow AGENTS.md and .agents/."
+    },
+    {
+      "id": "gemini",
+      "agent": "Gemini CLI / Antigravity (optional)",
+      "source": "templates/shims/GEMINI.md",
+      "target": "GEMINI.md",
+      "notes": "Optional: Antigravity natively reads AGENTS.md; include only if using tools that strictly require GEMINI.md."
+    }
+  ],
+  "packs": [],
+  "packsDirectory": "templates/stacks",
+  "placeholders": {
+    "PROJECT_NAME": "Human-readable name of the target project.",
+    "PROJECT_SUMMARY": "1-2 sentence summary of what the project does and who/what it serves.",
+    "TECH_STACK": "Primary languages, frameworks, runtime, and key data stores.",
+    "CMD_INSTALL": "Command to install project dependencies.",
+    "CMD_DEV": "Command to start the local development environment or server.",
+    "CMD_TEST": "Command to run the automated test suite.",
+    "CMD_LINT": "Command to run linting and formatting checks.",
+    "CMD_TYPECHECK": "Command to run static type checking (omit row if not applicable).",
+    "CMD_BUILD": "Command to produce a production build or package.",
+    "REPO_MAP_ROWS": "Markdown table rows mapping top-level directories to their responsibilities.",
+    "PROJECT_GUARDRAILS": "Optional project-specific constraints or conventions (remove section if none).",
+    "ARCHITECTURE_OVERVIEW": "High-level summary of components, boundaries, and data flow.",
+    "KEY_INVARIANTS": "Critical assumptions, contracts, or invariants that must not be broken."
+  }
+}
