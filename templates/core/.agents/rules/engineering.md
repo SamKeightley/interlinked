@@ -1,13 +1,13 @@
 ---
-description: Scope discipline, canonical-example mimicry, legacy quarantine, architectural fitness functions, error handling, and dependency hygiene.
+description: Core software design standards covering Ousterhout deep modules, Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, cognitive complexity, legacy quarantine, and fitness functions.
 ---
 
 # Engineering Standards
 
-- **Mirror canonical examples, never quarantined legacy code:** Before creating a new module, endpoint, or test, read the closest Canonical Example in `AGENTS.md`—never imitate patterns sitting in **Legacy Quarantine** just because they are adjacent to your edit.
-- **Deterministic tooling & fitness functions over prose:** Enforce formatting, typing, and module-dependency boundaries via linters, compiler flags, and architectural fitness functions rather than prose rules.
-- **Map blast radius before editing shared interfaces:** When changing a public signature, shared type, or core utility in a large codebase, trace all consumers (via LSP/code-graph/workspace tools) and update producer and callers atomically.
-- **Minimal, cohesive diffs:** Touch only files required for the task. Never bundle unrelated formatting, renames, or speculative refactors.
-- **Fail loudly at boundaries:** Handle boundary errors explicitly with actionable context. Never swallow exceptions silently or mask failures with fabricated fallback values.
-- **Dependency discipline:** Prefer the standard library and existing dependencies. Before adding a package, confirm with the user and justify why existing tools are insufficient.
-- **Keep living context honest:** If your change invalidates a command, canonical example, quarantine rule, or boundary in `AGENTS.md` or `docs/architecture.md`, update it in the same change.
+- **Prefer deep modules over shallow wrappers (Ousterhout):** Hide substantial complexity behind simple, narrow interfaces and pull edge-case handling *downward* inside modules. Avoid splitting cohesive logic into fragmented 3-line pass-through wrappers.
+- **Functional Core, Imperative Shell:** Keep pure business rules, calculations, and state transitions side-effect-free and deterministic (trivially testable without mocks); isolate I/O, DB, HTTP, and UI in thin outer adapters.
+- **Knowledge-DRY vs. Rule of Three (AHA):** Enforce **strict single-source-of-truth DRY** for business rules, schemas, constants, and security checks. For coincidental code similarity, wait for **3 concrete instances** before abstracting—never merge unrelated paths into a flag-heavy generic helper.
+- **Make illegal states unrepresentable & cap complexity:** Encode invariants in types/enums where supported, separate commands from queries (CQS), and keep function **Cognitive Complexity <= 10–15**.
+- **Mirror canonical examples, never quarantined legacy code:** Follow the closest Canonical Example in `AGENTS.md`—never imitate patterns in **Legacy Quarantine** just because they sit next to your edit.
+- **Deterministic tooling & fitness functions over prose:** Enforce style, typing, duplication (`jscpd`), dead code, and module-dependency boundaries via automated tools and fitness functions rather than English prose.
+- **Map blast radius & keep diffs tight:** Trace all callers structurally before altering shared signatures, fail loudly at boundaries, justify new dependencies upfront, and update living docs in the same change.

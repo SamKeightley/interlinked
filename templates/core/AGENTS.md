@@ -46,20 +46,7 @@
 
 {{KNOWN_LANDMINES}}
 
-## Context Routing (Load On Demand)
+## On-Demand Context Hub
 
-- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, fitness functions) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (ASVS/CWE defaults) · [`git-workflow.md`](./.agents/rules/git-workflow.md) (atomic commits, Draft PRs) · [`documentation.md`](./.agents/rules/documentation.md) (Diátaxis, code parity)
-- **Skills (`.agents/skills/`):**
-  - [`orient-codebase`](./.agents/skills/orient-codebase/SKILL.md) — Structural-first orientation (LSP/dep-graph) & handoff pickup.
-  - [`plan-and-verify`](./.agents/skills/plan-and-verify/SKILL.md) — Planning, blast-radius check, & fresh-context review (Tier 2/3).
-  - [`safe-refactor`](./.agents/skills/safe-refactor/SKILL.md) — Characterization tests, impact mapping, & Strangler Fig extraction.
-  - [`systematic-debug`](./.agents/skills/systematic-debug/SKILL.md) — 4-phase root-cause debugging.
-  - [`convergent-audit`](./.agents/skills/convergent-audit/SKILL.md) — Bounded security & fault audit with retraction pass & sign-off.
-  - [`performance-audit`](./.agents/skills/performance-audit/SKILL.md) — Measure-first bottleneck & complexity optimization.
-  - [`git-pr-workflow`](./.agents/skills/git-pr-workflow/SKILL.md) — Atomic Conventional Commits, PR slicing/stacking, & Draft PRs.
-  - [`sync-docs`](./.agents/skills/sync-docs/SKILL.md) — Same-PR code-to-docs parity, Diátaxis authoring, & doctest/link checks.
-  - [`compound-and-prune`](./.agents/skills/compound-and-prune/SKILL.md) — Capture landmines, graduate to linters/fitness functions, prune bloat.
-  - [`audit-context`](./.agents/skills/audit-context/SKILL.md) — Verify commands, links, examples, and <=100-line budget.
-  - [`session-handoff`](./.agents/skills/session-handoff/SKILL.md) — Write crisp `.agents/handoff.md` before switching sessions/tools.
-  - [`record-decision`](./.agents/skills/record-decision/SKILL.md) — Log ADRs under `docs/decisions/`.
-- **Docs & GitHub:** [`docs/architecture.md`](./docs/architecture.md) · [`docs/assurance-ledger.md`](./docs/assurance-ledger.md) · [`docs/decisions/`](./docs/decisions/0000-template.md) · [`.github/pull_request_template.md`](./.github/pull_request_template.md)
+- **Rules & Skills Catalog:** [`.agents/INDEX.md`](./.agents/INDEX.md) *(skills under `.agents/skills/` are auto-discovered natively; read `INDEX.md` for all installed core, stack, and domain packs)*
+- **Project Docs:** [`docs/architecture.md`](./docs/architecture.md) · [`docs/assurance-ledger.md`](./docs/assurance-ledger.md) · [`docs/decisions/`](./docs/decisions/0000-template.md) · [`.github/pull_request_template.md`](./.github/pull_request_template.md)

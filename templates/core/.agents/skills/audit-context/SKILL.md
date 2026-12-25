@@ -17,8 +17,9 @@ Treat repository agent instructions like production code: test them for drift, b
    - Check that all tool shims (`CLAUDE.md`, `GEMINI.md`, `.cursor/rules/agents.mdc`, `.github/copilot-instructions.md`) remain tiny pointers with zero duplicated rules.
 2. **Executable Command Accuracy:**
    - Cross-check every command in `AGENTS.md` (Install, Dev, Single Test, Full Test, Lint, Typecheck, Build) against the repo's real scripts/manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `Makefile`, etc.). Flag missing or broken commands.
-3. **Link & Canonical Example Integrity:**
-   - Verify every relative path in `AGENTS.md`, `.agents/rules/`, and `.agents/skills/` exists on disk.
+3. **Link, Index & Canonical Example Integrity:**
+   - Verify every relative path in `AGENTS.md`, `.agents/INDEX.md`, `.agents/rules/`, and `.agents/skills/` exists on disk.
+   - Confirm every installed rule and skill under `.agents/` is registered in `.agents/INDEX.md` (and none are listed inline in root `AGENTS.md`).
    - Confirm every file in the **Canonical Examples** table still exists and still reflects current best practice.
 4. **Bloat & Redundancy Audit:**
    - Flag generic engineering advice that adds no repo-specific signal.

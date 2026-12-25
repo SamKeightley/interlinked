@@ -11,14 +11,21 @@
       "source": "templates/core/AGENTS.md",
       "target": "AGENTS.md",
       "required": true,
-      "purpose": "Lean (<100 lines) canonical root instructions: exact commands (single/affected/full), autonomy boundaries, adaptive task tiers, canonical examples vs. legacy quarantine, known landmines, and on-demand routing."
+      "purpose": "Permanently lean (~50 lines) canonical root hub: exact commands (single/affected/full), autonomy boundaries, adaptive task tiers, canonical examples vs. legacy quarantine, known landmines, and pointer to .agents/INDEX.md."
+    },
+    {
+      "id": "agents-index",
+      "source": "templates/core/.agents/INDEX.md",
+      "target": ".agents/INDEX.md",
+      "required": true,
+      "purpose": "Expandable on-demand catalog of all installed core rules, skills, language packs, and domain packs—preventing root AGENTS.md bloat."
     },
     {
       "id": "rule-engineering",
       "source": "templates/core/.agents/rules/engineering.md",
       "target": ".agents/rules/engineering.md",
       "required": true,
-      "purpose": "Scope discipline, canonical-example mimicry, legacy quarantine, architectural fitness functions, blast-radius checks, and dependency hygiene."
+      "purpose": "Deep modules (Ousterhout), Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, cognitive complexity, legacy quarantine, and fitness functions."
     },
     {
       "id": "rule-verification",
