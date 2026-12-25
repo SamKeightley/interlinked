@@ -15,7 +15,8 @@ A pure agent-driven starter kit engineered across the full software spectrum—f
 ## What Makes This Boilerplate Different
 
 - **Permanently Lean Hub-and-Spoke Core (52-Line Root):** Root `AGENTS.md` stays strictly under 100 lines forever by routing all rules, skills, and installed packs through on-demand `.agents/INDEX.md`.
-- **Deep Software Design & Modularization:** Encodes Ousterhout's *Deep Modules*, Parnas's *Information Hiding* & *Connascence* file-splitting criteria, an explicit *Software Pattern Selection Matrix*, *Functional Core / Imperative Shell*, *Knowledge-DRY vs. Rule of Three*, *Build-vs-Buy 3-Zone Minimalism* (with **Zero-Dependency / Clean-Room Exception**), and *Day-1 Quality Ratchets*.
+- **Dual-Sympathy Code (7 Laws for Humans + AI Agents):** `agent-legibility.md` optimizes source code for both human clarity and minimal LLM token waste—Locality of Behavior, literal grep-ability, explicit inline type contracts, Inverted-Pyramid file anatomy (lines 1–60 tell the story), high signal-to-token density, explicit effects, and zero junk-drawer `utils` files.
+- **Deep Software Design, Modularization & Mechanical Sympathy:** Encodes Ousterhout's *Deep Modules*, Parnas's *Information Hiding* & *Connascence* file-splitting criteria, an explicit *Software Pattern Selection Matrix*, *Functional Core / Imperative Shell*, *Knowledge-DRY vs. Rule of Three*, *Build-vs-Buy 3-Zone Minimalism* (with **Zero-Dependency / Clean-Room Exception**), *Day-1 Quality Ratchets*, and hardware-level **Mechanical Sympathy** (64-byte cache lines, false-sharing prevention, arena/slab allocators, branchless SIMD, Single-Writer parallelism).
 - **Scale-Invariant Agentic Orchestration & Brownfield Mastery:** `agent-orchestration` (Contract-First Fan-Out/Fan-In for 1 or N parallel agents + Clean-Room Blind Test/Impl, Differential Reference Oracles, Mutation Hardening, and Seeded DST loops), Legacy Quarantine, `spec-feature`, `safe-refactor`, structural-first navigation (LSP/code-graph/dep-graph), and sharded subdirectory `AGENTS.md`.
 - **Convergent Security, Fault & Performance Assurance:** Kills the "Infinite Audit Paradox" via `convergent-audit` + `docs/assurance-ledger.md` (deterministic gates, quote-first reachability, zero-findings permission, fresh-context retraction pass, objective verdict) plus measure-first `performance-audit`.
 - **Risk-Stratified Git/GitHub Hygiene & Code-to-Docs Parity:** Protected `main`, worktrees + parallel agent disjoint ownership, atomic Conventional Commits, **zero AI `Co-Authored-By` trailers**, context-aware history alignment (controlled rewrite with `git bundle` backup for solo/private repos vs. `.git-blame-ignore-revs` forward epoch for shared/public repos), <=400-line Draft PRs with Reviewer Focus Areas, Diátaxis + Google Style Guide docs, and same-PR `sync-docs`.
@@ -31,7 +32,7 @@ A pure agent-driven starter kit engineered across the full software spectrum—f
 ├── BOOTSTRAP.md                    # Full bootstrap + incremental Day-N Add Pack protocol
 ├── manifest.json                   # Machine-readable catalog of core, shims, stacks, & domains
 └── templates/
-    ├── core/                       # Universal bedrock (52-line AGENTS.md, INDEX.md, 5 rules, 14 skills, docs, PR template)
+    ├── core/                       # Universal bedrock (52-line AGENTS.md, INDEX.md, 6 rules, 14 skills, docs, PR template)
     ├── shims/                      # Optional Windows-safe thin pointers (Claude, Cursor, Copilot, Gemini)
     ├── stacks/                     # 5 Language assurance packs (rust, typescript-node, python, go, c-cpp)
     └── domains/                    # 14 Orthogonal opt-in domain packs (application/web + high-assurance systems)
@@ -46,7 +47,7 @@ A pure agent-driven starter kit engineered across the full software spectrum—f
 
 **Application, Web & Delivery Engineering**
 - [`testing-architecture`](templates/domains/testing-architecture/pack.json) — Spec-first Red-Green TDD, `mutation-tdd` (`cargo-mutants`/`Stryker`/`mutmut`), PBT/oracles, deterministic fakes.
-- [`architecture-health`](templates/domains/architecture-health/pack.json) — Deep modules, Parnas/Connascence file splitting, Pattern Selection Matrix (`design-and-modularize`), & `architecture-review` (cognitive complexity, `jscpd` clones, dead-code gates, CI ratchets).
+- [`architecture-health`](templates/domains/architecture-health/pack.json) — Deep modules, Parnas/Connascence file splitting, Pattern Selection Matrix (`design-and-modularize`), & `architecture-review` (cognitive complexity, `jscpd` clones, dead-code gates, Token-Economy Audit, CI ratchets).
 - [`ui-engineering`](templates/domains/ui-engineering/pack.json) — HCI craft + 3-tier design tokens, view/logic separation, 5 UI states, WCAG 2.2 AA (`axe-core` + Keyboard Tab Test), CWV/frame budgets (`ui-audit`).
 - [`web-engineering`](templates/domains/web-engineering/pack.json) — Progressive enhancement, rendering modes (SSG/SSR/Islands/SPA), CSP/HSTS/CORS/SRI headers, caching/asset budgets, technical SEO (`web-audit`).
 - [`api-design`](templates/domains/api-design/pack.json) — RFC 9457 error envelopes, idempotency keys, cursor pagination + bounds, rate limits, additive versioning, Unix-friendly CLIs.
@@ -57,7 +58,7 @@ A pure agent-driven starter kit engineered across the full software spectrum—f
 
 **High-Assurance Systems & Foundations**
 - [`crypto-and-protocols`](templates/domains/crypto-and-protocols/pack.json) — Constant-time & zeroization, CSPRNG/AEAD, NIST/RFC vectors, Sans-I/O determinism firewalls, canonical wire formats, ZK/ledger soundness (`protocol-audit`).
-- [`systems-and-hardware`](templates/domains/systems-and-hardware/pack.json) — Zero-alloc real-time loops (GPU, audio DSP, game engines, embedded, drivers), binary/RAM/CPU/GPU budgets, `unsafe`/FFI HAL quarantine, compile-time ABI layout parity, VM sandboxing (`realtime-budget-audit`).
+- [`systems-and-hardware`](templates/domains/systems-and-hardware/pack.json) — Zero-alloc real-time loops (GPU, audio DSP, game engines, embedded, drivers), 64-byte cache-line/SoA/SIMD Mechanical Sympathy, arena/slab hierarchy, binary/RAM/CPU/GPU budgets, `unsafe`/FFI HAL quarantine, compile-time ABI parity (`realtime-budget-audit`).
 - [`parsers-compilers-and-provers`](templates/domains/parsers-compilers-and-provers/pack.json) — Fail-closed soundness for checkers/validators/provers, differential oracles, round-trip/idempotency/fixpoint laws, deterministic output, zero-crash parser fuzzing (`translator-verify`).
-- [`concurrency-and-resilience`](templates/domains/concurrency-and-resilience/pack.json) — Lock-ordering hierarchies, bounded queues/backpressure, crash-safe atomic persistence, fault isolation, deterministic concurrency testing.
+- [`concurrency-and-resilience`](templates/domains/concurrency-and-resilience/pack.json) — Single-Writer Principle, false-sharing prevention (`align(64)`), lock-ordering hierarchies, bounded queues/backpressure, crash-safe atomic persistence, fault isolation, deterministic concurrency testing.
 - [`networking-and-transport`](templates/domains/networking-and-transport/pack.json) — Sans-I/O protocol cores, hostile-wire framing bounds, pre-auth DoS & UDP amplification defenses, Eclipse/Sybil peer diversity, dual-stack/NAT/partition-heal hygiene, backpressure, & seeded DST (`network-audit`).
