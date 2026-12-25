@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "9.0.0",
+  "version": "10.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with brownfield mastery, convergent security/fault assurance, risk-stratified Git/PR hygiene, code-to-docs parity, 5 language packs, and 13 orthogonal domain packs.",
+  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with scale-invariant agent orchestration, modularization/pattern selection, convergent security/network/systems assurance, risk-stratified Git/PR hygiene, code-to-docs parity, 5 language packs, and 14 orthogonal domain packs.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -328,6 +328,11 @@
       "id": "concurrency-and-resilience",
       "name": "Concurrency, Distributed Systems & Crash Safety",
       "manifest": "templates/domains/concurrency-and-resilience/pack.json"
+    },
+    {
+      "id": "networking-and-transport",
+      "name": "Networking, P2P & Resilient Transport",
+      "manifest": "templates/domains/networking-and-transport/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",

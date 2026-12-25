@@ -1,0 +1,19 @@
+{
+  "id": "networking-and-transport",
+  "name": "Networking, P2P & Resilient Transport",
+  "description": "Rock-solid networking engineering standards: Sans-I/O protocol cores, pre-auth DoS/amplification limits, Eclipse/Sybil peer diversity, dual-stack/NAT/partition-heal hygiene, backpressure/load shedding, and seeded Deterministic Simulation Testing (DST).",
+  "files": [
+    {
+      "source": "templates/domains/networking-and-transport/rules/networking-and-transport.md",
+      "target": ".agents/rules/networking-and-transport.md"
+    },
+    {
+      "source": "templates/domains/networking-and-transport/skills/network-audit/SKILL.md",
+      "target": ".agents/skills/network-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`networking-and-transport.md`](./rules/networking-and-transport.md) — Sans-I/O protocol cores, hostile-wire/DoS bounds, Eclipse/Sybil diversity, backpressure, & DST.",
+    "- Skill: [`network-audit`](./skills/network-audit/SKILL.md) — Bounded network & transport audit (framing bounds, amplification/DoS, partition-heal, & seeded DST)."
+  ]
+}

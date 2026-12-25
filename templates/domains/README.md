@@ -2,7 +2,7 @@
 
 Domain packs add specialized engineering standards and on-demand skills for orthogonal engineering traits **without bloating root `AGENTS.md`**. Install only the packs matching your repository's real traits—either during initial bootstrap or incrementally on Day N via `BOOTSTRAP.md` (**Add Pack Mode**).
 
-## Included Domain Packs (13 Packs)
+## Included Domain Packs (14 Packs)
 
 ### Application, Web & Delivery Engineering
 
@@ -26,6 +26,7 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | `systems-and-hardware` | Real-Time Loops, GPU, Audio DSP, Embedded, Drivers & FFI | Rule + `realtime-budget-audit` skill | [`systems-and-hardware/pack.json`](./systems-and-hardware/pack.json) |
 | `parsers-compilers-and-provers` | Parsers, Codecs, DSLs, Analyzers, Compilers & Provers | Rule + `translator-verify` skill | [`parsers-compilers-and-provers/pack.json`](./parsers-compilers-and-provers/pack.json) |
 | `concurrency-and-resilience` | Concurrency, Backpressure & Crash-Safe Persistence | Rule | [`concurrency-and-resilience/pack.json`](./concurrency-and-resilience/pack.json) |
+| `networking-and-transport` | Networking, P2P, DoS Defense & Seeded DST | Rule + `network-audit` skill | [`networking-and-transport/pack.json`](./networking-and-transport/pack.json) |
 
 ## How to Register a New Domain Pack
 
