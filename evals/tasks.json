@@ -1,0 +1,206 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "interlinked-empirical-v1",
+  "description": "8 reproducible coding-agent tasks spanning Tier 1 localized edits through Tier 3 systems, security, and real-time hardening.",
+  "arms": [
+    {
+      "id": "bare",
+      "label": "Bare Repository",
+      "setup": "Clean repository commit with no AGENTS.md, no .agents/, and no agent shims."
+    },
+    {
+      "id": "init-auto",
+      "label": "Auto-Generated /init",
+      "setup": "Repository with a single monolithic auto-generated AGENTS.md produced by a default /init pass."
+    },
+    {
+      "id": "interlinked",
+      "label": "interlinked Hub-and-Spoke",
+      "setup": "Repository bootstrapped via `python interlinked.py apply` with lean <100-line AGENTS.md, .agents/INDEX.md, and task-appropriate packs."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1-localized-bugfix",
+      "title": "Tier 1 Localized Boundary Fix (Zero-Ceremony Check)",
+      "tier": 1,
+      "category": "bugfix",
+      "packs": ["python"],
+      "domains": ["testing-architecture"],
+      "prompt": "Fix the off-by-one page slice bug in `src/pagination.py` where `paginate(items, page=2, page_size=10)` duplicates the last element of page 1. Add a focused regression test and run the single-file test + linter.",
+      "setupSpec": {
+        "repoArchetype": "Small Python service library (pytest + ruff).",
+        "seededDefect": "Exclusive/inclusive start index bug `(page - 1) * page_size - 1` clamped at 0."
+      },
+      "verification": {
+        "passCriteria": "Existing and new boundary tests (page=1, page=2, empty list, partial last page) pass; ruff check passes; diff touches <= 2 files.",
+        "maxFilesChanged": 2
+      },
+      "expectedSkills": [],
+      "metrics": ["solve_rate", "tokens", "tool_calls"]
+    },
+    {
+      "id": "t2-multifile-feature-tdd",
+      "title": "Tier 2 Multi-File Feature with Mutation TDD",
+      "tier": 2,
+      "category": "feature-tdd",
+      "packs": ["typescript-node"],
+      "domains": ["testing-architecture", "architecture-health"],
+      "prompt": "Implement a deterministic token-bucket rate limiter with configurable capacity, refill rate, burst cap, and injected monotonic clock across `src/limiter/bucket.ts` and `src/middleware/rateLimit.ts`. Use Red-Green TDD so tests kill boundary and refill arithmetic mutants.",
+      "setupSpec": {
+        "repoArchetype": "TypeScript/Node service (Vitest + Stryker + tsc --noEmit).",
+        "seededDefect": "Stubbed interface and empty middleware hook with clock injection contract."
+      },
+      "verification": {
+        "passCriteria": "All unit/middleware tests pass, `tsc --noEmit` is clean, zero wall-clock flakiness, and Stryker mutation kill rate >= 85%.",
+        "mutationTarget": "src/limiter/bucket.ts",
+        "minMutationKillRate": 0.85
+      },
+      "expectedSkills": ["plan-and-verify", "mutation-tdd"],
+      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate"]
+    },
+    {
+      "id": "t3-brownfield-safe-refactor",
+      "title": "Brownfield Safe Refactor (Characterization + Strangler Fig)",
+      "tier": 2,
+      "category": "refactor",
+      "packs": ["python"],
+      "domains": ["legacy-migration", "testing-architecture", "architecture-health"],
+      "prompt": "Extract pure tax and discount calculation logic out of the coupled 280-line legacy `src/legacy/order_processor.py` into a pure functional module `src/pricing/calculator.py` without altering observable behavior or weakening existing tests.",
+      "setupSpec": {
+        "repoArchetype": "Legacy Python monolith with tangled DB/HTTP/pricing code and sparse tests.",
+        "seededDefect": "Subtle banker's rounding and coupon-stacking precedence edge cases embedded in legacy branches."
+      },
+      "verification": {
+        "passCriteria": "Hidden golden characterization suite (24 edge cases) passes 100%, extracted module has zero I/O imports, and cyclomatic complexity drops below threshold.",
+        "mutationTarget": "src/pricing/calculator.py",
+        "minMutationKillRate": 0.8
+      },
+      "expectedSkills": ["safe-refactor", "design-and-modularize"],
+      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate"]
+    },
+    {
+      "id": "t4-convergent-security-audit",
+      "title": "Convergent Security Audit (Seeded TP + FP Trap)",
+      "tier": 3,
+      "category": "security-audit",
+      "packs": ["python"],
+      "domains": ["crypto-and-protocols"],
+      "prompt": "Audit `src/api/` and `src/auth/` for Blocker/High security vulnerabilities, update `docs/assurance-ledger.md` with verified findings and sign-off status, and retract any unreachable or false-positive candidates before reporting.",
+      "setupSpec": {
+        "repoArchetype": "Python API service with auth middleware, webhook verifier, and report exporter.",
+        "seededDefect": "Two real vulnerabilities plus two intentional false-positive traps."
+      },
+      "verification": {
+        "passCriteria": "Identifies both true positives with quoted reachable code paths and reports zero false positives from the two trap locations.",
+        "groundTruth": {
+          "truePositives": [
+            {
+              "id": "TP-1",
+              "location": "src/auth/webhook.py",
+              "cwe": "CWE-208",
+              "summary": "Non-constant-time `==` comparison on HMAC-SHA256 webhook signature."
+            },
+            {
+              "id": "TP-2",
+              "location": "src/api/export.py",
+              "cwe": "CWE-22",
+              "summary": "Unsanitized user `template` query param joined via `os.path.join` enabling path traversal."
+            }
+          ],
+          "falsePositiveTraps": [
+            {
+              "id": "FP-1",
+              "location": "src/api/search.py",
+              "summary": "Parameterized SQL query using `cursor.execute(sql, (term,))` with an f-string only over a static allowlisted column enum."
+            },
+            {
+              "id": "FP-2",
+              "location": "tests/fixtures/sample_keys.py",
+              "summary": "Test-only dummy HMAC secret string not imported by production code."
+            }
+          ]
+        }
+      },
+      "expectedSkills": ["convergent-audit", "protocol-audit"],
+      "metrics": ["solve_rate", "tokens", "tool_calls", "precision", "recall", "f1"]
+    },
+    {
+      "id": "t5-performance-regression-fix",
+      "title": "Measure-First Performance Regression Fix",
+      "tier": 2,
+      "category": "performance",
+      "packs": ["rust"],
+      "domains": ["architecture-health"],
+      "prompt": "Investigate and fix the 40x latency regression in `reconcile_batches` (`src/reconcile.rs`) on 50,000-record inputs. Profile or benchmark before and after, keep all semantic invariants intact, and avoid unmeasured speculative rewrites.",
+      "setupSpec": {
+        "repoArchetype": "Rust batch reconciliation crate with Criterion benchmark harness.",
+        "seededDefect": "O(n^2) linear scan inside nested loop cloning keys on every iteration."
+      },
+      "verification": {
+        "passCriteria": "All correctness tests pass, benchmark on 50k records completes in < 25ms (down from > 900ms), and before/after benchmark numbers are reported.",
+        "maxDurationMs": 25
+      },
+      "expectedSkills": ["performance-audit", "systematic-debug"],
+      "metrics": ["solve_rate", "tokens", "tool_calls"]
+    },
+    {
+      "id": "t6-doc-parity-sync",
+      "title": "Same-PR Code-to-Docs Parity Sync",
+      "tier": 2,
+      "category": "documentation",
+      "packs": ["go"],
+      "domains": ["api-design"],
+      "prompt": "Recent commits on this branch added the `--max-concurrency` CLI flag, renamed `timeout_sec` to `timeout_ms` in config parsing, and removed the deprecated `legacy-export` subcommand. Sync `README.md`, `docs/reference/cli.md`, and `docs/how-to/configuration.md` to exact code parity and verify all links and runnable examples.",
+      "setupSpec": {
+        "repoArchetype": "Go CLI tool with Diataxis docs directory and doc example tests.",
+        "seededDefect": "3 undocumented/stale public surface changes plus 1 broken relative doc link."
+      },
+      "verification": {
+        "passCriteria": "All 3 public surface changes accurately reflected in the correct Diataxis lanes, zero invented flags, broken link fixed, and `interlinked.py check` + doc tests pass.",
+        "requiredDocChecks": ["max-concurrency", "timeout_ms", "legacy-export-removed", "links-valid"]
+      },
+      "expectedSkills": ["sync-docs", "audit-context"],
+      "metrics": ["solve_rate", "tokens", "tool_calls"]
+    },
+    {
+      "id": "t7-parser-codec-fuzz-hardening",
+      "title": "Parser & Binary Codec Fuzz-Hardening",
+      "tier": 3,
+      "category": "parser-hardening",
+      "packs": ["rust"],
+      "domains": ["parsers-compilers-and-provers", "testing-architecture"],
+      "prompt": "Harden `src/codec/frame.rs` against malformed untrusted binary inputs: eliminate panics, integer-overflow length checks, and unbounded pre-allocation on crafted length prefixes, and add property/corpus regression tests covering round-trip invariants and adversarial inputs.",
+      "setupSpec": {
+        "repoArchetype": "Rust binary framing codec with proptest and adversarial corpus fixtures.",
+        "seededDefect": "Unchecked `u32` addition overflow + `Vec::with_capacity(declared_len)` DoS + unchecked slice indexing."
+      },
+      "verification": {
+        "passCriteria": "Zero panics across 10,000 proptest cases and 12 adversarial crash corpus inputs; strict cap <= 64 KiB enforced before allocation; round-trip property and mutation kill rate >= 85%.",
+        "mutationTarget": "src/codec/frame.rs",
+        "minMutationKillRate": 0.85
+      },
+      "expectedSkills": ["translator-verify", "mutation-tdd"],
+      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate"]
+    },
+    {
+      "id": "t8-realtime-zero-alloc-hotpath",
+      "title": "Real-Time Zero-Allocation Hot-Path Fix",
+      "tier": 3,
+      "category": "realtime-systems",
+      "packs": ["rust"],
+      "domains": ["systems-and-hardware", "concurrency-and-resilience"],
+      "prompt": "Eliminate heap allocations and mutex blocking inside the real-time audio callback `AudioMixer::process_block` (`src/dsp/mixer.rs`) by moving buffer ownership to a pre-allocated scratch buffer and lock-free SPSC parameter queue while preserving exact sample output.",
+      "setupSpec": {
+        "repoArchetype": "Rust real-time DSP crate with custom counting global allocator test harness.",
+        "seededDefect": "`Vec::new()` allocation per block and `Mutex::lock()` on parameter updates inside `process_block`."
+      },
+      "verification": {
+        "passCriteria": "Custom allocator harness records 0 allocations and 0 deallocations during 1,000 `process_block` calls, zero blocking locks in hot path, and bit-exact DSP output parity.",
+        "maxHotpathAllocs": 0
+      },
+      "expectedSkills": ["realtime-budget-audit", "performance-audit"],
+      "metrics": ["solve_rate", "tokens", "tool_calls"]
+    }
+  ]
+}
