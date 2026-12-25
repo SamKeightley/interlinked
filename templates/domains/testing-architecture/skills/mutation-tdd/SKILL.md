@@ -24,6 +24,7 @@ Prove that tests actually catch real bugs rather than merely executing lines.
    - TypeScript/JS: `npx stryker run --incremental`
    - Python: `mutmut run --paths-to-mutate <path>`
    - Go: `gremlins unleash` · C/C++: `mull-runner`
+   - **Zero-Tool Isolated Fallback (if dedicated runners are unavailable):** Create a detached `git worktree` or gitignored scratch copy (including required sibling fixture dirs), point the build cache to a **fresh target directory inside that isolated copy** *(never reuse a build dir across moved paths where compile-time manifest paths are baked in)*, apply 10–20 compile-safe semantic mutants against critical boundary/validation/soundness guards, record killed vs. surviving counts, and remove the isolated copy afterward.
 2. **Triage Every Surviving Mutant:**
    - **Equivalent mutant** (semantically identical behavior): document and skip.
    - **Real survivor** (fault went undetected): exposed test blind spot!

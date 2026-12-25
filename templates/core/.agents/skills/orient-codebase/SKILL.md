@@ -21,7 +21,7 @@ Build an accurate mental model quickly—especially on large codebases—without
 3. **Prefer structural navigation over blind grep:**
    - Read the primary workspace/package manifest (`Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `pyproject.toml`, `go.mod`, `CMakeLists.txt`).
    - Use structural queries first when tracing symbols or dependencies: LSP (`go-to-definition`, `find-references`, call hierarchy), workspace graph commands (`cargo tree`, `nx graph`, `go list -deps`), or local AST/code-graph MCP tools if installed. Fall back to targeted `ripgrep` only when structural tools aren't available.
-   - Skip generated, vendored, and build-artifact directories (respect `.gitignore` / `.cursorignore`).
+   - Skip generated, vendored, and build-artifact directories (respect `.gitignore` / `.cursorignore`). Prefer `git ls-files` or depth-1 directory listings before recursing *(in Windows PowerShell 5.1, `Get-ChildItem -Recurse -Exclude` does not prune excluded directories)*.
 4. **Check recent git momentum:**
    - Run `git status --short` and `git log -n 10 --oneline` to see active work and conventions.
 5. **Jump straight to the active slice:**

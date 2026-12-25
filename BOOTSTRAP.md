@@ -18,7 +18,13 @@ You are bootstrapping or expanding a **target repository** using templates from 
 
 ## Phase 1: Fetch Catalog & Personal Defaults
 
-1. **Acquire `interlinked` (if remote):** If pointed at `https://github.com/SamKeightley/interlinked` rather than a local clone, shallow-clone it once into a temporary directory (`git clone --depth 1 https://github.com/SamKeightley/interlinked.git <tmp-interlinked>`) so all template reads and copies are fast and exact (remove `<tmp-interlinked>` in Phase 5). If Git clone is unavailable, fetch files directly from `https://raw.githubusercontent.com/SamKeightley/interlinked/main/<path>`.
+1. **Acquire `interlinked` cleanly (1 step):**
+   - If pointed at GitHub rather than an existing local checkout, shallow-clone **once over HTTPS** into a temporary scratch directory:
+     `git clone --depth 1 https://github.com/SamKeightley/interlinked.git <tmp-interlinked>`
+   - If the repository is private and standard clone fails auth, pass GitHub CLI credentials over HTTPS:
+     `git -c "credential.helper=!gh auth git-credential" clone --depth 1 https://github.com/SamKeightley/interlinked.git <tmp-interlinked>`
+     *(Avoid `gh repo clone` where SSH keys may be unconfigured, avoid unauthenticated `raw.githubusercontent.com` on private repos, and **never** redirect binary `.tar.gz` streams with Windows PowerShell `>`, which corrupts archives via UTF-16 encoding.)*
+   - Delete `<tmp-interlinked>` during Phase 5. Only fall back to individual `raw.githubusercontent.com` / `gh api` reads if Git is unavailable.
 2. Read `manifest.json` (`core`, `shims`, `packs`, `domains`, `presets`, `placeholders`).
 3. Check for reusable personal defaults (if accessible) in `~/.interlinked.json` (or `defaults.json` in a local checkout; see `defaults.example.json` for schema). If present, apply those preferences automatically without re-asking.
 4. Do not crawl unrelated boilerplate files before inspecting the target repo.
@@ -29,14 +35,14 @@ You are bootstrapping or expanding a **target repository** using templates from 
 
 Before asking the user anything, inspect the **target repository** (read-only) to infer as much as possible:
 
-1. **Project scale & mode:** Classify as **Greenfield**, **Standard Existing**, or **Large Brownfield / Monorepo** (multi-crate, multi-package workspace, or >50 source files). Check if Git is initialized.
-2. **Stack, workspace & policy signals:** Inspect manifests and configs (`Cargo.toml` including `[workspace]`, `package.json`, `pnpm-workspace.yaml`, `nx.json`, `turbo.json`, `pyproject.toml`, `go.mod`, `go.work`, `CMakeLists.txt`, `Makefile`, `justfile`, CI workflows, `.gitattributes`, pinned toolchain files). Note any **Zero-Dependency / Clean-Room** or `#![forbid(unsafe_code)]` invariants so they are captured explicitly in `AGENTS.md`.
-3. **Executable commands (critical):** Extract exact install, dev, **single-test**, **affected/package test**, full test, lint/format, typecheck, and build commands—including exact package manager and runner flags.
+1. **Fast, bounded discovery (scale & topology):** List **depth-1 root entries** and read `.gitignore` (or use `git ls-files`) *before* any recursive inspection—never run unfiltered recursive directory scans over `target/`, `node_modules/`, `.git/`, `dist/`, `build/`, or large data/corpus folders *(note: in Windows PowerShell 5.1, `Get-ChildItem -Recurse -Exclude ...` does not prune excluded directories)*. Classify as **Greenfield**, **Standard Existing**, **Large Brownfield / Monorepo** (>50 source files or multi-package workspace), or **Multi-Repo Umbrella Workspace** (no root `.git`, containing independent child Git repos).
+2. **Stack, workspace & policy signals:** Inspect manifests and configs (`Cargo.toml` including `[workspace]`, `package.json`, `pnpm-workspace.yaml`, `nx.json`, `turbo.json`, `pyproject.toml`, `go.mod`, `go.work`, `CMakeLists.txt`, `Makefile`, `justfile`, CI workflows, `.gitattributes`, `.editorconfig`, pinned toolchain files). Note any **Zero-Dependency / Clean-Room**, `#![forbid(unsafe_code)]`, or **cross-repo local-patch vs. pinned-rev** mechanics so they are captured explicitly in `AGENTS.md`.
+3. **Host-verified executable commands (critical):** Extract exact install, dev, **single-test**, **affected/package test**, full test, lint/format, typecheck, and build commands—including exact package manager and runner flags. Keep commands portable for the developer's shell (avoid bash-only `&&` chains when targeting Windows PowerShell 5.1, and verify interpreter aliases such as `python` vs. OS store stubs like `python3` on Windows).
 4. **Canonical example files & Legacy Quarantine:** In existing codebases, identify 1–3 exemplary files (for `AGENTS.md` Canonical Examples) and any obvious deprecated/legacy formats to list in **Legacy Quarantine**.
 5. **Brownfield / Monorepo Signals (skip if greenfield):**
    - Identify up to 3 high-complexity subsystems that benefit from tiny sharded local `AGENTS.md` files (10–25 lines).
-   - Spot generated, vendored, or large static-vector directories (e.g., `target/`, `dist/`, `generated/`, large vendored test vectors) for `.cursorignore`.
-6. **Existing files & `.gitignore`:** Check which destination paths from `manifest.json` already exist (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/`, `.cursor/`, `.github/copilot-instructions.md`, `docs/architecture.md`, `docs/assurance-ledger.md`, etc.) and whether `.agents/handoff.md` is ignored in `.gitignore`.
+   - Spot generated, vendored, or large static-data/vector directories (e.g., `target/`, `dist/`, `generated/`, large binary assets/corpora/vectors) for `.cursorignore`.
+6. **Existing files, generated primers & `.gitignore`:** Check which destination paths from `manifest.json` already exist (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/`, `.cursor/`, `.github/copilot-instructions.md`, `docs/architecture.md`, `docs/assurance-ledger.md`, etc.) and whether `.agents/handoff.md` is ignored in `.gitignore`. Also detect (a) **CI-generated agent docs** (e.g., `AGENTS.*.md` verified byte-for-byte in CI—preserve as `SKIP` and cross-link), and (b) **separate `.github/.git` org repos** inside multi-repo parent directories.
 
 ---
 
@@ -45,9 +51,9 @@ Before asking the user anything, inspect the **target repository** (read-only) t
 **Do NOT interrogate the user with multi-part questionnaires.** Instead, make the single best opinionated selection using Phase 2 facts + any loaded `~/.interlinked.json` defaults + any preset named by the user:
 
 1. **Auto-select defaults:**
-   - **Preset / Packs:** Pick the matching language `packs` and best-fitting `presets` entry (or orthogonal `domains` by repo trait: crypto/wire → `crypto-and-protocols`; sockets/P2P → `networking-and-transport`; real-time/GPU/DSP/FFI → `systems-and-hardware`; parsers/codecs/compilers/provers → `parsers-compilers-and-provers`; concurrency/WAL → `concurrency-and-resilience`; web/UI/API/data/ops/legacy accordingly).
-   - **Shims:** Use `shims` from `~/.interlinked.json` if present; otherwise pre-select `CLAUDE.md`, `.cursor/rules/agents.mdc`, and `.github/copilot-instructions.md` (omit `GEMINI.md` unless requested, since Antigravity reads `AGENTS.md` natively).
-   - **Git / PR & Extras:** Pre-select PR-first + zero AI attribution trailers (flagging any conflicting repo file like `CONTRIBUTING.md` inline as `[Default: zero AI trailers — override if desired]`), plus sharded `AGENTS.md` and `.cursorignore` on large brownfield repos.
+   - **Preset / Packs:** Pick the matching language `packs` and best-fitting `presets` entry (or orthogonal `domains` by repo trait: crypto/wire → `crypto-and-protocols`; sockets/P2P → `networking-and-transport`; real-time/GPU/DSP/FFI → `systems-and-hardware`; parsers/codecs/compilers/provers → `parsers-compilers-and-provers`; concurrency/WAL → `concurrency-and-resilience`; web/UI/API/data/ops/legacy accordingly). Even when the user names a preset, note 1–2 extra detected orthogonal domains inline as optional add-ons if strongly indicated by the repo.
+   - **Shims & Multi-Repo `.github/` Guardrail:** Use `shims` from `~/.interlinked.json` if present; otherwise pre-select `CLAUDE.md`, `.cursor/rules/agents.mdc`, and `.github/copilot-instructions.md` (omit `GEMINI.md` unless requested, since Antigravity reads `AGENTS.md` natively). **Guardrail:** If the target root has no `.git` and `.github/.git` is a separate org repository, default `.github/copilot-instructions.md` and `.github/pull_request_template.md` to `SKIP` (flagging inline) so you never dirty an unrelated org repo.
+   - **Git / PR & Extras:** Pre-select PR-first + zero AI attribution trailers (flagging any conflicting repo file like `CONTRIBUTING.md` inline as `[Default: zero AI trailers — override if desired]`), preserve CI-generated primers (e.g., `AGENTS.*.md`) as `SKIP` + cross-linked, and pre-select sharded `AGENTS.md` and `.cursorignore` on large brownfield repos.
 2. **Present ONE compact Setup Card (5–7 bullets) + Grouped Plan (`<= 8` rows):**
    - **Detected:** Scale, stack, key invariants (e.g., clean-room / `#![no_std]`), & extracted commands summary.
    - **Pre-Selected Setup:** Shims · Language Packs · Domain Packs (or Preset) · Git/PR Policy · Sharded `AGENTS.md` / `.cursorignore` / Legacy Quarantine.
@@ -72,11 +78,11 @@ Once approved, write the planned files into the **target repository**:
    - Append each pack's `indexEntries` under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`**—never bloat root `AGENTS.md` with pack lists.
    - Use language pack `recommendedCommands` as fallback patterns if the target repo does not yet define a single-test, affected-test, or lint/security command.
 5. **Shard complex subdirectories (large repos / monorepos):** If approved, create minimal local `AGENTS.md` files (10–25 lines) inside high-complexity subsystems/packages for local-only commands, invariants, and landmines.
-6. **Replace all `{{PLACEHOLDERS}}`:**
+6. **Replace all `{{PLACEHOLDERS}}` & sync footer links:**
    - Fill every placeholder with verified facts from the target repo or user overrides.
    - For greenfield repos where commands or canonical examples do not exist yet, replace placeholders with crisp inline notes such as `TBD — populate after first module/test is added` rather than leaving raw `{{...}}` tokens behind.
-   - Prune irrelevant rows/lines (e.g., omit `Affected / Package Test` on tiny single-package repos, omit `Typecheck` if no typechecker exists, remove `Legacy Quarantine` on greenfield repos).
-7. **Gitignore ephemeral handoffs:** Ensure `.agents/handoff.md` is listed in the target repo's `.gitignore` (create or append cleanly if approved).
+   - Prune irrelevant rows/lines (e.g., omit `Affected / Package Test` on tiny single-package repos, omit `Typecheck` if no typechecker exists, remove `Legacy Quarantine` on greenfield repos), and update or omit `AGENTS.md` footer links if `.github/pull_request_template.md` or `docs/` was skipped or uses different filename casing (e.g., `PULL_REQUEST_TEMPLATE.md`).
+7. **Line-ending & `.gitignore` hygiene:** Match the target repository's `.gitattributes` / `.editorconfig` / formatter line endings (especially `LF` on Windows), and ensure `.agents/handoff.md` is listed in `.gitignore` (create or append cleanly if approved).
 8. **Preserve existing content on `MERGE`:** Keep all user-authored project rules, commands, and docs intact; avoid duplicating instructions already present.
 
 ---
@@ -85,12 +91,12 @@ Once approved, write the planned files into the **target repository**:
 
 Before finishing, run these checks on the **target repository**:
 
-1. **Zero leftover placeholders:** Search created/updated files for `{{` or `}}` and resolve any remaining template tokens.
-2. **Valid internal links, `INDEX.md`, & example pointers:** Confirm every relative path in `AGENTS.md`, `.agents/INDEX.md`, `.agents/rules/`, and `.agents/skills/` resolves on disk and every installed pack is listed in `.agents/INDEX.md`.
+1. **Zero leftover placeholders:** Search created/updated files for `\{\{[A-Z0-9_]+\}\}` *(strict uppercase token regex avoids false positives on language template syntax like Go `{{.ImportPath}}`)* and resolve any remaining tokens.
+2. **Valid internal links, `INDEX.md`, & line endings:** Confirm every relative path in `AGENTS.md`, sharded `AGENTS.md` files, `.agents/INDEX.md`, `docs/`, `.agents/rules/`, and `.agents/skills/` resolves on disk (with exact filename casing), every installed pack is listed in `.agents/INDEX.md`, and created files honor the repo's line-ending policy (`LF` vs `CRLF`).
 3. **Strict token budget check:** Confirm root `AGENTS.md` is **under 100 lines** (ideally ~50–65 lines), contains no generic filler, and that no shim duplicates rules from `AGENTS.md`.
 4. **Non-regression & cleanup:** Confirm no application source files were accidentally altered (e.g., check `git status` if Git is initialized), and delete any temporary `interlinked` clone created in Phase 1.
 
 Finish with a short summary:
 - Files created, merged, or skipped (including any stack/domain packs and sharded `AGENTS.md` files).
 - Recommended **Day-1 Quality Ratchet** checks to wire into CI if missing.
-- Suggested next step (e.g., *"Ready to build—or run `convergent-audit`, `architecture-review`, `mutation-tdd`, or `protocol-audit`."*).
+- Suggested next step: recommend committing the verified bootstrap cleanly on its own commit/branch (and using `session-handoff` before chaining heavy multi-agent audits or Tier 3 remediation so context stays lean), then starting work or running `convergent-audit`, `architecture-review`, `mutation-tdd`, or domain audits.

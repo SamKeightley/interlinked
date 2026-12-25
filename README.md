@@ -22,7 +22,7 @@ A pure agent-driven engineering harness that equips any repository—greenfield,
 
 Paste this prompt into your coding agent from inside your **target repository**:
 
-> Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/interlinked` and bootstrap this repository. Present the pre-selected Setup Card and wait for my `yes` (or overrides) before writing files.
+> Shallow-clone `https://github.com/SamKeightley/interlinked.git` into a temporary directory, read `BOOTSTRAP.md` and `manifest.json`, and bootstrap this repository. Present the pre-selected Setup Card and wait for my `yes` (or overrides) before writing files.
 
 > [!TIP]
 > **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets: `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `legacy-onboard`.
@@ -57,7 +57,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ## Modular Pack Catalog
 
-Install *only* the packs matching your repository's languages and orthogonal engineering traits (`manifest.json` `v11.2.0`):
+Install *only* the packs matching your repository's languages and orthogonal engineering traits (`manifest.json` `v11.3.0`):
 
 ### Language Assurance Packs (`templates/stacks/` — 5 Packs)
 - [`rust`](./templates/stacks/rust/pack.json) · [`typescript-node`](./templates/stacks/typescript-node/pack.json) · [`python`](./templates/stacks/python/pack.json) · [`go`](./templates/stacks/go/pack.json) · [`c-cpp`](./templates/stacks/c-cpp/pack.json)

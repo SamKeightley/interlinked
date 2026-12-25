@@ -26,11 +26,11 @@ Run every deterministic analyzer available for the repo's stack (check `AGENTS.m
 - Dependency / supply-chain & secret scans (e.g., `cargo audit`, `npm audit`, `pip-audit`, `govulncheck`, `gitleaks`).
 - Dynamic/runtime proofs where applicable (tests, race detector, Miri/ASan/UBSan, property-based tests, fuzzers).
 
-Record exact commands and pass/fail results. Fix deterministic tool failures before starting semantic review.
+Record exact commands and pass/fail results. Explicitly list any unavailable or intentionally skipped tools (with a 1-line rationale) and classify any sandbox/OS-blocked tests separately from code regressions in `docs/assurance-ledger.md`. Fix deterministic tool failures before starting semantic review.
 
 ## Phase 2: Enumerate the Finite Attack Surface
 
-In `docs/assurance-ledger.md`, ensure every in-scope surface is listed (or focus on surfaces changed since the last verified commit):
+In `docs/assurance-ledger.md`, ensure every in-scope surface is listed (or focus on surfaces changed since the last verified commit) and explicitly distinguish **production / TCB surfaces** from **examples, demos, or showcases** so release-gate severity floors stay calibrated:
 - External entry points (HTTP/RPC/IPC endpoints, CLI args, file/format parsers, webhooks).
 - AuthN / AuthZ / session / token boundaries.
 - Data sinks (SQL/DB queries, filesystem paths, shell/process spawns, outbound HTTP/SSRF, deserialization, HTML rendering).
@@ -39,7 +39,7 @@ In `docs/assurance-ledger.md`, ensure every in-scope surface is listed (or focus
 
 ## Phase 3: Quote-First Semantic Audit
 
-Audit each unverified surface against **OWASP ASVS 5.0 / CWE Top 25** (Lane A) or **panics, error paths, races, resource bounds, state invariants** (Lane B).
+Audit each unverified surface against **OWASP ASVS 5.0 / CWE Top 25** (Lane A) or **panics, error paths, races, resource bounds, state invariants** (Lane B). On multi-package or large scopes (`>5` packages/crates or `>10k` LOC), partition Phase 2/3 across disjoint read-only audit subagents by subsystem/lane rather than dumping large source files into the main orchestrator context.
 
 Every **Candidate Finding** MUST include all four fields or be discarded immediately:
 1. **Exact Evidence:** File path, line range, and verbatim quoted code.
@@ -61,4 +61,4 @@ Before reporting any candidate to the user, run a **fresh-context retraction pas
 3. Update `docs/assurance-ledger.md` with verified commit SHA, newly verified surfaces, and any user-approved `Accepted Risk` entries.
 4. Issue an explicit **Assurance Verdict**:
    - **`PASS — Release-Ready`**: Deterministic gate green, 100% in-scope surfaces adjudicated, 0 open Blocker/High, convergence delta = 0, residual risks signed off.
-   - **`BLOCKED`**: List exact remaining confirmed Blocker/High findings or unrun deterministic gates.
+   - **`BLOCKED`**: List exact remaining confirmed Blocker/High findings or unrun deterministic gates. If heavy Tier 3 remediation follows a long baseline audit, offer a clean `.agents/handoff.md` (`session-handoff`) checkpoint before starting multi-worker fixes.
