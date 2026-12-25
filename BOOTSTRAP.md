@@ -83,4 +83,4 @@ Before finishing, run these checks on the **target repository**:
 Finish with a short summary:
 - Files created, merged, or skipped (including any sharded subdirectory `AGENTS.md` files).
 - Any `TBD` items to populate once the project is scaffolded.
-- Suggested next step (e.g., *"Ready to start building—or run `convergent-audit` / `safe-refactor` on a target module."*).
+- Suggested next step (e.g., *"Ready to start building—or run `convergent-audit`, `safe-refactor`, or `sync-docs` on a target module."*).
