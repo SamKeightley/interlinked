@@ -16,6 +16,7 @@
 - [ ] Targeted / Single Test: `<!-- command & result -->`
 - [ ] Affected / Full Suite & Lint: `<!-- command & result -->`
 - [ ] Security / Static Gates (if applicable): `<!-- command & result -->`
+- [ ] Code-to-Docs Parity (`sync-docs`): `<!-- updated docs/doctests, or N/A (internal refactor only) -->`
 
 ## Reviewer Focus Areas
 

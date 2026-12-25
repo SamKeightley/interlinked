@@ -31,8 +31,8 @@
 | Tier | Scope | Required Rigor |
 | :--- | :--- | :--- |
 | **Tier 1** | Localized fix / 1–2 files | Edit directly, run single test + lint, atomic commit, report concisely. No ceremony. |
-| **Tier 2** | Multi-file feature or refactor | Brief plan + blast-radius check (`plan-and-verify` / `safe-refactor`), affected suite, fresh-context diff review, Draft PR. |
-| **Tier 3** | Schema, auth, infra, architecture | Explicit approval upfront, full suite, fresh-context verifier, Draft PR, log ADR (`record-decision`). |
+| **Tier 2** | Multi-file feature or refactor | Brief plan + blast-radius check (`plan-and-verify` / `safe-refactor`), affected suite, `sync-docs` if public surface changed, fresh-context diff review, Draft PR. |
+| **Tier 3** | Schema, auth, infra, architecture | Explicit approval upfront, full suite, `sync-docs`, fresh-context verifier, Draft PR, log ADR (`record-decision`). |
 
 ## Canonical Examples vs. Legacy Quarantine
 
@@ -48,7 +48,7 @@
 
 ## Context Routing (Load On Demand)
 
-- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, fitness functions) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (ASVS/CWE defaults) · [`git-workflow.md`](./.agents/rules/git-workflow.md) (atomic commits, Draft PRs)
+- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, fitness functions) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (ASVS/CWE defaults) · [`git-workflow.md`](./.agents/rules/git-workflow.md) (atomic commits, Draft PRs) · [`documentation.md`](./.agents/rules/documentation.md) (Diátaxis, code parity)
 - **Skills (`.agents/skills/`):**
   - [`orient-codebase`](./.agents/skills/orient-codebase/SKILL.md) — Structural-first orientation (LSP/dep-graph) & handoff pickup.
   - [`plan-and-verify`](./.agents/skills/plan-and-verify/SKILL.md) — Planning, blast-radius check, & fresh-context review (Tier 2/3).
@@ -57,6 +57,7 @@
   - [`convergent-audit`](./.agents/skills/convergent-audit/SKILL.md) — Bounded security & fault audit with retraction pass & sign-off.
   - [`performance-audit`](./.agents/skills/performance-audit/SKILL.md) — Measure-first bottleneck & complexity optimization.
   - [`git-pr-workflow`](./.agents/skills/git-pr-workflow/SKILL.md) — Atomic Conventional Commits, PR slicing/stacking, & Draft PRs.
+  - [`sync-docs`](./.agents/skills/sync-docs/SKILL.md) — Same-PR code-to-docs parity, Diátaxis authoring, & doctest/link checks.
   - [`compound-and-prune`](./.agents/skills/compound-and-prune/SKILL.md) — Capture landmines, graduate to linters/fitness functions, prune bloat.
   - [`audit-context`](./.agents/skills/audit-context/SKILL.md) — Verify commands, links, examples, and <=100-line budget.
   - [`session-handoff`](./.agents/skills/session-handoff/SKILL.md) — Write crisp `.agents/handoff.md` before switching sessions/tools.

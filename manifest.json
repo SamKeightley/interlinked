@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, brownfield/monorepo mastery, convergent security/fault assurance, Git/GitHub PR hygiene, and language stack packs.",
+  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, brownfield/monorepo mastery, convergent security/fault assurance, Git/GitHub PR hygiene, code-to-docs parity, and language stack packs.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -40,6 +40,13 @@
       "target": ".agents/rules/git-workflow.md",
       "required": true,
       "purpose": "Protected main, short-lived branches and worktree isolation, atomic Conventional Commits, explicit staging, Draft PRs, and forbidden Git flags."
+    },
+    {
+      "id": "rule-documentation",
+      "source": "templates/core/.agents/rules/documentation.md",
+      "target": ".agents/rules/documentation.md",
+      "required": true,
+      "purpose": "Diataxis lane separation, Google Style Guide voice/tone, cognitive ergonomics (F-pattern & Dual Coding), and same-PR code-to-docs feature parity."
     },
     {
       "id": "skill-orient-codebase",
@@ -89,6 +96,13 @@
       "target": ".agents/skills/git-pr-workflow/SKILL.md",
       "required": true,
       "purpose": "Split multi-concern diffs into atomic Conventional Commits, enforce 200-400 LOC PR sizing/stacking, and open reviewer-first Draft PRs via gh CLI."
+    },
+    {
+      "id": "skill-sync-docs",
+      "source": "templates/core/.agents/skills/sync-docs/SKILL.md",
+      "target": ".agents/skills/sync-docs/SKILL.md",
+      "required": true,
+      "purpose": "Detect public surface drift in diffs, update or generate docs in the right Diataxis lane with cognitive ergonomics, and verify links and doctests in the same PR."
     },
     {
       "id": "skill-compound-and-prune",
@@ -148,7 +162,7 @@
       "target": ".github/pull_request_template.md",
       "required": false,
       "default": true,
-      "purpose": "Reviewer-first 5-section Pull Request template matching the git-pr-workflow skill."
+      "purpose": "Reviewer-first 5-section Pull Request template matching the git-pr-workflow and sync-docs skills."
     }
   ],
   "shims": [
