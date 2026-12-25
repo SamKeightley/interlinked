@@ -39,9 +39,18 @@ jobs:
                   pj = json.loads(p_path.read_text(encoding="utf-8"))
                   if pj["id"] != entry["id"]:
                       sys.exit(f"Pack ID mismatch in {group_key}: {entry['id']} vs {pj['id']}")
+                  targets = set()
                   for f in pj.get("files", []):
                       if not (root / f["source"]).exists():
                           missing.append(f["source"])
+                      if f["target"].startswith(".agents/"):
+                          targets.add("./" + f["target"][len(".agents/"):])
+                  idx_links = set()
+                  for line in pj.get("indexEntries", []):
+                      for m in re.finditer(r"\]\((\./[^)]+)\)", line):
+                          idx_links.add(m.group(1))
+                  if not pj.get("indexEntries") or idx_links != targets:
+                      sys.exit(f"indexEntries mismatch in {entry['manifest']}: {sorted(idx_links)} != {sorted(targets)}")
 
           for f in example_pack.get("files", []):
               if not (root / f["source"]).exists():

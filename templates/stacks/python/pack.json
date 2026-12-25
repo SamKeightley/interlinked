@@ -20,7 +20,7 @@
       "target": ".agents/rules/python.md"
     }
   ],
-  "agentsRoutingEntries": [
-    "- [`python.md`](./.agents/rules/python.md) — Python Ruff/Pyright/pip-audit gates, unsafe deserialization/shell kill-list, and Hypothesis PBT standards."
+  "indexEntries": [
+    "- Stack Rule: [`python.md`](./rules/python.md) — Python Ruff/Pyright/pip-audit gates, unsafe deserialization/shell kill-list, fitness functions, and Hypothesis PBT standards."
   ]
 }

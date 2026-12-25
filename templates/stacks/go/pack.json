@@ -20,7 +20,7 @@
       "target": ".agents/rules/go.md"
     }
   ],
-  "agentsRoutingEntries": [
-    "- [`go.md`](./.agents/rules/go.md) — Go vet/staticcheck/race/govulncheck gates, concurrency & timeout kill-list, and native fuzzing standards."
+  "indexEntries": [
+    "- Stack Rule: [`go.md`](./rules/go.md) — Go vet/staticcheck/race/govulncheck gates, concurrency & timeout kill-list, fitness functions, and native fuzzing standards."
   ]
 }

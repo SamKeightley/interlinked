@@ -11,7 +11,7 @@
       "target": ".agents/rules/example-stack.md"
     }
   ],
-  "agentsRoutingEntries": [
-    "- [`example-stack.md`](./.agents/rules/example-stack.md) — Stack-specific conventions and tooling pitfalls."
+  "indexEntries": [
+    "- Stack Rule: [`example-stack.md`](./rules/example-stack.md) — Stack-specific conventions and tooling pitfalls."
   ]
 }

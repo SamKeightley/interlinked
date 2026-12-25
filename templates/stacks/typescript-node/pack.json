@@ -20,7 +20,7 @@
       "target": ".agents/rules/typescript-node.md"
     }
   ],
-  "agentsRoutingEntries": [
-    "- [`typescript-node.md`](./.agents/rules/typescript-node.md) — TypeScript/Node strict typecheck, boundary schemas, security kill-list, and PBT standards."
+  "indexEntries": [
+    "- Stack Rule: [`typescript-node.md`](./rules/typescript-node.md) — TypeScript/Node strict typecheck, boundary schemas, security kill-list, fitness functions, and PBT standards."
   ]
 }

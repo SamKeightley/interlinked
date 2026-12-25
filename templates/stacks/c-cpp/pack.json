@@ -20,7 +20,7 @@
       "target": ".agents/rules/c-cpp.md"
     }
   ],
-  "agentsRoutingEntries": [
-    "- [`c-cpp.md`](./.agents/rules/c-cpp.md) — C/C++ strict warnings, clang-tidy, ASan/UBSan/TSan gates, memory-safety kill-list, and fuzzing standards."
+  "indexEntries": [
+    "- Stack Rule: [`c-cpp.md`](./rules/c-cpp.md) — C/C++ strict warnings, clang-tidy, ASan/UBSan/TSan gates, memory-safety kill-list, fitness functions, and fuzzing standards."
   ]
 }

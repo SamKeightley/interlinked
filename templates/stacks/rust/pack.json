@@ -21,7 +21,7 @@
       "target": ".agents/rules/rust.md"
     }
   ],
-  "agentsRoutingEntries": [
-    "- [`rust.md`](./.agents/rules/rust.md) — Rust deterministic gates (Clippy, Miri, cargo-audit), unsafe/panic kill-list, and fuzz/PBT standards."
+  "indexEntries": [
+    "- Stack Rule: [`rust.md`](./rules/rust.md) — Rust deterministic gates (Clippy, Miri, cargo-audit), unsafe/panic kill-list, fitness functions, and fuzz/PBT standards."
   ]
 }
