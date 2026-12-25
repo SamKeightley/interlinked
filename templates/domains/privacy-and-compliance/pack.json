@@ -1,0 +1,14 @@
+{
+  "id": "privacy-and-compliance",
+  "name": "Data Privacy, Compliance & Ledger Integrity",
+  "description": "Standards for regulated data, PII governance, and financial ledgers covering data classification and minimization with TTLs, GDPR/CCPA erasure and crypto-shredding, double-entry conservation invariants, and tamper-evident append-only audit trails.",
+  "files": [
+    {
+      "source": "templates/domains/privacy-and-compliance/rules/privacy-and-compliance.md",
+      "target": ".agents/rules/privacy-and-compliance.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`privacy-and-compliance.md`](./rules/privacy-and-compliance.md) — PII classification/TTLs, GDPR/CCPA crypto-shredding, double-entry ledger conservation, & tamper-evident audit trails."
+  ]
+}

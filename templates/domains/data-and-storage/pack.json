@@ -12,9 +12,14 @@
     {
       "source": "templates/domains/data-and-storage/rules/data-and-storage.md",
       "target": ".agents/rules/data-and-storage.md"
+    },
+    {
+      "source": "templates/domains/data-and-storage/skills/storage-and-query-audit/SKILL.md",
+      "target": ".agents/skills/storage-and-query-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`data-and-storage.md`](./rules/data-and-storage.md) — Transaction isolation anomalies, `EXPLAIN (ANALYZE, BUFFERS)` index discipline, storage checksums, RUM tradeoffs, & SQLite defaults."
+    "- Rule: [`data-and-storage.md`](./rules/data-and-storage.md) — Transaction isolation anomalies, `EXPLAIN (ANALYZE, BUFFERS)` index discipline, storage checksums, RUM tradeoffs, & SQLite defaults.",
+    "- Skill: [`storage-and-query-audit`](./skills/storage-and-query-audit/SKILL.md) — Audit isolation anomalies, `EXPLAIN (ANALYZE, BUFFERS)` plans, RLS tenant escapes, checksums, SQLite defaults, & crash recovery."
   ]
 }

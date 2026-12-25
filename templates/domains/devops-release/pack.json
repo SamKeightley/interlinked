@@ -6,9 +6,19 @@
     {
       "source": "templates/domains/devops-release/rules/devops-release.md",
       "target": ".agents/rules/devops-release.md"
+    },
+    {
+      "source": "templates/domains/devops-release/skills/cicd-and-build-hardening/SKILL.md",
+      "target": ".agents/skills/cicd-and-build-hardening/SKILL.md"
+    },
+    {
+      "source": "templates/domains/devops-release/skills/release-and-supply-chain/SKILL.md",
+      "target": ".agents/skills/release-and-supply-chain/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`devops-release.md`](./rules/devops-release.md) — Hardened containers, SHA-pinned CI actions, dependency vetting, & SemVer releases."
+    "- Rule: [`devops-release.md`](./rules/devops-release.md) — Hardened containers, SHA-pinned CI actions, dependency vetting, & SemVer releases.",
+    "- Skill: [`cicd-and-build-hardening`](./skills/cicd-and-build-hardening/SKILL.md) — Harden cold-clone setup, pinned toolchains, SHA-pinned Actions, sub-60s DAG CI, flake quarantine, & OIDC auth.",
+    "- Skill: [`release-and-supply-chain`](./skills/release-and-supply-chain/SKILL.md) — Verify bit-exact reproducible builds, CycloneDX/SPDX SBOM + VEX, SLSA provenance, canary rollouts, & auto-rollback gates."
   ]
 }

@@ -1,0 +1,39 @@
+{
+  "id": "shell-and-automation",
+  "name": "Shell, Make/Just & CI Automation",
+  "description": "High-assurance Shell, PowerShell, Make/Just, and CI automation conventions: shellcheck/shfmt/PSScriptAnalyzer/actionlint gates, quoting/strict-mode kill-list, and SHA-pinned workflows.",
+  "detectFiles": [
+    "Makefile",
+    "justfile",
+    "*.sh",
+    "*.ps1",
+    ".github/workflows/*.yml"
+  ],
+  "globs": [
+    "**/*.sh",
+    "**/*.bash",
+    "**/*.zsh",
+    "**/*.ps1",
+    "**/Makefile",
+    "**/justfile",
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml"
+  ],
+  "recommendedCommands": {
+    "lintShell": "shellcheck <script.sh>",
+    "formatShell": "shfmt -d .",
+    "lintPowerShell": "Invoke-ScriptAnalyzer -Path . -Recurse -Severity Warning,Error",
+    "lintWorkflows": "actionlint",
+    "testShell": "bats test/",
+    "testPowerShell": "Invoke-Pester -CI"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/shell-and-automation/rules/shell-and-automation.md",
+      "target": ".agents/rules/shell-and-automation.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`shell-and-automation.md`](./rules/shell-and-automation.md) — Shell, PowerShell, Make/Just, and GitHub Actions gates (`shellcheck`, `shfmt`, `PSScriptAnalyzer`, `actionlint`) and injection/quoting/strict-mode kill-list."
+  ]
+}

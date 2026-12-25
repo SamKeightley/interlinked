@@ -1,0 +1,14 @@
+{
+  "id": "mobile-and-client",
+  "name": "Mobile & Rich Client Engineering",
+  "description": "Standards for iOS, Android, and rich client applications covering OS process-death state restoration, offline-first persistence and conflict resolution, battery/network/frame budgets, OS keystore security, and multi-year client API compatibility.",
+  "files": [
+    {
+      "source": "templates/domains/mobile-and-client/rules/mobile-and-client.md",
+      "target": ".agents/rules/mobile-and-client.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`mobile-and-client.md`](./rules/mobile-and-client.md) — OS process-death restoration, offline-first sync, battery/60–120Hz frame budgets, OS keystore, & old-client compat."
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "units-and-spatial",
+  "name": "Dimensional Units, Spatial Frames & Geometry",
+  "description": "Standards for physical quantities, 3D coordinate transforms, GIS/geospatial projections, and geometric solvers covering dimensional newtypes, explicit coordinate frames and handedness, SRID/EPSG discipline, and solver certificate checks.",
+  "files": [
+    {
+      "source": "templates/domains/units-and-spatial/rules/units-and-spatial.md",
+      "target": ".agents/rules/units-and-spatial.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`units-and-spatial.md`](./rules/units-and-spatial.md) — Dimensional unit newtypes, explicit coordinate frames/handedness, GIS SRID/geodesic math, & geometric tolerances."
+  ]
+}

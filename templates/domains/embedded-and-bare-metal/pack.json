@@ -1,0 +1,14 @@
+{
+  "id": "embedded-and-bare-metal",
+  "name": "Embedded Firmware & Bare-Metal Systems",
+  "description": "Standards for microcontroller firmware, RTOS tasks, and bare-metal drivers covering ISR reentrancy and lock-free handoff, volatile MMIO barriers, static allocation and WCET/stack/MPU budgets, watchdog/brownout recovery, and flash wear-leveling.",
+  "files": [
+    {
+      "source": "templates/domains/embedded-and-bare-metal/rules/embedded-and-bare-metal.md",
+      "target": ".agents/rules/embedded-and-bare-metal.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`embedded-and-bare-metal.md`](./rules/embedded-and-bare-metal.md) — ISR safety, volatile MMIO barriers, static WCET/stack/MPU bounds, watchdog/brownout, & flash CRC/wear-leveling."
+  ]
+}

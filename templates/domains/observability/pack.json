@@ -6,9 +6,19 @@
     {
       "source": "templates/domains/observability/rules/observability.md",
       "target": ".agents/rules/observability.md"
+    },
+    {
+      "source": "templates/domains/observability/skills/operability-and-slo/SKILL.md",
+      "target": ".agents/skills/operability-and-slo/SKILL.md"
+    },
+    {
+      "source": "templates/domains/observability/skills/incident-and-forensics/SKILL.md",
+      "target": ".agents/skills/incident-and-forensics/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`observability.md`](./rules/observability.md) — Structured logging, correlation IDs, safe error separation, & graceful shutdown."
+    "- Rule: [`observability.md`](./rules/observability.md) — Structured logging, correlation IDs, safe error separation, & graceful shutdown.",
+    "- Skill: [`operability-and-slo`](./skills/operability-and-slo/SKILL.md) — Gate production readiness on OTel traces, cardinality caps, multi-burn-rate SLOs, safe-modes, draining, & restore drills.",
+    "- Skill: [`incident-and-forensics`](./skills/incident-and-forensics/SKILL.md) — Run mitigate-first triage, pre-restart volatile capture, Bayesian bisection, & 5-Whys regression graduation."
   ]
 }

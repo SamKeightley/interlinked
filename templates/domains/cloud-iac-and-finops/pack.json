@@ -1,0 +1,26 @@
+{
+  "id": "cloud-iac-and-finops",
+  "name": "Cloud Infrastructure as Code (IaC) & FinOps",
+  "description": "Standards for declarative IaC (Terraform/OpenTofu, Pulumi, Kubernetes/Helm), remote state hygiene, least-privilege IAM and network egress policies, multi-AZ blast-radius isolation, drift gates, and FinOps cost circuit breakers.",
+  "globs": [
+    "**/*.tf",
+    "**/*.tfvars",
+    "**/Pulumi.yaml",
+    "**/k8s/**/*.yaml",
+    "**/helm/**/*.yaml"
+  ],
+  "files": [
+    {
+      "source": "templates/domains/cloud-iac-and-finops/rules/cloud-iac-and-finops.md",
+      "target": ".agents/rules/cloud-iac-and-finops.md"
+    },
+    {
+      "source": "templates/domains/cloud-iac-and-finops/skills/iac-and-finops-audit/SKILL.md",
+      "target": ".agents/skills/iac-and-finops-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`cloud-iac-and-finops.md`](./rules/cloud-iac-and-finops.md) — Declarative IaC, encrypted remote state, least-privilege IAM/egress, multi-AZ drift gates, & FinOps caps.",
+    "- Skill: [`iac-and-finops-audit`](./skills/iac-and-finops-audit/SKILL.md) — Bounded IaC/FinOps audit covering static scanners, state hygiene, IAM blast radius, & cost ceilings."
+  ]
+}

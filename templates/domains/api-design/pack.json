@@ -6,9 +6,14 @@
     {
       "source": "templates/domains/api-design/rules/api-design.md",
       "target": ".agents/rules/api-design.md"
+    },
+    {
+      "source": "templates/domains/api-design/skills/contract-and-compat/SKILL.md",
+      "target": ".agents/skills/contract-and-compat/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`api-design.md`](./rules/api-design.md) — RFC 9457 errors, idempotency keys, cursor pagination, response caps, & ergonomic CLIs."
+    "- Rule: [`api-design.md`](./rules/api-design.md) — RFC 9457 errors, idempotency keys, cursor pagination, response caps, & ergonomic CLIs.",
+    "- Skill: [`contract-and-compat`](./skills/contract-and-compat/SKILL.md) — Audit API/CLI/wire/SDK contracts for RFC 9457 uniformity, idempotency, schema diffs, & `N`/`N-1` wire compatibility."
   ]
 }

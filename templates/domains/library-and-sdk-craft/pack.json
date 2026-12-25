@@ -1,0 +1,14 @@
+{
+  "id": "library-and-sdk-craft",
+  "name": "Library, Crate & SDK Craftsmanship",
+  "description": "Standards for reusable libraries, packages, and SDKs covering public-surface minimalism, strict SemVer and additive feature flags, MSRV/runtime support matrices, C-ABI/SONAME stability, SPDX license headers, and runnable doctests.",
+  "files": [
+    {
+      "source": "templates/domains/library-and-sdk-craft/rules/library-and-sdk-craft.md",
+      "target": ".agents/rules/library-and-sdk-craft.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`library-and-sdk-craft.md`](./rules/library-and-sdk-craft.md) — Public-surface minimalism, SemVer/additive features, MSRV matrix, C-ABI/SONAME stability, SPDX, & doctests."
+  ]
+}

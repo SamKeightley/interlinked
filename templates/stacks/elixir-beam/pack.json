@@ -1,0 +1,32 @@
+{
+  "id": "elixir-beam",
+  "name": "Elixir & BEAM/OTP",
+  "description": "High-assurance Elixir and BEAM/OTP conventions: mix test/format/credo/dialyzer/sobelow gates, atom-exhaustion prevention, OTP supervision, bounded mailboxes, Ecto boundaries, and StreamData PBT.",
+  "detectFiles": [
+    "mix.exs"
+  ],
+  "globs": [
+    "**/*.ex",
+    "**/*.exs",
+    "mix.exs"
+  ],
+  "recommendedCommands": {
+    "singleTest": "mix test <test/path_test.exs>:<line>",
+    "affectedTest": "mix test --stale",
+    "fullTest": "mix test",
+    "formatCheck": "mix format --check-formatted",
+    "lint": "mix credo --strict",
+    "typecheck": "mix dialyzer",
+    "securityGate": "mix deps.audit && mix sobelow --config",
+    "depGraph": "mix xref graph --label compile-connected"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/elixir-beam/rules/elixir-beam.md",
+      "target": ".agents/rules/elixir-beam.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`elixir-beam.md`](./rules/elixir-beam.md) — Elixir/BEAM gates (`mix test`, `mix format`, `credo --strict`, `dialyzer`, `deps.audit`/`sobelow`), atom/OTP/mailbox/Ecto kill-list, and StreamData PBT."
+  ]
+}

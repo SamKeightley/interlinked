@@ -1,0 +1,19 @@
+{
+  "id": "domain-driven-design",
+  "name": "Domain-Driven Design (Strategic & Tactical)",
+  "description": "Standards and modeling workflow for Strategic and Tactical DDD covering Ubiquitous Language parity, Bounded Context isolation with Anti-Corruption Layers, Aggregate consistency boundaries, Value Objects, and Domain Events.",
+  "files": [
+    {
+      "source": "templates/domains/domain-driven-design/rules/domain-driven-design.md",
+      "target": ".agents/rules/domain-driven-design.md"
+    },
+    {
+      "source": "templates/domains/domain-driven-design/skills/domain-model/SKILL.md",
+      "target": ".agents/skills/domain-model/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`domain-driven-design.md`](./rules/domain-driven-design.md) — Ubiquitous Language parity, Bounded Contexts/ACLs, Aggregate boundaries, Value Objects, & Domain Events.",
+    "- Skill: [`domain-model`](./skills/domain-model/SKILL.md) — Structured DDD workflow establishing Ubiquitous Language, Bounded Contexts, Aggregates, ACLs, & Typestate APIs."
+  ]
+}

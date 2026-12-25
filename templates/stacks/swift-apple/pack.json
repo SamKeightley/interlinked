@@ -1,0 +1,33 @@
+{
+  "id": "swift-apple",
+  "name": "Swift & Apple Platforms",
+  "description": "High-assurance Swift and Apple platform conventions: Swift 6 strict concurrency, warnings-as-errors, SwiftLint/swift-format, Thread/Address Sanitizers, zero force-unwraps, ARC safety, and Keychain/atomic I/O.",
+  "detectFiles": [
+    "Package.swift",
+    "*.xcodeproj",
+    "*.xcworkspace"
+  ],
+  "globs": [
+    "**/*.swift",
+    "Package.swift"
+  ],
+  "recommendedCommands": {
+    "singleTest": "swift test --filter <TestSuiteName>/<testMethod>",
+    "fullTest": "swift test",
+    "buildStrict": "swift build -Xswiftc -warnings-as-errors",
+    "concurrencyCheck": "swift build -Xswiftc -strict-concurrency=complete",
+    "lint": "swiftlint lint --strict",
+    "formatCheck": "swift format lint --recursive Sources Tests",
+    "tsan": "swift test --sanitize=thread",
+    "asan": "swift test --sanitize=address"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/swift-apple/rules/swift-apple.md",
+      "target": ".agents/rules/swift-apple.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`swift-apple.md`](./rules/swift-apple.md) — Swift 6 strict concurrency, warnings-as-errors, TSan/ASan gates, zero force-unwrap/ARC/Keychain kill-list, and atomic I/O standards."
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "dart-flutter",
+  "name": "Dart & Flutter",
+  "description": "High-assurance Dart and Flutter conventions: dart/flutter analyze, dart format, sound null safety, UI isolate frame-budget discipline, controller disposal, const/virtualized lists, and golden/semantics testing.",
+  "detectFiles": [
+    "pubspec.yaml"
+  ],
+  "globs": [
+    "**/*.dart",
+    "pubspec.yaml"
+  ],
+  "recommendedCommands": {
+    "singleTest": "flutter test <test/path_test.dart> --plain-name \"<test_name>\"",
+    "fullTest": "flutter test",
+    "dartTest": "dart test",
+    "lint": "dart analyze --fatal-infos",
+    "flutterLint": "flutter analyze",
+    "formatCheck": "dart format --output=none --set-exit-if-changed .",
+    "depGraph": "dart pub deps --style=compact"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/dart-flutter/rules/dart-flutter.md",
+      "target": ".agents/rules/dart-flutter.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`dart-flutter.md`](./rules/dart-flutter.md) — Dart/Flutter analyze/format/test gates, null-safety and UI-isolate kill-list, resource disposal, virtualization, and golden/accessibility tests."
+  ]
+}

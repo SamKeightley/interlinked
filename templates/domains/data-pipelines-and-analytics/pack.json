@@ -1,0 +1,20 @@
+{
+  "id": "data-pipelines-and-analytics",
+  "name": "Data Pipelines, ETL/ELT & Analytics",
+  "description": "Standards for batch and streaming data pipelines (dbt, Airflow, Spark, Iceberg/Parquet) covering idempotent partition backfills, event-time watermarks, Write-Audit-Publish gates, columnar schema contracts, and partition-pruning cost bounds.",
+  "globs": [
+    "**/pipelines/**",
+    "**/dags/**",
+    "**/dbt/**",
+    "**/models/**/*.sql"
+  ],
+  "files": [
+    {
+      "source": "templates/domains/data-pipelines-and-analytics/rules/data-pipelines-and-analytics.md",
+      "target": ".agents/rules/data-pipelines-and-analytics.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`data-pipelines-and-analytics.md`](./rules/data-pipelines-and-analytics.md) — Idempotent partition ETL/ELT, event-time watermarks, Write-Audit-Publish gates, schema contracts, & scan bounds."
+  ]
+}
