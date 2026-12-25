@@ -1,4 +1,4 @@
-# AGENTS.md (Boilerplate Repository)
+# AGENTS.md (`interlinked`)
 
 > **STOP AND CHECK YOUR ROLE FIRST.**
 

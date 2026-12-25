@@ -26,8 +26,8 @@
 
   <rect class="bg" width="960" height="360" rx="14"/>
 
-  <text x="36" y="42" class="title">Scale-Invariant Delivery &amp; Convergent Assurance Loop</text>
-  <text x="36" y="64" class="subtitle">Identical workflow for 1 sequential agent or N parallel worktrees—exits with objective proof instead of infinite audits.</text>
+  <text x="36" y="42" class="title">interlinked — Scale-Invariant Delivery &amp; Convergent Assurance</text>
+  <text x="36" y="64" class="subtitle">Identical workflow for 1 sequential agent or N parallel worktrees—keeps every change calibrated to baseline.</text>
 
   <!-- Stage 1 -->
   <rect class="box-blue" x="36" y="106" width="156" height="148"/>

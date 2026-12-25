@@ -1,6 +1,6 @@
-# Engineering Wiki — Agent Tool Boilerplate
+# Engineering Wiki — `interlinked`
 
-> The theoretical foundations, empirical research, and operational playbooks behind `agent-tool-boilerplate` (`v11.1.0`).
+> *Within cells interlinked* — the theoretical foundations, empirical research, and operational playbooks behind `interlinked` (`v11.1.0`).
 
 ![Hub-and-Spoke Agent Context Architecture](./assets/hub-and-spoke-architecture.svg)
 

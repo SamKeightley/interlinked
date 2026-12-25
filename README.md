@@ -1,6 +1,8 @@
-# Agent Tool Boilerplate
+# interlinked
 
-> A pure agent-driven engineering harness that equips any repository—greenfield, large brownfield monorepo, web platform, or high-assurance systems codebase—with a permanently lean **52-line `AGENTS.md`** hub, modular rules, on-demand skills, and Windows-safe cross-agent shims.
+> *Within cells interlinked* — a universal engineering baseline for coding agents.
+
+A pure agent-driven engineering harness that equips any repository—greenfield, large brownfield monorepo, web platform, or high-assurance systems codebase—with a permanently lean **52-line `AGENTS.md`** hub, modular rules, on-demand skills, and Windows-safe cross-agent shims.
 
 ![Hub-and-Spoke Agent Context Architecture](./wiki/assets/hub-and-spoke-architecture.svg)
 
