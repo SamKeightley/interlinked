@@ -1,8 +1,14 @@
+![interlinked — Within cells interlinked · Universal Agent Baseline](./assets/interlinked-header.jpg)
+
 # interlinked
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
 A pure agent-driven engineering harness that equips any repository—greenfield, large brownfield monorepo, web platform, or high-assurance systems codebase—with a permanently lean **52-line `AGENTS.md`** hub, modular rules, on-demand skills, and Windows-safe cross-agent shims.
+
+---
+
+## Architecture at a Glance
 
 ![Hub-and-Spoke Agent Context Architecture](./wiki/assets/hub-and-spoke-architecture.svg)
 
@@ -83,6 +89,7 @@ Install *only* the packs matching your repository's languages and orthogonal eng
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Full bootstrap + incremental Day-N Add Pack runbook
 ├── manifest.json                   # Authoritative catalog (26 core, 4 shims, 5 stacks, 14 domains)
+├── assets/                         # Brand artwork (interlinked-header.jpg & interlinked-logo.jpg)
 ├── wiki/                           # 7-page Diátaxis engineering wiki + vector SVG diagrams
 └── templates/
     ├── core/                       # Universal bedrock (52-line AGENTS.md, INDEX.md, 6 rules, 14 skills, docs, PR template)

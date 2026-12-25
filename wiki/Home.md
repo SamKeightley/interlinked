@@ -1,4 +1,4 @@
-# Engineering Wiki — `interlinked`
+# <img src="../assets/interlinked-logo.jpg" width="32" height="32" align="top" alt="interlinked logo" /> Engineering Wiki — `interlinked`
 
 > *Within cells interlinked* — the theoretical foundations, empirical research, and operational playbooks behind `interlinked` (`v11.1.0`).
 
