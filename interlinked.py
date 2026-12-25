@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""interlinked CLI: deterministic apply, check, and non-destructive upgrade."""
+"""interlinked CLI: deterministic apply, check, verify, cochange, validate-pack, upgrade, and read-only MCP server."""
 
 from __future__ import annotations
 
@@ -12,18 +12,39 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 LOCK_REL = ".agents/interlinked.lock.json"
 INDEX_REL = ".agents/INDEX.md"
+FITNESS_REL = ".agents/fitness.json"
 LEDGER_REL = "docs/assurance-ledger.md"
 PACKS_HEADING = "## Installed Stack & Domain Packs"
+STEALTH_START = "# >>> interlinked stealth >>>"
+STEALTH_END = "# <<< interlinked stealth <<<"
 PROTECTED_FILES = {"AGENTS.md", "docs/architecture.md", "docs/assurance-ledger.md"}
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z][A-Z0-9_]*\}\}")
 LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 FENCE_RE = re.compile(r"```.*?```", re.S)
 SHA_CELL_RE = re.compile(r"`([0-9a-fA-F]{7,40})`")
+PACK_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+INDEX_LINK_RE = re.compile(r"^\./(rules/[^)\s]+\.md|skills/[a-z][a-z0-9-]*/SKILL\.md)$")
+TARGET_RULE_RE = re.compile(r"^\.agents/rules/[^\s/]+\.md$")
+TARGET_SKILL_RE = re.compile(r"^\.agents/skills/([a-z][a-z0-9-]*)/SKILL\.md$")
 SKIP_WALK_DIRS = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", "__pycache__"}
+FITNESS_SKIP_DIRS = SKIP_WALK_DIRS | {".agents"}
+PACK_ALLOWED_KEYS = {
+    "$schema",
+    "id",
+    "name",
+    "description",
+    "detectFiles",
+    "globs",
+    "recommendedCommands",
+    "files",
+    "indexEntries",
+}
+MCP_MAX_OUTPUT_BYTES = 16 * 1024
+MCP_PROTOCOL_VERSION = "2024-11-05"
 
 
 def _posix(path: str | Path) -> str:
@@ -39,6 +60,45 @@ def _sha256(data: bytes) -> str:
 
 def _dedup(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    pat = _posix(pattern)
+    out: list[str] = ["^"]
+    i, n = 0, len(pat)
+    while i < n:
+        if pat[i : i + 3] == "**/":
+            out.append("(?:.*/)?")
+            i += 3
+        elif pat[i : i + 2] == "**":
+            out.append(".*")
+            i += 2
+        elif pat[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pat[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif pat[i] == "[":
+            j = pat.find("]", i + 1)
+            if j == -1:
+                out.append(r"\[")
+                i += 1
+            else:
+                cls = pat[i + 1 : j]
+                if cls.startswith("!"):
+                    cls = "^" + cls[1:]
+                out.append(f"[{cls}]")
+                i = j + 1
+        else:
+            out.append(re.escape(pat[i]))
+            i += 1
+    out.append("$")
+    return re.compile("".join(out))
+
+
+def _glob_match(rel_posix: str, pattern: str) -> bool:
+    return _glob_to_regex(pattern).match(_posix(rel_posix)) is not None
 
 
 def _detect_newline(target: Path) -> str:
@@ -70,9 +130,15 @@ def _write_text(path: Path, text: str, newline: str, dry_run: bool) -> bytes:
     return data
 
 
-def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+def _git(repo: Path, *args: str, timeout: int = 10) -> subprocess.CompletedProcess[str] | None:
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False, timeout=5)
+        return subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -89,10 +155,119 @@ def _load_manifest(kit_root: Path) -> dict[str, Any]:
     return json.loads(mpath.read_text(encoding="utf-8"))
 
 
+def _resolve_overlay_dir(
+    overlay_arg: str | None, extends_val: str | None, vars_path: Path | None = None
+) -> Path | None:
+    raw = overlay_arg or extends_val
+    if not raw:
+        return None
+    p = Path(raw)
+    if p.is_absolute() or overlay_arg:
+        return p.resolve()
+    if vars_path is not None:
+        cand = (vars_path.resolve().parent / p).resolve()
+        if cand.exists():
+            return cand
+    return p.resolve()
+
+
+def _merge_overlay_manifest(
+    kit_root: Path, base_manifest: dict[str, Any], overlay_root: Path | None
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {
+        **base_manifest,
+        "core": [{**item, "_root": kit_root} for item in base_manifest.get("core", [])],
+        "shims": [{**item, "_root": kit_root} for item in base_manifest.get("shims", [])],
+        "packs": [{**item, "_root": kit_root} for item in base_manifest.get("packs", [])],
+        "domains": [{**item, "_root": kit_root} for item in base_manifest.get("domains", [])],
+        "presets": dict(base_manifest.get("presets", {})),
+        "gitignoreRecommended": list(base_manifest.get("gitignoreRecommended", [".agents/handoff.md"])),
+        "_overlayFiles": [],
+        "_overlayIndexEntries": [],
+        "_overlayRoot": overlay_root,
+    }
+    if overlay_root is None:
+        return merged
+
+    ov_path = overlay_root / "manifest.json"
+    if not ov_path.is_file():
+        raise SystemExit(f"Error: overlay manifest.json not found in {overlay_root}")
+    ov = json.loads(ov_path.read_text(encoding="utf-8"))
+
+    for group in ("packs", "domains", "shims"):
+        by_id = {e["id"]: idx for idx, e in enumerate(merged[group])}
+        for entry in ov.get(group, []):
+            tagged = {**entry, "_root": overlay_root}
+            if entry["id"] in by_id:
+                merged[group][by_id[entry["id"]]] = tagged
+            else:
+                by_id[entry["id"]] = len(merged[group])
+                merged[group].append(tagged)
+
+    if isinstance(ov.get("presets"), dict):
+        merged["presets"].update(ov["presets"])
+
+    core_by_target = {_posix(e["target"]): idx for idx, e in enumerate(merged["core"])}
+    for entry in ov.get("core", []):
+        tagged = {**entry, "_root": overlay_root}
+        t = _posix(entry["target"])
+        if t in core_by_target:
+            merged["core"][core_by_target[t]] = tagged
+        else:
+            core_by_target[t] = len(merged["core"])
+            merged["core"].append(tagged)
+
+    for fitem in ov.get("files", []):
+        t = _posix(fitem["target"])
+        tagged = {**fitem, "_root": overlay_root}
+        if t in PROTECTED_FILES or t == INDEX_REL:
+            if t in core_by_target:
+                merged["core"][core_by_target[t]] = {**merged["core"][core_by_target[t]], **tagged}
+            else:
+                core_by_target[t] = len(merged["core"])
+                merged["core"].append(tagged)
+        else:
+            merged["_overlayFiles"].append(tagged)
+        if fitem.get("indexEntry"):
+            merged["_overlayIndexEntries"].append(str(fitem["indexEntry"]))
+
+    merged["_overlayIndexEntries"].extend(ov.get("indexEntries", []))
+    merged["gitignoreRecommended"] = _dedup(
+        merged["gitignoreRecommended"] + list(ov.get("gitignoreRecommended", []))
+    )
+    return merged
+
+
+def _read_source(
+    src_rel: str,
+    primary_root: Path,
+    fallback_root: Path | None = None,
+    pack_dir: Path | None = None,
+) -> str:
+    candidates: list[Path] = [primary_root / src_rel]
+    if pack_dir is not None:
+        candidates.append(pack_dir / src_rel)
+    if fallback_root is not None:
+        candidates.append(fallback_root / src_rel)
+    for cand in candidates:
+        if cand.is_file():
+            return cand.read_text(encoding="utf-8")
+    raise SystemExit(f"Error: template source not found: {src_rel}")
+
+
 def _load_pack(kit_root: Path, manifest: dict[str, Any], group: str, pack_id: str) -> dict[str, Any]:
     for entry in manifest.get(group, []):
         if entry["id"] == pack_id:
-            return json.loads((kit_root / entry["manifest"]).read_text(encoding="utf-8"))
+            entry_root = Path(entry.get("_root", kit_root))
+            mpath = entry_root / entry["manifest"]
+            if not mpath.is_file():
+                mpath = kit_root / entry["manifest"]
+            if not mpath.is_file():
+                raise SystemExit(f"Error: pack manifest not found: {entry['manifest']}")
+            data = json.loads(mpath.read_text(encoding="utf-8"))
+            data["_root"] = entry_root
+            data["_packDir"] = mpath.parent
+            return data
     raise SystemExit(f"Error: unknown {group[:-1]} '{pack_id}' in manifest.json")
 
 
@@ -138,6 +313,82 @@ def _merge_gitignore(target: Path, entries: list[str], newline: str, dry_run: bo
     return True
 
 
+def _git_info_exclude_path(target: Path) -> Path:
+    dot_git = target / ".git"
+    if dot_git.is_file():
+        text = dot_git.read_text(encoding="utf-8", errors="ignore").strip()
+        if text.lower().startswith("gitdir:"):
+            raw = text.split(":", 1)[1].strip()
+            gdir = Path(raw)
+            if not gdir.is_absolute():
+                gdir = (target / gdir).resolve()
+            return gdir / "info" / "exclude"
+    return dot_git / "info" / "exclude"
+
+
+def _collect_stealth_entries(
+    target: Path, active_targets: list[str]
+) -> list[str]:
+    active_set = {_posix(t) for t in active_targets}
+    entries: list[str] = []
+    if "AGENTS.md" in active_set:
+        entries.append("AGENTS.md")
+    entries.append(".agents/")
+
+    doc_targets = sorted(t for t in active_set if t.startswith("docs/"))
+    if doc_targets:
+        docs_dir = target / "docs"
+        has_foreign_docs = False
+        if docs_dir.is_dir():
+            for root, dirs, files in os.walk(docs_dir):
+                dirs[:] = [d for d in dirs if d not in SKIP_WALK_DIRS]
+                for fn in files:
+                    rel = _posix((Path(root) / fn).relative_to(target))
+                    if rel not in active_set:
+                        has_foreign_docs = True
+                        break
+                if has_foreign_docs:
+                    break
+        if has_foreign_docs:
+            entries.extend(doc_targets)
+        else:
+            entries.append("docs/")
+
+    others = sorted(
+        t
+        for t in active_set
+        if t != "AGENTS.md" and not t.startswith(".agents/") and not t.startswith("docs/")
+    )
+    entries.extend(others)
+    return _dedup(entries)
+
+
+def _update_stealth_exclude(
+    target: Path, entries: list[str], newline: str, dry_run: bool
+) -> bool:
+    exclude_path = _git_info_exclude_path(target)
+    existing = exclude_path.read_text(encoding="utf-8", errors="ignore") if exclude_path.is_file() else ""
+    existing_norm = existing.replace("\r\n", "\n").replace("\r", "\n")
+    block = "\n".join([STEALTH_START, *entries, STEALTH_END])
+    block_re = re.compile(
+        rf"^{re.escape(STEALTH_START)}\n.*?^{re.escape(STEALTH_END)}$",
+        re.M | re.S,
+    )
+    if block_re.search(existing_norm):
+        updated = block_re.sub(block, existing_norm, count=1)
+        if not updated.endswith("\n"):
+            updated += "\n"
+    else:
+        prefix = existing_norm
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        updated = prefix + block + "\n"
+    if updated == existing_norm and exclude_path.is_file():
+        return False
+    _write_text(exclude_path, updated, newline, dry_run)
+    return True
+
+
 def _build_glob_shims(shims: list[str], packs: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
     out: list[tuple[str, str, str]] = []
     for pack in packs:
@@ -148,22 +399,47 @@ def _build_glob_shims(shims: list[str], packs: list[dict[str, Any]]) -> list[tup
             continue
         pid, pname = pack["id"], pack.get("name", pack["id"])
         refs = ", ".join(f"`{r}`" for r in rules)
-        body = f"Read and follow {refs} when editing files in this scope.\nDo not duplicate rules here; `.agents/` is the single source of truth.\n"
+        body = (
+            f"Read and follow {refs} when editing files in this scope.\n"
+            f"Do not duplicate rules here; `.agents/` is the single source of truth.\n"
+        )
         if "cursor" in shims:
-            out.append((f".cursor/rules/interlinked-{pid}.mdc", f"generated:glob-shim:cursor:{pid}",
-                        f"---\ndescription: Load {pname} conventions from {rules[0]}.\nglobs: {', '.join(globs)}\nalwaysApply: false\n---\n\n{body}"))
+            out.append(
+                (
+                    f".cursor/rules/interlinked-{pid}.mdc",
+                    f"generated:glob-shim:cursor:{pid}",
+                    f"---\ndescription: Load {pname} conventions from {rules[0]}.\nglobs: {', '.join(globs)}\nalwaysApply: false\n---\n\n{body}",
+                )
+            )
         if "claude" in shims:
             paths = "\n".join(f'  - "{g}"' for g in globs)
-            out.append((f".claude/rules/interlinked-{pid}.md", f"generated:glob-shim:claude:{pid}", f"---\npaths:\n{paths}\n---\n\n{body}"))
+            out.append(
+                (
+                    f".claude/rules/interlinked-{pid}.md",
+                    f"generated:glob-shim:claude:{pid}",
+                    f"---\npaths:\n{paths}\n---\n\n{body}",
+                )
+            )
         if "copilot" in shims:
-            out.append((f".github/instructions/interlinked-{pid}.instructions.md", f"generated:glob-shim:copilot:{pid}",
-                        f'---\napplyTo: "{",".join(globs)}"\n---\n\n{body}'))
+            out.append(
+                (
+                    f".github/instructions/interlinked-{pid}.instructions.md",
+                    f"generated:glob-shim:copilot:{pid}",
+                    f'---\napplyTo: "{",".join(globs)}"\n---\n\n{body}',
+                )
+            )
     return out
 
 
 def _collect_spokes(
-    kit_root: Path, manifest: dict[str, Any], packs: list[str], domains: list[str],
-    shims: list[str], emit_glob: bool, skip_patterns: list[str], skip_github: bool,
+    kit_root: Path,
+    manifest: dict[str, Any],
+    packs: list[str],
+    domains: list[str],
+    shims: list[str],
+    emit_glob: bool,
+    skip_patterns: list[str],
+    skip_github: bool,
 ) -> tuple[dict[str, tuple[str, str]], list[str], list[str]]:
     """Return (rel -> (source_id, text), index_entries, skipped_rels) for managed spoke files."""
     pack_defs = [_load_pack(kit_root, manifest, "packs", p) for p in packs]
@@ -187,27 +463,42 @@ def _collect_spokes(
     for item in manifest["core"]:
         r = _posix(item["target"])
         if r not in PROTECTED_FILES and r != INDEX_REL:
-            add(r, item["source"], (kit_root / item["source"]).read_text(encoding="utf-8"))
+            item_root = Path(item.get("_root", kit_root))
+            add(r, item["source"], _read_source(item["source"], item_root, kit_root))
     for sid in shims:
         sitem = shim_map[sid]
-        add(sitem["target"], sitem["source"], (kit_root / sitem["source"]).read_text(encoding="utf-8"))
+        sroot = Path(sitem.get("_root", kit_root))
+        add(sitem["target"], sitem["source"], _read_source(sitem["source"], sroot, kit_root))
     for pdef in pack_defs + domain_defs:
         index_entries.extend(pdef.get("indexEntries", []))
+        proot = Path(pdef.get("_root", kit_root))
+        pdir = Path(pdef.get("_packDir", proot))
         for fitem in pdef.get("files", []):
-            add(fitem["target"], fitem["source"], (kit_root / fitem["source"]).read_text(encoding="utf-8"))
+            add(fitem["target"], fitem["source"], _read_source(fitem["source"], proot, kit_root, pdir))
     if emit_glob:
         for rel, src_id, content in _build_glob_shims(shims, pack_defs + domain_defs):
             add(rel, src_id, content)
+    for ov_item in manifest.get("_overlayFiles", []):
+        ov_root = Path(ov_item.get("_root", kit_root))
+        add(
+            ov_item["target"],
+            f"overlay:{ov_item['source']}",
+            _read_source(ov_item["source"], ov_root, kit_root),
+        )
+    index_entries.extend(manifest.get("_overlayIndexEntries", []))
     return spokes, index_entries, skipped
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
     kit_root, target = Path(args.kit_root).resolve(), Path(args.target).resolve()
-    manifest = _load_manifest(kit_root)
-    cfg = json.loads(Path(args.vars).read_text(encoding="utf-8"))
+    vars_path = Path(args.vars)
+    cfg = json.loads(vars_path.read_text(encoding="utf-8"))
+    overlay_root = _resolve_overlay_dir(getattr(args, "overlay", None), cfg.get("extends"), vars_path)
+    manifest = _merge_overlay_manifest(kit_root, _load_manifest(kit_root), overlay_root)
     newline, dry_run = _detect_newline(target), args.dry_run
     force = args.force or bool(cfg.get("overwriteExisting", False))
     emit_glob = args.emit_glob_shims or bool(cfg.get("emitGlobShims", False))
+    stealth = getattr(args, "stealth", False) or bool(cfg.get("stealth", False))
 
     preset_name = cfg.get("preset") or None
     preset_domains: list[str] = []
@@ -229,11 +520,18 @@ def cmd_apply(args: argparse.Namespace) -> int:
         kit_root, manifest, packs, domains, shims, emit_glob, skip_patterns, skip_github
     )
     skipped_set = set(skipped_spokes)
+    active_core_targets: list[str] = []
     for item in manifest["core"]:
         r = _posix(item["target"])
         if r in PROTECTED_FILES or r == INDEX_REL:
             if _is_skipped(r, skip_patterns, skip_github):
                 skipped_set.add(r)
+            else:
+                active_core_targets.append(r)
+
+    stealth_entries = (
+        _collect_stealth_entries(target, active_core_targets + list(spokes.keys())) if stealth else []
+    )
 
     verb = "WOULD WRITE" if dry_run else "WRITE"
     for item in manifest["core"]:
@@ -247,7 +545,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
         if rel in PROTECTED_FILES and dest.exists() and not force:
             print(f"SKIP (exists): {rel}")
             continue
-        rendered = (kit_root / item["source"]).read_text(encoding="utf-8")
+        item_root = Path(item.get("_root", kit_root))
+        rendered = _read_source(item["source"], item_root, kit_root)
         for k, v in placeholders.items():
             rendered = rendered.replace(f"{{{{{k}}}}}", str(v))
         if rel == "AGENTS.md" and skipped_set:
@@ -269,10 +568,14 @@ def cmd_apply(args: argparse.Namespace) -> int:
         managed[rel] = {"source": src_id, "sha256": _sha256(data)}
         print(f"{verb}: {rel}")
 
-    if _merge_gitignore(target, manifest.get("gitignoreRecommended", [".agents/handoff.md"]), newline, dry_run):
-        print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .gitignore")
+    if stealth:
+        if _update_stealth_exclude(target, stealth_entries, newline, dry_run):
+            print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .git/info/exclude")
+    else:
+        if _merge_gitignore(target, manifest.get("gitignoreRecommended", [".agents/handoff.md"]), newline, dry_run):
+            print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .gitignore")
 
-    lock = {
+    lock: dict[str, Any] = {
         "schemaVersion": manifest.get("schemaVersion", "1.0.0"),
         "interlinkedVersion": manifest["version"],
         "interlinkedCommit": _git_head(kit_root),
@@ -281,9 +584,12 @@ def cmd_apply(args: argparse.Namespace) -> int:
         "domains": domains,
         "shims": shims,
         "emitGlobShims": emit_glob,
+        "stealth": stealth,
         "skipPaths": skip_patterns,
         "managedFiles": managed,
     }
+    if overlay_root is not None:
+        lock["overlay"] = str(overlay_root)
     _write_text(target / LOCK_REL, json.dumps(lock, indent=2) + "\n", newline, dry_run)
     print(f"{verb}: {LOCK_REL}")
     return 0 if dry_run else run_check(target, strict_ledger=False, as_json=False)
@@ -342,7 +648,11 @@ def _check_ledger_staleness(target: Path) -> list[str]:
     for surface, loc_cell, sha in rows:
         if sha not in diff_cache:
             res = _git(target, "diff", "--name-only", f"{sha}..HEAD")
-            diff_cache[sha] = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()] if (res and res.returncode == 0) else None
+            diff_cache[sha] = (
+                [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+                if (res and res.returncode == 0)
+                else None
+            )
         changed = diff_cache[sha]
         if changed is None:
             warnings.append(f"[STALE] {surface}: commit {sha} not found in git history")
@@ -356,32 +666,47 @@ def _check_ledger_staleness(target: Path) -> list[str]:
         for loc in locs:
             parent = Path(loc).parent.as_posix()
             for cf in changed:
-                if cf == loc or cf.startswith(loc + "/") or loc.startswith(cf + "/") or (parent not in ("", ".") and cf.startswith(parent + "/")):
+                if (
+                    cf == loc
+                    or cf.startswith(loc + "/")
+                    or loc.startswith(cf + "/")
+                    or (parent not in ("", ".") and cf.startswith(parent + "/"))
+                ):
                     hits.append(cf)
         if hits:
             warnings.append(f"[STALE] {surface} ({loc_cell}) changed since {sha}: {', '.join(_dedup(hits)[:3])}")
     return warnings
 
 
-def run_check(target: Path, strict_ledger: bool = False, as_json: bool = False) -> int:
+def _evaluate_check(
+    target: Path, strict_ledger: bool = False, max_agent_lines: int = 100
+) -> dict[str, Any]:
     target = target.resolve()
     errors: list[str] = []
     dir_cache: dict[Path, set[str]] = {}
 
     agents_root = target / "AGENTS.md"
-    agents_lines = len(agents_root.read_text(encoding="utf-8", errors="ignore").splitlines()) if agents_root.is_file() else 0
+    agents_lines = (
+        len(agents_root.read_text(encoding="utf-8", errors="ignore").splitlines())
+        if agents_root.is_file()
+        else 0
+    )
     if not agents_root.is_file():
         errors.append("Missing root AGENTS.md")
-    elif agents_lines >= 100:
-        errors.append(f"AGENTS.md exceeds 100-line budget ({agents_lines} lines)")
+    elif agents_lines >= max_agent_lines:
+        errors.append(f"AGENTS.md exceeds {max_agent_lines}-line budget ({agents_lines} lines)")
 
-    shims = [p for p in (
-        [target / "CLAUDE.md", target / "GEMINI.md", target / "CONVENTIONS.md", target / ".github/copilot-instructions.md"]
-        + sorted((target / ".cursor/rules").glob("*.mdc"))
-        + sorted((target / ".claude/rules").glob("*.md"))
-        + sorted((target / ".windsurf/rules").glob("*.md"))
-        + sorted((target / ".github/instructions").glob("*.instructions.md"))
-    ) if p.is_file()]
+    shims = [
+        p
+        for p in (
+            [target / "CLAUDE.md", target / "GEMINI.md", target / "CONVENTIONS.md", target / ".github/copilot-instructions.md"]
+            + sorted((target / ".cursor/rules").glob("*.mdc"))
+            + sorted((target / ".claude/rules").glob("*.md"))
+            + sorted((target / ".windsurf/rules").glob("*.md"))
+            + sorted((target / ".github/instructions").glob("*.instructions.md"))
+        )
+        if p.is_file()
+    ]
     for sp in shims:
         nlines = len(sp.read_text(encoding="utf-8", errors="ignore").splitlines())
         if nlines > 15:
@@ -398,8 +723,19 @@ def run_check(target: Path, strict_ledger: bool = False, as_json: bool = False) 
     index_file = target / INDEX_REL
     pr_tpl = target / ".github/pull_request_template.md"
 
-    link_scope = [Path(s) for s in _dedup([str(p) for p in sorted(sharded) + rule_files + skill_files + doc_files] + ([str(index_file)] if index_file.is_file() else []))]
-    ph_scope = [Path(s) for s in _dedup([str(p) for p in link_scope + shims] + ([str(pr_tpl)] if pr_tpl.is_file() else []))]
+    link_scope = [
+        Path(s)
+        for s in _dedup(
+            [str(p) for p in sorted(sharded) + rule_files + skill_files + doc_files]
+            + ([str(index_file)] if index_file.is_file() else [])
+        )
+    ]
+    ph_scope = [
+        Path(s)
+        for s in _dedup(
+            [str(p) for p in link_scope + shims] + ([str(pr_tpl)] if pr_tpl.is_file() else [])
+        )
+    ]
     for p in ph_scope:
         found = sorted(set(PLACEHOLDER_RE.findall(p.read_text(encoding="utf-8", errors="ignore"))))
         if found:
@@ -436,17 +772,890 @@ def run_check(target: Path, strict_ledger: bool = False, as_json: bool = False) 
 
     warnings = _check_ledger_staleness(target)
     ok = not errors and (not strict_ledger or not warnings)
-    payload = {
-        "ok": ok, "target": str(target), "errors": errors, "warnings": warnings,
-        "stats": {"agentsLines": agents_lines, "rules": len(rule_files), "skills": len(skill_files), "shims": len(shims), "checkedMarkdownFiles": len(link_scope)},
+    return {
+        "ok": ok,
+        "target": str(target),
+        "errors": errors,
+        "warnings": warnings,
+        "stats": {
+            "agentsLines": agents_lines,
+            "rules": len(rule_files),
+            "skills": len(skill_files),
+            "shims": len(shims),
+            "checkedMarkdownFiles": len(link_scope),
+        },
     }
+
+
+def run_check(target: Path, strict_ledger: bool = False, as_json: bool = False) -> int:
+    payload = _evaluate_check(target, strict_ledger=strict_ledger)
+    ok = bool(payload["ok"])
+    stats = payload["stats"]
     if as_json:
         print(json.dumps(payload, indent=2))
     else:
-        for line in warnings + [f"[ERR] {e}" for e in errors]:
+        for line in payload["warnings"] + [f"[ERR] {e}" for e in payload["errors"]]:
             print(line)
-        print(f"interlinked check {'PASS' if ok else 'FAIL'} (AGENTS.md={agents_lines}L, rules={len(rule_files)}, skills={len(skill_files)}, errors={len(errors)}, warnings={len(warnings)})")
+        print(
+            f"interlinked check {'PASS' if ok else 'FAIL'} "
+            f"(AGENTS.md={stats['agentsLines']}L, rules={stats['rules']}, skills={stats['skills']}, "
+            f"errors={len(payload['errors'])}, warnings={len(payload['warnings'])})"
+        )
     return 0 if ok else 1
+
+
+def _read_text_lines_if_text(path: Path) -> list[str] | None:
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in raw[:8192]:
+        return None
+    return raw.decode("utf-8", errors="ignore").splitlines()
+
+
+def _evaluate_verify(
+    target: Path, config_arg: str | None = None, strict_ledger: bool = False
+) -> dict[str, Any]:
+    target = target.resolve()
+    explicit_config = config_arg is not None and _posix(config_arg) != FITNESS_REL
+    cfg_rel_or_abs = Path(config_arg) if config_arg else Path(FITNESS_REL)
+    config_path = cfg_rel_or_abs.resolve() if cfg_rel_or_abs.is_absolute() else (target / cfg_rel_or_abs).resolve()
+
+    config_errors: list[str] = []
+    fitness_cfg: dict[str, Any] = {}
+    if config_path.is_file():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                config_errors.append(f"Fitness config must be a JSON object: {config_path}")
+            else:
+                fitness_cfg = loaded
+        except (OSError, json.JSONDecodeError) as exc:
+            config_errors.append(f"Failed to parse fitness config {config_path}: {exc}")
+    elif explicit_config:
+        config_errors.append(f"Fitness config not found: {config_path}")
+
+    max_agent_lines = int(fitness_cfg.get("maxAgentLines", 100))
+    payload = _evaluate_check(target, strict_ledger=strict_ledger, max_agent_lines=max_agent_lines)
+    payload["errors"] = config_errors + payload["errors"]
+
+    workspace_files: list[tuple[str, Path]] = []
+    import_rules = list(fitness_cfg.get("importRules", []))
+    banned_rules = list(fitness_cfg.get("bannedPatterns", []))
+    max_line_rules = list(fitness_cfg.get("maxFileLines", []))
+    fitness_violations: list[dict[str, Any]] = []
+
+    if import_rules or banned_rules or max_line_rules:
+        for root, dirs, files in os.walk(target):
+            dirs[:] = sorted(d for d in dirs if d not in FITNESS_SKIP_DIRS)
+            for fn in sorted(files):
+                fpath = Path(root) / fn
+                rel = _posix(fpath.relative_to(target))
+                workspace_files.append((rel, fpath))
+
+        lines_cache: dict[str, list[str] | None] = {}
+
+        def get_lines(rel: str, fpath: Path) -> list[str] | None:
+            if rel not in lines_cache:
+                lines_cache[rel] = _read_text_lines_if_text(fpath)
+            return lines_cache[rel]
+
+        def matches_any(rel: str, globs: list[str]) -> bool:
+            return any(_glob_match(rel, g) for g in globs)
+
+        for rule in import_rules:
+            rname = str(rule.get("name", "unnamed-import-rule"))
+            from_glob = str(rule.get("fromGlob", ""))
+            pat_str = str(rule.get("forbidImportPattern", ""))
+            excl = list(rule.get("excludeGlobs", []))
+            if not from_glob or not pat_str:
+                continue
+            try:
+                pat = re.compile(pat_str)
+            except re.error as exc:
+                payload["errors"].append(f"Invalid regex in importRule '{rname}': {exc}")
+                continue
+            for rel, fpath in workspace_files:
+                if not _glob_match(rel, from_glob) or matches_any(rel, excl):
+                    continue
+                lines = get_lines(rel, fpath)
+                if lines is None:
+                    continue
+                for idx, line in enumerate(lines, start=1):
+                    if pat.search(line):
+                        fitness_violations.append(
+                            {
+                                "kind": "importRule",
+                                "rule": rname,
+                                "file": rel,
+                                "line": idx,
+                                "message": f"[importRule:{rname}] {rel}:{idx}: forbidden import matches /{pat_str}/",
+                            }
+                        )
+
+        for rule in banned_rules:
+            rname = str(rule.get("name", "unnamed-banned-pattern"))
+            glob_pat = str(rule.get("glob", ""))
+            pat_str = str(rule.get("pattern", ""))
+            excl = list(rule.get("excludeGlobs", []))
+            if not glob_pat or not pat_str:
+                continue
+            try:
+                pat = re.compile(pat_str)
+            except re.error as exc:
+                payload["errors"].append(f"Invalid regex in bannedPattern '{rname}': {exc}")
+                continue
+            for rel, fpath in workspace_files:
+                if not _glob_match(rel, glob_pat) or matches_any(rel, excl):
+                    continue
+                lines = get_lines(rel, fpath)
+                if lines is None:
+                    continue
+                for idx, line in enumerate(lines, start=1):
+                    if pat.search(line):
+                        fitness_violations.append(
+                            {
+                                "kind": "bannedPattern",
+                                "rule": rname,
+                                "file": rel,
+                                "line": idx,
+                                "message": f"[bannedPattern:{rname}] {rel}:{idx}: banned pattern matches /{pat_str}/",
+                            }
+                        )
+
+        for rule in max_line_rules:
+            rname = str(rule.get("name", "unnamed-max-file-lines"))
+            glob_pat = str(rule.get("glob", ""))
+            max_lines = int(rule.get("maxLines", 0))
+            excl = list(rule.get("excludeGlobs", []))
+            if not glob_pat or max_lines <= 0:
+                continue
+            for rel, fpath in workspace_files:
+                if not _glob_match(rel, glob_pat) or matches_any(rel, excl):
+                    continue
+                lines = get_lines(rel, fpath)
+                if lines is None:
+                    continue
+                if len(lines) > max_lines:
+                    fitness_violations.append(
+                        {
+                            "kind": "maxFileLines",
+                            "rule": rname,
+                            "file": rel,
+                            "line": len(lines),
+                            "maxLines": max_lines,
+                            "message": f"[maxFileLines:{rname}] {rel}: {len(lines)} lines exceeds maxLines={max_lines}",
+                        }
+                    )
+
+    payload["config"] = str(config_path) if config_path.is_file() else None
+    payload["fitnessViolations"] = fitness_violations
+    payload["stats"]["fitnessViolations"] = len(fitness_violations)
+    payload["stats"]["scannedFiles"] = len(workspace_files)
+    payload["ok"] = (
+        not payload["errors"]
+        and not fitness_violations
+        and (not strict_ledger or not payload["warnings"])
+    )
+    return payload
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    payload = _evaluate_verify(
+        Path(args.target),
+        config_arg=args.config,
+        strict_ledger=getattr(args, "strict_ledger", False),
+    )
+    ok = bool(payload["ok"])
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        for line in payload["warnings"]:
+            print(line)
+        for err in payload["errors"]:
+            print(f"[ERR] {err}")
+        for fv in payload["fitnessViolations"]:
+            print(f"[FITNESS] {fv['message']}")
+        stats = payload["stats"]
+        print(
+            f"interlinked verify {'PASS' if ok else 'FAIL'} "
+            f"(AGENTS.md={stats['agentsLines']}L, errors={len(payload['errors'])}, "
+            f"fitnessViolations={len(payload['fitnessViolations'])}, warnings={len(payload['warnings'])})"
+        )
+    return 0 if ok else 1
+
+
+def _evaluate_cochange(
+    target: Path,
+    base: str | None = None,
+    min_commits: int = 2,
+    min_confidence: float = 0.6,
+    max_commits: int = 200,
+    files_override: list[str] | None = None,
+) -> dict[str, Any]:
+    target = target.resolve()
+    chk = _git(target, "rev-parse", "--is-inside-work-tree")
+    if not chk or chk.returncode != 0:
+        return {
+            "ok": False,
+            "target": str(target),
+            "error": f"Not a git repository: {target}",
+            "changedFiles": [],
+            "warnings": [],
+        }
+
+    log_res = _git(
+        target,
+        "log",
+        "-n",
+        str(max_commits),
+        "--name-only",
+        "--pretty=format:---COMMIT---",
+        timeout=15,
+    )
+    if not log_res or log_res.returncode != 0:
+        return {
+            "ok": False,
+            "target": str(target),
+            "error": "Failed to read git log (repository may have no commits).",
+            "changedFiles": [],
+            "warnings": [],
+        }
+
+    file_counts: dict[str, int] = {}
+    co_counts: dict[str, dict[str, int]] = {}
+    analyzed_commits = 0
+    skipped_mega = 0
+
+    for block in log_res.stdout.split("---COMMIT---"):
+        files = _dedup([_posix(ln.strip()) for ln in block.splitlines() if ln.strip()])
+        if not files:
+            continue
+        if len(files) > 30:
+            skipped_mega += 1
+            continue
+        analyzed_commits += 1
+        for f in files:
+            file_counts[f] = file_counts.get(f, 0) + 1
+        for i, a in enumerate(files):
+            bucket_a = co_counts.setdefault(a, {})
+            for b in files[i + 1 :]:
+                bucket_a[b] = bucket_a.get(b, 0) + 1
+                bucket_b = co_counts.setdefault(b, {})
+                bucket_b[a] = bucket_b.get(a, 0) + 1
+
+    changed_files: list[str] = []
+    effective_base = base
+    if files_override:
+        changed_files = sorted({_posix(f.strip()) for f in files_override if f.strip()})
+    else:
+        wt: set[str] = set()
+        for git_args in (("diff", "--name-only"), ("diff", "--cached", "--name-only")):
+            r = _git(target, *git_args)
+            if r and r.returncode == 0:
+                wt.update(_posix(ln.strip()) for ln in r.stdout.splitlines() if ln.strip())
+
+        if base is not None:
+            combined = set(wt)
+            r_base = _git(target, "diff", "--name-only", base)
+            if r_base and r_base.returncode == 0:
+                combined.update(_posix(ln.strip()) for ln in r_base.stdout.splitlines() if ln.strip())
+            changed_files = sorted(combined)
+        elif wt:
+            effective_base = "HEAD"
+            changed_files = sorted(wt)
+        else:
+            effective_base = "HEAD~1"
+            r_base = _git(target, "diff", "--name-only", "HEAD~1")
+            if r_base and r_base.returncode == 0:
+                changed_files = sorted(
+                    {_posix(ln.strip()) for ln in r_base.stdout.splitlines() if ln.strip()}
+                )
+
+    changed_set = set(changed_files)
+    warnings: list[dict[str, Any]] = []
+    for cf in changed_files:
+        total = file_counts.get(cf, 0)
+        if total == 0:
+            continue
+        for partner, co in co_counts.get(cf, {}).items():
+            if partner in changed_set or co < min_commits:
+                continue
+            conf = co / total
+            if conf < min_confidence:
+                continue
+            if not (target / partner).is_file():
+                continue
+            warnings.append(
+                {
+                    "changedFile": cf,
+                    "partnerFile": partner,
+                    "coChanges": co,
+                    "changedFileCommits": total,
+                    "confidence": round(conf, 3),
+                }
+            )
+
+    warnings.sort(key=lambda w: (-w["confidence"], -w["coChanges"], w["changedFile"], w["partnerFile"]))
+    return {
+        "ok": True,
+        "target": str(target),
+        "base": effective_base,
+        "analyzedCommits": analyzed_commits,
+        "skippedMegaCommits": skipped_mega,
+        "changedFiles": changed_files,
+        "warnings": warnings,
+    }
+
+
+def cmd_cochange(args: argparse.Namespace) -> int:
+    files_override = [f.strip() for f in args.files.split(",") if f.strip()] if args.files else None
+    payload = _evaluate_cochange(
+        Path(args.target),
+        base=args.base,
+        min_commits=args.min_commits,
+        min_confidence=args.min_confidence,
+        max_commits=args.max_commits,
+        files_override=files_override,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        if not payload["ok"]:
+            print(f"[ERR] {payload.get('error', 'cochange failed')}")
+            return 1
+        for w in payload["warnings"]:
+            pct = int(round(w["confidence"] * 100))
+            print(
+                f"[COCHANGE] {w['changedFile']} -> missing partner {w['partnerFile']} "
+                f"({w['coChanges']}/{w['changedFileCommits']} commits, {pct}% confidence)"
+            )
+        print(
+            f"interlinked cochange: analyzed={payload['analyzedCommits']} commits, "
+            f"changed={len(payload['changedFiles'])}, missing_partners={len(payload['warnings'])}"
+        )
+    if not payload["ok"]:
+        return 1
+    if getattr(args, "strict", False) and payload["warnings"]:
+        return 1
+    return 0
+
+
+def _parse_frontmatter(text: str) -> dict[str, str] | None:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    if len(lines) < 3 or lines[0].strip() != "---":
+        return None
+    end_idx = -1
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx == -1:
+        return None
+
+    data: dict[str, str] = {}
+    i = 1
+    while i < end_idx:
+        ln = lines[i]
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            i += 1
+            continue
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$", ln)
+        if not m:
+            return None
+        key, raw_val = m.group(1), m.group(2).strip()
+        if raw_val in ("", ">", ">-", "|", "|-"):
+            block: list[str] = []
+            i += 1
+            while i < end_idx:
+                nxt = lines[i]
+                if nxt.startswith((" ", "\t")):
+                    block.append(nxt.strip())
+                    i += 1
+                elif not nxt.strip():
+                    i += 1
+                else:
+                    break
+            data[key] = " ".join(part for part in block if part).strip()
+        else:
+            if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ("'", '"'):
+                raw_val = raw_val[1:-1]
+            data[key] = raw_val.strip()
+            i += 1
+    return data
+
+
+def _evaluate_validate_pack(pack_path: Path, kit_root: Path | None = None) -> dict[str, Any]:
+    pack_path = pack_path.resolve()
+    errors: list[str] = []
+    if not pack_path.is_file():
+        return {"ok": False, "pack": str(pack_path), "id": None, "errors": [f"Pack file not found: {pack_path}"]}
+
+    try:
+        data = json.loads(pack_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"ok": False, "pack": str(pack_path), "id": None, "errors": [f"Invalid JSON: {exc}"]}
+
+    if not isinstance(data, dict):
+        return {"ok": False, "pack": str(pack_path), "id": None, "errors": ["pack.json root must be a JSON object"]}
+
+    unknown_keys = sorted(set(data.keys()) - PACK_ALLOWED_KEYS)
+    if unknown_keys:
+        errors.append(f"Unknown key(s) in pack.json: {', '.join(unknown_keys)}")
+
+    for req in ("id", "name", "description", "files", "indexEntries"):
+        if req not in data:
+            errors.append(f"Missing required key: '{req}'")
+
+    pid = data.get("id")
+    if "id" in data:
+        if not isinstance(pid, str) or not PACK_ID_RE.match(pid):
+            errors.append(f"Invalid 'id' (must be lowercase hyphenated): {pid!r}")
+
+    for field in ("name", "description"):
+        if field in data and (not isinstance(data[field], str) or not data[field].strip()):
+            errors.append(f"'{field}' must be a non-empty string")
+
+    for opt_list in ("detectFiles", "globs"):
+        if opt_list in data:
+            val = data[opt_list]
+            if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
+                errors.append(f"'{opt_list}' must be a list of non-empty strings")
+
+    if "recommendedCommands" in data:
+        rc = data["recommendedCommands"]
+        if not isinstance(rc, dict) or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in rc.items()
+        ):
+            errors.append("'recommendedCommands' must be an object mapping strings to non-empty strings")
+
+    file_targets: set[str] = set()
+    files_val = data.get("files")
+    if "files" in data:
+        if not isinstance(files_val, list) or not files_val:
+            errors.append("'files' must be a non-empty list")
+        else:
+            for idx, item in enumerate(files_val):
+                if not isinstance(item, dict):
+                    errors.append(f"files[{idx}] must be an object")
+                    continue
+                src = item.get("source")
+                tgt = item.get("target")
+                if not isinstance(src, str) or not src.strip():
+                    errors.append(f"files[{idx}].source must be a non-empty string")
+                    continue
+                if not isinstance(tgt, str) or not tgt.strip():
+                    errors.append(f"files[{idx}].target must be a non-empty string")
+                    continue
+                tgt_p = _posix(tgt)
+                if tgt_p in file_targets:
+                    errors.append(f"Duplicate files target: {tgt_p}")
+                file_targets.add(tgt_p)
+
+                rule_m = TARGET_RULE_RE.match(tgt_p)
+                skill_m = TARGET_SKILL_RE.match(tgt_p)
+                if not rule_m and not skill_m:
+                    errors.append(
+                        f"files[{idx}].target must be under .agents/rules/*.md or .agents/skills/<name>/SKILL.md: {tgt_p}"
+                    )
+
+                resolved: Path | None = None
+                for base_dir in ([kit_root] if kit_root else []) + [pack_path.parent]:
+                    cand = (base_dir / src).resolve()
+                    if cand.is_file():
+                        resolved = cand
+                        break
+                if resolved is None:
+                    errors.append(f"Missing source file for files[{idx}]: {src}")
+                    continue
+
+                content = resolved.read_text(encoding="utf-8", errors="ignore")
+                leaks = sorted(set(PLACEHOLDER_RE.findall(content)))
+                if leaks:
+                    errors.append(f"Placeholder leak(s) in {src}: {', '.join(leaks)}")
+
+                fm = _parse_frontmatter(content)
+                if fm is None:
+                    errors.append(f"Missing or invalid YAML frontmatter in {src}")
+                    continue
+
+                if not fm.get("description", "").strip():
+                    errors.append(f"Missing non-empty 'description' in frontmatter of {src}")
+
+                if skill_m:
+                    expected_folder = skill_m.group(1)
+                    sname = fm.get("name", "").strip()
+                    if not sname:
+                        errors.append(f"Missing 'name' in skill frontmatter of {src}")
+                    elif not PACK_ID_RE.match(sname):
+                        errors.append(f"Invalid skill frontmatter 'name' (must be lowercase hyphenated) in {src}: {sname!r}")
+                    elif sname != expected_folder:
+                        errors.append(
+                            f"Skill frontmatter 'name' ({sname!r}) does not match target folder ({expected_folder!r}) in {src}"
+                        )
+
+    index_targets: set[str] = set()
+    idx_val = data.get("indexEntries")
+    if "indexEntries" in data:
+        if not isinstance(idx_val, list) or not idx_val:
+            errors.append("'indexEntries' must be a non-empty list")
+        else:
+            for idx, entry in enumerate(idx_val):
+                if not isinstance(entry, str) or not entry.strip():
+                    errors.append(f"indexEntries[{idx}] must be a non-empty string")
+                    continue
+                links = [m.group(1).strip() for m in LINK_RE.finditer(entry)]
+                valid_links = [lk for lk in links if INDEX_LINK_RE.match(lk)]
+                if not valid_links:
+                    errors.append(
+                        f"indexEntries[{idx}] must link to ./rules/... or ./skills/.../SKILL.md: {entry}"
+                    )
+                    continue
+                for lk in valid_links:
+                    norm_target = ".agents/" + lk[2:]
+                    if norm_target in index_targets:
+                        errors.append(f"Duplicate indexEntries target: {lk}")
+                    index_targets.add(norm_target)
+
+    if file_targets or index_targets:
+        for missing in sorted(file_targets - index_targets):
+            errors.append(f"Target in 'files' missing from 'indexEntries': {missing}")
+        for extra in sorted(index_targets - file_targets):
+            errors.append(f"Entry in 'indexEntries' has no matching target in 'files': {extra}")
+
+    return {"ok": not errors, "pack": str(pack_path), "id": pid if isinstance(pid, str) else None, "errors": errors}
+
+
+def cmd_validate_pack(args: argparse.Namespace) -> int:
+    kit_root = Path(args.kit_root).resolve() if args.kit_root else None
+    payload = _evaluate_validate_pack(Path(args.pack), kit_root=kit_root)
+    ok = bool(payload["ok"])
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        for err in payload["errors"]:
+            print(f"[ERR] {err}")
+        print(
+            f"interlinked validate-pack {'PASS' if ok else 'FAIL'} "
+            f"(pack={payload['id'] or payload['pack']}, errors={len(payload['errors'])})"
+        )
+    return 0 if ok else 1
+
+
+def _cap_mcp_text(text: str, max_bytes: int = MCP_MAX_OUTPUT_BYTES) -> str:
+    raw = text.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return text
+    note = "\n... [truncated at 16 KB limit]"
+    budget = max(0, max_bytes - len(note.encode("utf-8")))
+    return raw[:budget].decode("utf-8", errors="ignore") + note
+
+
+def _mcp_collect_catalog(kit_root: Path, manifest: dict[str, Any]) -> tuple[dict[str, Path], dict[str, Path]]:
+    rules: dict[str, Path] = {}
+    skills: dict[str, Path] = {}
+
+    def register(target_rel: str, src_path: Path, alias: str | None = None) -> None:
+        t = _posix(target_rel)
+        if not src_path.is_file():
+            return
+        if t.startswith(".agents/rules/"):
+            fname = Path(t).name
+            stem = Path(t).stem
+            rules[stem] = src_path
+            rules[fname] = src_path
+            if alias:
+                rules.setdefault(alias, src_path)
+        elif TARGET_SKILL_RE.match(t):
+            sname = TARGET_SKILL_RE.match(t).group(1)  # type: ignore[union-attr]
+            skills[sname] = src_path
+
+    for item in manifest.get("core", []):
+        register(item["target"], kit_root / item["source"])
+    for group in ("packs", "domains"):
+        for entry in manifest.get(group, []):
+            mpath = kit_root / entry["manifest"]
+            if not mpath.is_file():
+                continue
+            pdata = json.loads(mpath.read_text(encoding="utf-8"))
+            for fitem in pdata.get("files", []):
+                src = kit_root / fitem["source"]
+                if not src.is_file():
+                    src = mpath.parent / fitem["source"]
+                register(fitem["target"], src, alias=entry["id"])
+    return rules, skills
+
+
+def _mcp_tools_spec() -> list[dict[str, Any]]:
+    ro_hints = {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
+    return [
+        {
+            "name": "list_packs",
+            "description": "List available stacks, domains, presets, and shims from interlinked manifest.json.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "annotations": ro_hints,
+        },
+        {
+            "name": "read_rule",
+            "description": "Read a named core, stack, or domain rule markdown file from kit-root.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Rule name (e.g. 'engineering', 'rust', 'api-design')."}},
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "read_skill",
+            "description": "Read a named core or domain SKILL.md workflow from kit-root.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Skill name (e.g. 'orient-codebase', 'mutation-tdd')."}},
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "run_check",
+            "description": "Run read-only interlinked verify/check validation on a target repository.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "config": {"type": "string", "description": "Optional fitness.json path relative to target."},
+                    "strictLedger": {"type": "boolean", "description": "Fail if assurance ledger has stale SHAs."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "run_cochange",
+            "description": "Run read-only temporal co-change radar on a target git repository.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target git repository directory (defaults to server --target)."},
+                    "base": {"type": "string", "description": "Optional git ref to diff against."},
+                    "minCommits": {"type": "integer", "description": "Minimum co-change commits (default 2)."},
+                    "minConfidence": {"type": "number", "description": "Minimum co-change confidence 0-1 (default 0.6)."},
+                    "maxCommits": {"type": "integer", "description": "Maximum commits to scan (default 200)."},
+                    "files": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ],
+                        "description": "Optional changed files override.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+    ]
+
+
+def _mcp_call_tool(
+    kit_root: Path,
+    default_target: Path,
+    manifest: dict[str, Any],
+    name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    def ok_result(text: str) -> dict[str, Any]:
+        return {"content": [{"type": "text", "text": _cap_mcp_text(text)}], "isError": False}
+
+    def err_result(text: str) -> dict[str, Any]:
+        return {"content": [{"type": "text", "text": _cap_mcp_text(text)}], "isError": True}
+
+    if name == "list_packs":
+        summary = {
+            "version": manifest.get("version"),
+            "stacks": [
+                {"id": p["id"], "name": p.get("name"), "detectFiles": p.get("detectFiles", [])}
+                for p in manifest.get("packs", [])
+            ],
+            "domains": [{"id": d["id"], "name": d.get("name")} for d in manifest.get("domains", [])],
+            "presets": manifest.get("presets", {}),
+            "shims": [
+                {"id": s["id"], "agent": s.get("agent"), "target": s.get("target")}
+                for s in manifest.get("shims", [])
+            ],
+        }
+        return ok_result(json.dumps(summary, indent=2))
+
+    if name == "read_rule":
+        rname = str(arguments.get("name", "")).strip()
+        if not rname or "/" in rname or "\\" in rname or ".." in rname:
+            return err_result(f"Invalid rule name: {rname!r}")
+        rules, _ = _mcp_collect_catalog(kit_root, manifest)
+        path = rules.get(rname) or rules.get(rname.removesuffix(".md"))
+        if path is None:
+            avail = sorted({k for k in rules if not k.endswith(".md")})
+            return err_result(f"Unknown rule {rname!r}. Available rules: {', '.join(avail)}")
+        return ok_result(path.read_text(encoding="utf-8", errors="ignore"))
+
+    if name == "read_skill":
+        sname = str(arguments.get("name", "")).strip()
+        if not sname or "/" in sname or "\\" in sname or ".." in sname:
+            return err_result(f"Invalid skill name: {sname!r}")
+        _, skills = _mcp_collect_catalog(kit_root, manifest)
+        path = skills.get(sname)
+        if path is None:
+            return err_result(f"Unknown skill {sname!r}. Available skills: {', '.join(sorted(skills))}")
+        return ok_result(path.read_text(encoding="utf-8", errors="ignore"))
+
+    if name == "run_check":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        cfg_arg = arguments.get("config")
+        strict_ledger = bool(arguments.get("strictLedger", False))
+        payload = _evaluate_verify(tgt, config_arg=cfg_arg, strict_ledger=strict_ledger)
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "run_cochange":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        raw_files = arguments.get("files")
+        files_override: list[str] | None = None
+        if isinstance(raw_files, str):
+            files_override = [f.strip() for f in raw_files.split(",") if f.strip()]
+        elif isinstance(raw_files, list):
+            files_override = [str(f).strip() for f in raw_files if str(f).strip()]
+        payload = _evaluate_cochange(
+            tgt,
+            base=arguments.get("base"),
+            min_commits=int(arguments.get("minCommits", 2)),
+            min_confidence=float(arguments.get("minConfidence", 0.6)),
+            max_commits=int(arguments.get("maxCommits", 200)),
+            files_override=files_override,
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    return err_result(f"Unknown tool: {name}")
+
+
+def _mcp_read_message(stream: BinaryIO) -> tuple[dict[str, Any] | None, str]:
+    while True:
+        line = stream.readline()
+        if not line:
+            return None, "eof"
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith(b"{"):
+            try:
+                return json.loads(stripped.decode("utf-8")), "ndjson"
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return {"__parse_error__": str(exc)}, "ndjson"
+        if stripped.lower().startswith(b"content-length:"):
+            try:
+                length = int(stripped.split(b":", 1)[1].strip())
+            except ValueError as exc:
+                return {"__parse_error__": f"Invalid Content-Length: {exc}"}, "lsp"
+            while True:
+                hdr = stream.readline()
+                if not hdr or hdr in (b"\r\n", b"\n"):
+                    break
+            body = stream.read(length)
+            if not body:
+                return None, "eof"
+            try:
+                return json.loads(body.decode("utf-8")), "lsp"
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return {"__parse_error__": str(exc)}, "lsp"
+        return {"__parse_error__": f"Unsupported framing line: {stripped[:40]!r}"}, "ndjson"
+
+
+def _mcp_write_message(stream: BinaryIO, payload: dict[str, Any], framing: str) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if framing == "lsp":
+        stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    else:
+        stream.write(body + b"\n")
+    stream.flush()
+
+
+def run_mcp_server(
+    kit_root: Path,
+    default_target: Path,
+    in_stream: BinaryIO | None = None,
+    out_stream: BinaryIO | None = None,
+) -> int:
+    kit_root = kit_root.resolve()
+    default_target = default_target.resolve()
+    manifest = _load_manifest(kit_root)
+    inp = in_stream if in_stream is not None else sys.stdin.buffer
+    out = out_stream if out_stream is not None else sys.stdout.buffer
+
+    while True:
+        msg, framing = _mcp_read_message(inp)
+        if msg is None:
+            return 0
+        if "__parse_error__" in msg:
+            _mcp_write_message(
+                out,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: {msg['__parse_error__']}"},
+                },
+                framing,
+            )
+            continue
+
+        req_id = msg.get("id")
+        method = msg.get("method", "")
+        params = msg.get("params") or {}
+
+        # Notifications carry no id and must not receive a response.
+        if "id" not in msg or method == "notifications/initialized":
+            continue
+
+        if method == "initialize":
+            proto = params.get("protocolVersion")
+            resp = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": proto if isinstance(proto, str) and proto else MCP_PROTOCOL_VERSION,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "interlinked", "version": manifest.get("version", "0.0.0")},
+                },
+            }
+        elif method == "ping":
+            resp = {"jsonrpc": "2.0", "id": req_id, "result": {}}
+        elif method == "tools/list":
+            resp = {"jsonrpc": "2.0", "id": req_id, "result": {"tools": _mcp_tools_spec()}}
+        elif method == "tools/call":
+            tname = params.get("name", "")
+            targs = params.get("arguments") or {}
+            if not isinstance(targs, dict):
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: 'arguments' must be an object"},
+                }
+            else:
+                result = _mcp_call_tool(kit_root, default_target, manifest, str(tname), targs)
+                resp = {"jsonrpc": "2.0", "id": req_id, "result": result}
+        else:
+            resp = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            }
+        _mcp_write_message(out, resp, framing)
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    return run_mcp_server(Path(args.kit_root), Path(args.target))
 
 
 def cmd_upgrade(args: argparse.Namespace) -> int:
@@ -455,13 +1664,22 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     if not lock_path.is_file():
         raise SystemExit(f"Error: lockfile not found at {lock_path}")
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
-    manifest = _load_manifest(kit_root)
+    overlay_root = _resolve_overlay_dir(getattr(args, "overlay", None), lock.get("overlay"))
+    if overlay_root is not None and not (overlay_root / "manifest.json").is_file():
+        overlay_root = None
+    manifest = _merge_overlay_manifest(kit_root, _load_manifest(kit_root), overlay_root)
     newline, dry_run = _detect_newline(target), args.dry_run
     skip_github = (target / ".github" / ".git").exists() and not (target / ".git").exists()
 
     upstream, index_entries, _ = _collect_spokes(
-        kit_root, manifest, lock.get("packs", []), lock.get("domains", []),
-        lock.get("shims", []), bool(lock.get("emitGlobShims")), list(lock.get("skipPaths", [])), skip_github,
+        kit_root,
+        manifest,
+        lock.get("packs", []),
+        lock.get("domains", []),
+        lock.get("shims", []),
+        bool(lock.get("emitGlobShims")),
+        list(lock.get("skipPaths", [])),
+        skip_github,
     )
     managed: dict[str, dict[str, str]] = dict(lock.get("managedFiles", {}))
     updated = skipped_custom = added = 0
@@ -499,7 +1717,23 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             _write_text(idx_path, new_idx, newline, dry_run)
             print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: {INDEX_REL}")
 
-    lock.update({"interlinkedVersion": manifest["version"], "interlinkedCommit": _git_head(kit_root), "managedFiles": dict(sorted(managed.items()))})
+    if lock.get("stealth"):
+        active = ["AGENTS.md"] + list(managed.keys())
+        if (target / "docs").is_dir():
+            for p in PROTECTED_FILES:
+                if p.startswith("docs/") and (target / p).is_file():
+                    active.append(p)
+        stealth_entries = _collect_stealth_entries(target, active)
+        if _update_stealth_exclude(target, stealth_entries, newline, dry_run):
+            print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .git/info/exclude")
+
+    lock.update(
+        {
+            "interlinkedVersion": manifest["version"],
+            "interlinkedCommit": _git_head(kit_root),
+            "managedFiles": dict(sorted(managed.items())),
+        }
+    )
     _write_text(lock_path, json.dumps(lock, indent=2) + "\n", newline, dry_run)
     print(f"Upgrade summary: updated={updated}, added={added}, skipped_customized={skipped_custom}, version={manifest['version']}")
     return 0 if dry_run else run_check(target, strict_ledger=False, as_json=False)
@@ -507,13 +1741,18 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     default_kit = str(Path(__file__).resolve().parent)
-    p = argparse.ArgumentParser(prog="interlinked", description="interlinked bootstrap, check, and upgrade CLI")
+    p = argparse.ArgumentParser(
+        prog="interlinked",
+        description="interlinked bootstrap, check, verify, cochange, validate-pack, upgrade, and read-only MCP CLI",
+    )
     sub = p.add_subparsers(dest="command", required=True)
 
-    pa = sub.add_parser("apply", help="Apply core templates, shims, packs, and lockfile")
+    pa = sub.add_parser("apply", help="Apply core templates, shims, packs, overlays, and lockfile")
     pa.add_argument("--vars", required=True)
     pa.add_argument("--target", required=True)
     pa.add_argument("--kit-root", default=default_kit)
+    pa.add_argument("--overlay", default=None, help="Optional organization overlay directory containing manifest.json")
+    pa.add_argument("--stealth", action="store_true", help="Mode 4 Stealth: exclude managed paths via .git/info/exclude without touching .gitignore")
     pa.add_argument("--dry-run", action="store_true")
     pa.add_argument("--emit-glob-shims", action="store_true")
     pa.add_argument("--force", action="store_true")
@@ -525,9 +1764,39 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=lambda a: run_check(Path(a.target), a.strict_ledger, a.json))
 
+    pv = sub.add_parser("verify", help="Run check assertions plus declarative .agents/fitness.json rules")
+    pv.add_argument("--target", required=True)
+    pv.add_argument("--config", default=FITNESS_REL, help="Path to fitness.json (default: .agents/fitness.json)")
+    pv.add_argument("--strict-ledger", action="store_true")
+    pv.add_argument("--json", action="store_true")
+    pv.set_defaults(func=cmd_verify)
+
+    pco = sub.add_parser("cochange", help="Temporal co-change radar flagging missing historically coupled files")
+    pco.add_argument("--target", required=True)
+    pco.add_argument("--base", default=None, help="Git ref to diff against (defaults to working-tree changes if dirty, else HEAD~1)")
+    pco.add_argument("--min-commits", type=int, default=2)
+    pco.add_argument("--min-confidence", type=float, default=0.6)
+    pco.add_argument("--max-commits", type=int, default=200)
+    pco.add_argument("--files", default=None, help="Comma-separated changed files override")
+    pco.add_argument("--strict", action="store_true", help="Exit non-zero if missing co-change partners are detected")
+    pco.add_argument("--json", action="store_true")
+    pco.set_defaults(func=cmd_cochange)
+
+    pvp = sub.add_parser("validate-pack", help="Validate a Ring 1 or Ring 2 pack.json manifest and its files")
+    pvp.add_argument("--pack", required=True)
+    pvp.add_argument("--kit-root", default=default_kit)
+    pvp.add_argument("--json", action="store_true")
+    pvp.set_defaults(func=cmd_validate_pack)
+
+    pmcp = sub.add_parser("mcp", help="Run strictly read-only JSON-RPC 2.0 MCP server over stdio")
+    pmcp.add_argument("--kit-root", default=default_kit)
+    pmcp.add_argument("--target", default=".")
+    pmcp.set_defaults(func=cmd_mcp)
+
     pu = sub.add_parser("upgrade", help="Non-destructively upgrade managed spoke files from kit")
     pu.add_argument("--target", required=True)
     pu.add_argument("--kit-root", default=default_kit)
+    pu.add_argument("--overlay", default=None)
     pu.add_argument("--dry-run", action="store_true")
     pu.set_defaults(func=cmd_upgrade)
 

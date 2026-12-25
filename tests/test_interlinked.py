@@ -374,6 +374,493 @@ class TestInterlinked(unittest.TestCase):
             self.assertEqual(lock_after["interlinkedVersion"], "12.0.0")
             self.assertIn(".agents/rules/rust-unsafe.md", lock_after["managedFiles"])
 
+    def test_apply_stealth_mode_clean_git_status_and_idempotency(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "oss_repo"
+            repo.mkdir()
+            orig_gitignore = "target/\n*.log\n"
+            (repo / ".gitignore").write_text(orig_gitignore, encoding="utf-8")
+            (repo / "README.md").write_text("# Upstream OSS Repo\n", encoding="utf-8")
+
+            def git(*args: str) -> str:
+                res = subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    capture_output=True, text=True, check=True,
+                )
+                return res.stdout
+
+            git("init")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test User")
+            git("config", "commit.gpgsign", "false")
+            git("config", "tag.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+            git("add", ".")
+            git("commit", "-m", "initial upstream commit")
+
+            exclude_file = repo / ".git/info/exclude"
+            exclude_file.parent.mkdir(parents=True, exist_ok=True)
+            exclude_file.write_text("# user custom exclude\n.scratch/\n", encoding="utf-8")
+
+            vars_file = _write_vars(
+                root / "vars.json",
+                {
+                    "packs": ["rust"],
+                    "shims": ["claude", "cursor"],
+                    "placeholders": _sample_placeholders(),
+                },
+            )
+            rc, out = _run_cli(
+                "apply",
+                "--vars", str(vars_file),
+                "--target", str(repo),
+                "--kit-root", str(KIT_ROOT),
+                "--emit-glob-shims",
+                "--stealth",
+            )
+            self.assertEqual(rc, 0, out)
+            self.assertIn("UPDATE: .git/info/exclude", out)
+            self.assertNotIn(".gitignore", out)
+
+            # .gitignore must remain completely untouched
+            self.assertEqual((repo / ".gitignore").read_text(encoding="utf-8"), orig_gitignore)
+
+            # .git/info/exclude must contain delimited stealth block and preserve user entries
+            ex_text = exclude_file.read_text(encoding="utf-8")
+            self.assertIn("# user custom exclude", ex_text)
+            self.assertIn(".scratch/", ex_text)
+            self.assertIn(interlinked.STEALTH_START, ex_text)
+            self.assertIn(interlinked.STEALTH_END, ex_text)
+            self.assertIn("AGENTS.md", ex_text)
+            self.assertIn(".agents/", ex_text)
+            self.assertIn("docs/", ex_text)
+            self.assertIn("CLAUDE.md", ex_text)
+            self.assertIn(".cursor/rules/interlinked-rust.mdc", ex_text)
+
+            # Real git status must be 100% clean!
+            self.assertEqual(git("status", "--short").strip(), "")
+
+            # Idempotent second run via vars.json "stealth": true
+            vars_stealth = _write_vars(
+                root / "vars_stealth.json",
+                {
+                    "packs": ["rust"],
+                    "shims": ["claude", "cursor"],
+                    "stealth": True,
+                    "placeholders": _sample_placeholders(),
+                },
+            )
+            rc2, out2 = _run_cli(
+                "apply",
+                "--vars", str(vars_stealth),
+                "--target", str(repo),
+                "--kit-root", str(KIT_ROOT),
+                "--emit-glob-shims",
+            )
+            self.assertEqual(rc2, 0, out2)
+            ex_text2 = exclude_file.read_text(encoding="utf-8")
+            self.assertEqual(ex_text2, ex_text)
+            self.assertEqual(ex_text2.count(interlinked.STEALTH_START), 1)
+            self.assertEqual(git("status", "--short").strip(), "")
+
+    def test_apply_org_overlay_inheritance(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            overlay = root / "org-overlay"
+            (overlay / "packs/acme-policy/rules").mkdir(parents=True)
+            (overlay / "overrides").mkdir(parents=True)
+
+            (overlay / "packs/acme-policy/rules/acme-policy.md").write_text(
+                "---\ndescription: Acme internal compliance standards.\n---\n# Acme Policy\n- All RPCs require traceparent.\n",
+                encoding="utf-8",
+            )
+            (overlay / "packs/acme-policy/pack.json").write_text(
+                json.dumps(
+                    {
+                        "id": "acme-policy",
+                        "name": "Acme Policy",
+                        "description": "Acme internal engineering compliance rules.",
+                        "files": [
+                            {
+                                "source": "packs/acme-policy/rules/acme-policy.md",
+                                "target": ".agents/rules/acme-policy.md",
+                            }
+                        ],
+                        "indexEntries": [
+                            "- Org Rule: [`acme-policy.md`](./rules/acme-policy.md) — Acme internal compliance."
+                        ],
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            (overlay / "overrides/engineering.md").write_text(
+                "---\ndescription: Org-customized engineering standards.\n---\n# Acme Engineering\n- Custom org override active.\n",
+                encoding="utf-8",
+            )
+            (overlay / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "packs": [
+                            {
+                                "id": "acme-policy",
+                                "name": "Acme Policy",
+                                "manifest": "packs/acme-policy/pack.json",
+                            }
+                        ],
+                        "files": [
+                            {
+                                "source": "overrides/engineering.md",
+                                "target": ".agents/rules/engineering.md",
+                            }
+                        ],
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+
+            # Test via --overlay CLI flag
+            target1 = root / "repo1"
+            target1.mkdir()
+            vars1 = _write_vars(
+                root / "vars1.json",
+                {
+                    "packs": ["rust", "acme-policy"],
+                    "shims": ["claude"],
+                    "placeholders": _sample_placeholders(),
+                },
+            )
+            rc1, out1 = _run_cli(
+                "apply",
+                "--vars", str(vars1),
+                "--target", str(target1),
+                "--kit-root", str(KIT_ROOT),
+                "--overlay", str(overlay),
+            )
+            self.assertEqual(rc1, 0, out1)
+            self.assertTrue((target1 / ".agents/rules/acme-policy.md").is_file())
+            self.assertIn("traceparent", (target1 / ".agents/rules/acme-policy.md").read_text(encoding="utf-8"))
+            self.assertIn("Custom org override active", (target1 / ".agents/rules/engineering.md").read_text(encoding="utf-8"))
+            self.assertIn("acme-policy.md", (target1 / ".agents/INDEX.md").read_text(encoding="utf-8"))
+
+            # Test via "extends" in vars.json (relative path)
+            target2 = root / "repo2"
+            target2.mkdir()
+            vars2 = _write_vars(
+                root / "vars2.json",
+                {
+                    "extends": "org-overlay",
+                    "packs": ["acme-policy"],
+                    "shims": ["claude"],
+                    "placeholders": _sample_placeholders(),
+                },
+            )
+            rc2, out2 = _run_cli(
+                "apply",
+                "--vars", str(vars2),
+                "--target", str(target2),
+                "--kit-root", str(KIT_ROOT),
+            )
+            self.assertEqual(rc2, 0, out2)
+            self.assertIn("Custom org override active", (target2 / ".agents/rules/engineering.md").read_text(encoding="utf-8"))
+            lock2 = json.loads((target2 / ".agents/interlinked.lock.json").read_text(encoding="utf-8"))
+            self.assertEqual(Path(lock2["overlay"]).resolve(), overlay.resolve())
+
+    def test_verify_declarative_fitness_runner(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / "repo"
+            target.mkdir()
+            vars_file = _write_vars(
+                root / "vars.json",
+                {"packs": ["rust", "python"], "shims": ["claude"], "placeholders": _sample_placeholders()},
+            )
+            rc, out = _run_cli("apply", "--vars", str(vars_file), "--target", str(target), "--kit-root", str(KIT_ROOT))
+            self.assertEqual(rc, 0, out)
+
+            fitness_cfg = {
+                "schemaVersion": "1.0.0",
+                "maxAgentLines": 100,
+                "importRules": [
+                    {
+                        "name": "core-no-ui-or-db",
+                        "fromGlob": "src/core/**",
+                        "forbidImportPattern": r"from\s+.*(ui|db)|use\s+crate::(ui|db)",
+                    }
+                ],
+                "bannedPatterns": [
+                    {
+                        "name": "no-unwrap-prod",
+                        "glob": "src/**/*.rs",
+                        "excludeGlobs": ["**/tests/**", "**/*_test.rs"],
+                        "pattern": r"\.unwrap\(",
+                    }
+                ],
+                "maxFileLines": [
+                    {
+                        "name": "python-size-cap",
+                        "glob": "src/**/*.py",
+                        "maxLines": 5,
+                    }
+                ],
+            }
+            (target / ".agents/fitness.json").write_text(json.dumps(fitness_cfg, indent=2), encoding="utf-8")
+
+            # Clean files pass
+            (target / "src/core").mkdir(parents=True)
+            (target / "src/tests").mkdir(parents=True)
+            (target / "src/core/model.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+            (target / "src/lib.rs").write_text("pub fn add(a: i32, b: i32) -> i32 { a + b }\n", encoding="utf-8")
+            # Excluded test file with .unwrap() must be ignored
+            (target / "src/tests/unit.rs").write_text("fn t() { Some(1).unwrap(); }\n", encoding="utf-8")
+            # Ignored build directory with .unwrap() must be skipped
+            (target / "target/debug").mkdir(parents=True)
+            (target / "target/debug/gen.rs").write_text("fn g() { Some(1).unwrap(); }\n", encoding="utf-8")
+
+            rc_ok, out_ok = _run_cli("verify", "--target", str(target), "--json")
+            self.assertEqual(rc_ok, 0, out_ok)
+            parsed_ok = json.loads(out_ok)
+            self.assertTrue(parsed_ok["ok"])
+            self.assertEqual(parsed_ok["fitnessViolations"], [])
+
+            # Inject all 3 violation kinds
+            (target / "src/core/bad_import.py").write_text("import os\nfrom app.db import session\n", encoding="utf-8")
+            (target / "src/lib.rs").write_text("pub fn bad() {\n    let _ = Some(1).unwrap();\n}\n", encoding="utf-8")
+            (target / "src/big.py").write_text("\n".join(f"x{i} = {i}" for i in range(8)) + "\n", encoding="utf-8")
+
+            rc_fail, out_fail = _run_cli("verify", "--target", str(target), "--json")
+            self.assertEqual(rc_fail, 1, out_fail)
+            parsed_fail = json.loads(out_fail)
+            self.assertFalse(parsed_fail["ok"])
+            violations = parsed_fail["fitnessViolations"]
+            kinds = {v["kind"] for v in violations}
+            self.assertEqual(kinds, {"importRule", "bannedPattern", "maxFileLines"})
+
+            imp_v = [v for v in violations if v["kind"] == "importRule"][0]
+            self.assertEqual(imp_v["file"], "src/core/bad_import.py")
+            self.assertEqual(imp_v["line"], 2)
+
+            ban_v = [v for v in violations if v["kind"] == "bannedPattern"]
+            self.assertEqual(len(ban_v), 1)
+            self.assertEqual(ban_v[0]["file"], "src/lib.rs")
+            self.assertEqual(ban_v[0]["line"], 2)
+
+            max_v = [v for v in violations if v["kind"] == "maxFileLines"][0]
+            self.assertEqual(max_v["file"], "src/big.py")
+
+    def test_cochange_radar_flags_missing_partner(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "shader_repo"
+            repo.mkdir()
+
+            def git(*args: str) -> str:
+                res = subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    capture_output=True, text=True, check=True,
+                )
+                return res.stdout
+
+            git("init")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test User")
+            git("config", "commit.gpgsign", "false")
+            git("config", "tag.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+
+            # 3 coupled commits modifying a.rs and a.wgsl together
+            for i in range(1, 4):
+                (repo / "a.rs").write_text(f"// version {i}\npub const V: u32 = {i};\n", encoding="utf-8")
+                (repo / "a.wgsl").write_text(f"// shader version {i}\nconst V: u32 = {i}u;\n", encoding="utf-8")
+                git("add", "a.rs", "a.wgsl")
+                git("commit", "-m", f"coupled change {i}")
+
+            # 1 mega-commit touching 35 files (must be ignored by >30-file filter)
+            (repo / "bulk").mkdir()
+            for j in range(35):
+                (repo / f"bulk/f{j}.txt").write_text(f"bulk {j}\n", encoding="utf-8")
+            (repo / "a.rs").write_text("// mega touch\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "mega formatting commit")
+
+            # Now modify ONLY a.rs in working tree
+            (repo / "a.rs").write_text("// version 4 - forgot shader\n", encoding="utf-8")
+
+            rc, out = _run_cli("cochange", "--target", str(repo), "--json")
+            self.assertEqual(rc, 0, out)
+            parsed = json.loads(out)
+            self.assertTrue(parsed["ok"])
+            self.assertEqual(parsed["skippedMegaCommits"], 1)
+            self.assertEqual(parsed["changedFiles"], ["a.rs"])
+            self.assertEqual(len(parsed["warnings"]), 1)
+            w = parsed["warnings"][0]
+            self.assertEqual(w["changedFile"], "a.rs")
+            self.assertEqual(w["partnerFile"], "a.wgsl")
+            self.assertEqual(w["coChanges"], 3)
+            self.assertGreaterEqual(w["confidence"], 0.99)
+
+            # --strict exits non-zero when a partner is missing
+            rc_strict, _ = _run_cli("cochange", "--target", str(repo), "--strict")
+            self.assertEqual(rc_strict, 1)
+
+            # Once a.wgsl is also modified, radar reports 0 missing partners
+            (repo / "a.wgsl").write_text("// shader version 4\n", encoding="utf-8")
+            rc_both, out_both = _run_cli("cochange", "--target", str(repo), "--json")
+            self.assertEqual(rc_both, 0, out_both)
+            self.assertEqual(json.loads(out_both)["warnings"], [])
+
+    def test_validate_pack_valid_and_invalid_cases(self) -> None:
+        # 1. Existing Ring 1 packs pass
+        for rel_pack in (
+            "templates/stacks/rust/pack.json",
+            "templates/domains/testing-architecture/pack.json",
+        ):
+            rc, out = _run_cli(
+                "validate-pack",
+                "--pack", str(KIT_ROOT / rel_pack),
+                "--kit-root", str(KIT_ROOT),
+                "--json",
+            )
+            self.assertEqual(rc, 0, out)
+            self.assertTrue(json.loads(out)["ok"])
+
+        # 2. Standalone Ring 2 pack: valid -> pass, then break indexEntries & frontmatter -> fail
+        with tempfile.TemporaryDirectory() as td:
+            pdir = Path(td) / "my-open-pack"
+            (pdir / "rules").mkdir(parents=True)
+            (pdir / "skills/check-thing").mkdir(parents=True)
+            (pdir / "rules/my-open-pack.md").write_text(
+                "---\ndescription: Open pack rule.\n---\n# My Open Pack\n", encoding="utf-8"
+            )
+            (pdir / "skills/check-thing/SKILL.md").write_text(
+                "---\nname: check-thing\ndescription: Use when checking things.\n---\n# Check Thing\n",
+                encoding="utf-8",
+            )
+            pack_json = pdir / "pack.json"
+            valid_pack = {
+                "id": "my-open-pack",
+                "name": "My Open Pack",
+                "description": "Ring 2 open pack fixture.",
+                "files": [
+                    {"source": "rules/my-open-pack.md", "target": ".agents/rules/my-open-pack.md"},
+                    {"source": "skills/check-thing/SKILL.md", "target": ".agents/skills/check-thing/SKILL.md"},
+                ],
+                "indexEntries": [
+                    "- Rule: [`my-open-pack.md`](./rules/my-open-pack.md) — Open pack rule.",
+                    "- Skill: [`check-thing`](./skills/check-thing/SKILL.md) — Use when checking things.",
+                ],
+            }
+            pack_json.write_text(json.dumps(valid_pack, indent=2), encoding="utf-8")
+
+            rc_ok, out_ok = _run_cli("validate-pack", "--pack", str(pack_json), "--json")
+            self.assertEqual(rc_ok, 0, out_ok)
+
+            # Break indexEntries parity (drop skill entry)
+            broken_index = {**valid_pack, "indexEntries": [valid_pack["indexEntries"][0]]}
+            pack_json.write_text(json.dumps(broken_index, indent=2), encoding="utf-8")
+            rc_idx, out_idx = _run_cli("validate-pack", "--pack", str(pack_json), "--json")
+            self.assertEqual(rc_idx, 1)
+            self.assertTrue(any("missing from 'indexEntries'" in e for e in json.loads(out_idx)["errors"]), out_idx)
+
+            # Restore pack.json and break skill frontmatter name mismatch + placeholder leak
+            pack_json.write_text(json.dumps(valid_pack, indent=2), encoding="utf-8")
+            (pdir / "skills/check-thing/SKILL.md").write_text(
+                "---\nname: wrong-name\ndescription: Bad skill with {{LEAKED_VAR}}.\n---\n# Bad\n",
+                encoding="utf-8",
+            )
+            rc_fm, out_fm = _run_cli("validate-pack", "--pack", str(pack_json), "--json")
+            self.assertEqual(rc_fm, 1)
+            errs = json.loads(out_fm)["errors"]
+            self.assertTrue(any("does not match target folder" in e for e in errs), errs)
+            self.assertTrue(any("Placeholder leak" in e for e in errs), errs)
+
+    def test_mcp_stdio_jsonrpc_readonly(self) -> None:
+        # Test NDJSON framing (initialize, notification, tools/list, tools/call)
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_packs", "arguments": {}}},
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "read_rule", "arguments": {"name": "engineering"}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "read_skill", "arguments": {"name": "orient-codebase"}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "read_rule", "arguments": {"name": "../manifest.json"}},
+            },
+        ]
+        in_buf = io.BytesIO(("\n".join(json.dumps(r) for r in requests) + "\n").encode("utf-8"))
+        out_buf = io.BytesIO()
+        rc = interlinked.run_mcp_server(KIT_ROOT, KIT_ROOT, in_stream=in_buf, out_stream=out_buf)
+        self.assertEqual(rc, 0)
+
+        responses = [json.loads(ln) for ln in out_buf.getvalue().decode("utf-8").splitlines() if ln.strip()]
+        # 6 responses (notification must NOT produce a response)
+        self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4, 5, 6])
+
+        # Verify initialize
+        self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "interlinked")
+
+        # Verify tools/list: all 5 tools with strictly read-only hints
+        tools = responses[1]["result"]["tools"]
+        self.assertEqual(
+            [t["name"] for t in tools],
+            ["list_packs", "read_rule", "read_skill", "run_check", "run_cochange"],
+        )
+        for tool in tools:
+            self.assertTrue(tool["annotations"]["readOnlyHint"], tool["name"])
+            self.assertFalse(tool["annotations"]["destructiveHint"], tool["name"])
+
+        # Verify list_packs
+        packs_res = responses[2]["result"]
+        self.assertFalse(packs_res["isError"])
+        packs_json = json.loads(packs_res["content"][0]["text"])
+        self.assertTrue(any(s["id"] == "rust" for s in packs_json["stacks"]))
+        self.assertIn("systems-cleanroom", packs_json["presets"])
+
+        # Verify read_rule
+        rule_res = responses[3]["result"]
+        self.assertFalse(rule_res["isError"])
+        self.assertIn("Engineering Standards", rule_res["content"][0]["text"])
+
+        # Verify read_skill
+        skill_res = responses[4]["result"]
+        self.assertFalse(skill_res["isError"])
+        self.assertIn("Orient Codebase", skill_res["content"][0]["text"])
+
+        # Verify traversal rejection
+        bad_res = responses[5]["result"]
+        self.assertTrue(bad_res["isError"])
+
+        # Verify Content-Length LSP framing works cleanly too
+        lsp_body = json.dumps({"jsonrpc": "2.0", "id": 99, "method": "tools/list"}).encode("utf-8")
+        lsp_in = io.BytesIO(f"Content-Length: {len(lsp_body)}\r\n\r\n".encode("ascii") + lsp_body)
+        lsp_out = io.BytesIO()
+        rc_lsp = interlinked.run_mcp_server(KIT_ROOT, KIT_ROOT, in_stream=lsp_in, out_stream=lsp_out)
+        self.assertEqual(rc_lsp, 0)
+        raw_lsp = lsp_out.getvalue()
+        self.assertTrue(raw_lsp.startswith(b"Content-Length: "))
+        _, payload_bytes = raw_lsp.split(b"\r\n\r\n", 1)
+        self.assertEqual(json.loads(payload_bytes.decode("utf-8"))["id"], 99)
+
+        # Verify 16 KB truncation helper
+        big = "A" * (interlinked.MCP_MAX_OUTPUT_BYTES + 5000)
+        capped = interlinked._cap_mcp_text(big)
+        self.assertLessEqual(len(capped.encode("utf-8")), interlinked.MCP_MAX_OUTPUT_BYTES)
+        self.assertIn("[truncated at 16 KB limit]", capped)
+
 
 if __name__ == "__main__":
     unittest.main()

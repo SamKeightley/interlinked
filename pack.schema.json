@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://interlinked.dev/schemas/pack.schema.json",
+  "title": "interlinked Pack Manifest",
+  "description": "Formal schema for Ring 1 and Ring 2 interlinked stack and domain pack manifests (pack.json).",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "description",
+    "files",
+    "indexEntries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URI reference for editor validation."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "description": "Unique lowercase hyphenated pack identifier (e.g., 'rust', 'api-design')."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable display name for the pack."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Concise summary of the conventions, gates, or skills provided by this pack."
+    },
+    "detectFiles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Optional filename or glob markers used to auto-detect when this stack pack applies."
+    },
+    "globs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Optional path globs used when generating IDE-native path-scoped glob shims."
+    },
+    "recommendedCommands": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Optional map of recommended verification commands (e.g., singleTest, fullTest, lint, typecheck, securityGate)."
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "source",
+          "target"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to the template file (resolved relative to kit root or pack directory)."
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^\\.agents/(rules/[^\\s/]+\\.md|skills/[a-z][a-z0-9-]*/SKILL\\.md)$",
+            "description": "Destination path inside the target repository under .agents/rules/ or .agents/skills/."
+          }
+        }
+      },
+      "description": "Files installed by this pack into the target repository."
+    },
+    "indexEntries": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\(\\./(rules/[^)\\s]+\\.md|skills/[a-z][a-z0-9-]*/SKILL\\.md)\\)"
+      },
+      "description": "Markdown bullet entries appended to .agents/INDEX.md, each linking to ./rules/... or ./skills/.../SKILL.md."
+    }
+  }
+}

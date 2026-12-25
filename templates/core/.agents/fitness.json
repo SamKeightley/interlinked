@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0.0",
+  "maxAgentLines": 100,
+  "importRules": [],
+  "bannedPatterns": [],
+  "maxFileLines": [],
+  "_examples": {
+    "importRules": [
+      {
+        "name": "core-no-ui-or-db-imports",
+        "fromGlob": "src/core/**",
+        "forbidImportPattern": "from\\s+.*(ui|db)|use\\s+crate::(ui|db)"
+      }
+    ],
+    "bannedPatterns": [
+      {
+        "name": "no-unwrap-in-prod-rust",
+        "glob": "src/**/*.rs",
+        "excludeGlobs": ["**/tests/**", "**/*_test.rs"],
+        "pattern": "\\.unwrap\\("
+      }
+    ],
+    "maxFileLines": [
+      {
+        "name": "cap-python-module-size",
+        "glob": "src/**/*.py",
+        "maxLines": 800
+      }
+    ]
+  }
+}
