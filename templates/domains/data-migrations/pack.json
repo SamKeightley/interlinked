@@ -1,0 +1,14 @@
+{
+  "id": "data-migrations",
+  "name": "Database Migrations & Data Contracts",
+  "description": "Zero-downtime Expand-and-Contract schema evolution, additive API/wire contracts, idempotent/reversible migrations, and lock-safe production DB changes.",
+  "files": [
+    {
+      "source": "templates/domains/data-migrations/rules/data-migrations.md",
+      "target": ".agents/rules/data-migrations.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`data-migrations.md`](./rules/data-migrations.md) — Expand-and-Contract zero-downtime migrations, additive contracts, & rollback safety."
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "id": "ui-engineering",
+  "name": "UI / UX Engineering, HCI & Accessibility",
+  "description": "Combines HCI visual craft with production UI engineering: 3-tier design tokens, view/logic separation, 5 mandatory UI states, WCAG 2.2 AA (axe-core + keyboard Tab test), async race safety, and CWV/frame-budget verification.",
+  "files": [
+    {
+      "source": "templates/domains/ui-engineering/rules/ui-engineering.md",
+      "target": ".agents/rules/ui-engineering.md"
+    },
+    {
+      "source": "templates/domains/ui-engineering/skills/ui-audit/SKILL.md",
+      "target": ".agents/skills/ui-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`ui-engineering.md`](./rules/ui-engineering.md) — HCI craft, 3-tier design tokens, semantic HTML, WCAG 2.2 AA, 5 UI states, & rendering budgets.",
+    "- Skill: [`ui-audit`](./skills/ui-audit/SKILL.md) — Convergent UI quality audit (axe-core, keyboard Tab/Esc test, 5 states, tokens, & CWV/frame budget)."
+  ]
+}

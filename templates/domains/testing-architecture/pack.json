@@ -1,0 +1,19 @@
+{
+  "id": "testing-architecture",
+  "name": "Testing Architecture & Mutation TDD",
+  "description": "Eliminates test quality theater via strict Red-Green TDD, mutation testing (cargo-mutants/Stryker/mutmut), property-based & differential oracles, and deterministic test doubles.",
+  "files": [
+    {
+      "source": "templates/domains/testing-architecture/rules/testing-architecture.md",
+      "target": ".agents/rules/testing-architecture.md"
+    },
+    {
+      "source": "templates/domains/testing-architecture/skills/mutation-tdd/SKILL.md",
+      "target": ".agents/skills/mutation-tdd/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`testing-architecture.md`](./rules/testing-architecture.md) — Anti-theater testing, Red-Green TDD, deterministic fakes, and 4-quadrant coverage.",
+    "- Skill: [`mutation-tdd`](./skills/mutation-tdd/SKILL.md) — Prove test teeth via Red-Green spec tests, mutation testing, and property/oracle checks."
+  ]
+}

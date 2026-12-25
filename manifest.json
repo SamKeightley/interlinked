@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, brownfield/monorepo mastery, convergent security/fault assurance, Git/GitHub PR hygiene, code-to-docs parity, and language stack packs.",
+  "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with brownfield mastery, convergent security/fault assurance, Git/PR hygiene, code-to-docs parity, language packs, and opt-in domain packs.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -249,6 +249,39 @@
     }
   ],
   "packsDirectory": "templates/stacks",
+  "domains": [
+    {
+      "id": "testing-architecture",
+      "name": "Testing Architecture & Mutation TDD",
+      "manifest": "templates/domains/testing-architecture/pack.json"
+    },
+    {
+      "id": "architecture-health",
+      "name": "Architecture Health & Day-1 Quality Ratchet",
+      "manifest": "templates/domains/architecture-health/pack.json"
+    },
+    {
+      "id": "ui-engineering",
+      "name": "UI / UX Engineering, HCI & Accessibility",
+      "manifest": "templates/domains/ui-engineering/pack.json"
+    },
+    {
+      "id": "data-migrations",
+      "name": "Database Migrations & Data Contracts",
+      "manifest": "templates/domains/data-migrations/pack.json"
+    },
+    {
+      "id": "observability",
+      "name": "Observability & Day-2 Operability",
+      "manifest": "templates/domains/observability/pack.json"
+    },
+    {
+      "id": "devops-release",
+      "name": "DevOps, Containers & Release Hygiene",
+      "manifest": "templates/domains/devops-release/pack.json"
+    }
+  ],
+  "domainsDirectory": "templates/domains",
   "gitignoreRecommended": [
     ".agents/handoff.md"
   ],

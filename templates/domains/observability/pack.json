@@ -1,0 +1,14 @@
+{
+  "id": "observability",
+  "name": "Observability & Day-2 Operability",
+  "description": "Structured logging, correlation IDs, safe user vs. diagnostic error boundaries, PII scrubbing, health/readiness probes, and graceful shutdown hygiene.",
+  "files": [
+    {
+      "source": "templates/domains/observability/rules/observability.md",
+      "target": ".agents/rules/observability.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`observability.md`](./rules/observability.md) — Structured logging, correlation IDs, safe error separation, & graceful shutdown."
+  ]
+}

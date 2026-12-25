@@ -1,0 +1,14 @@
+{
+  "id": "devops-release",
+  "name": "DevOps, Containers & Release Hygiene",
+  "description": "Multi-stage non-root pinned containers, SHA-pinned GitHub Actions with minimal permissions, dependency vetting, and SemVer release hygiene.",
+  "files": [
+    {
+      "source": "templates/domains/devops-release/rules/devops-release.md",
+      "target": ".agents/rules/devops-release.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`devops-release.md`](./rules/devops-release.md) — Hardened containers, SHA-pinned CI actions, dependency vetting, & SemVer releases."
+  ]
+}
