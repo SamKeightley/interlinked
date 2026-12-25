@@ -1,7 +1,8 @@
 {
   "schemaVersion": "1.0.0",
+  "version": "2.0.0",
   "name": "agent-tool-boilerplate",
-  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ as the single source of truth.",
+  "description": "Universal, pure agent-driven project bootstrap kit using AGENTS.md + .agents/ with context-engineering safeguards, adaptive task tiers, and self-auditing skills.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "bootstrapGuide": "BOOTSTRAP.md",
   "core": [
@@ -10,49 +11,77 @@
       "source": "templates/core/AGENTS.md",
       "target": "AGENTS.md",
       "required": true,
-      "purpose": "Canonical concise root instructions, executable commands, guardrails, and context routing table."
+      "purpose": "Lean (<100 lines) canonical root instructions: exact commands, autonomy boundaries, adaptive task tiers, canonical examples, known landmines, and on-demand routing."
     },
     {
       "id": "rule-engineering",
       "source": "templates/core/.agents/rules/engineering.md",
       "target": ".agents/rules/engineering.md",
       "required": true,
-      "purpose": "Scope discipline, minimal diffs, maintainability, and dependency hygiene."
+      "purpose": "Scope discipline, canonical-example mimicry, deterministic tooling over prose, error handling, and dependency hygiene."
     },
     {
       "id": "rule-verification",
       "source": "templates/core/.agents/rules/verification.md",
       "target": ".agents/rules/verification.md",
       "required": true,
-      "purpose": "Evidence-based completion, testing discipline, and reporting standards."
+      "purpose": "Evidence-based completion, single-test-first iteration, test integrity, and 2-hypothesis stop condition."
     },
     {
       "id": "rule-security",
       "source": "templates/core/.agents/rules/security.md",
       "target": ".agents/rules/security.md",
       "required": true,
-      "purpose": "Secrets hygiene, safe defaults, input validation, and destructive action gates."
+      "purpose": "Secrets hygiene, safe defaults, input boundary validation, and destructive action gates."
     },
     {
       "id": "skill-orient-codebase",
       "source": "templates/core/.agents/skills/orient-codebase/SKILL.md",
       "target": ".agents/skills/orient-codebase/SKILL.md",
       "required": true,
-      "purpose": "On-demand workflow for fast cold-start orientation and keeping project maps fresh."
+      "purpose": "Fast cold-start orientation checking ephemeral handoffs, sharded AGENTS.md files, and keeping docs synchronized."
     },
     {
       "id": "skill-plan-and-verify",
       "source": "templates/core/.agents/skills/plan-and-verify/SKILL.md",
       "target": ".agents/skills/plan-and-verify/SKILL.md",
       "required": true,
-      "purpose": "On-demand workflow for planning, implementing, and verifying non-trivial multi-file changes."
+      "purpose": "Structured planning, incremental implementation, and verification for Tier 2 and Tier 3 tasks."
+    },
+    {
+      "id": "skill-systematic-debug",
+      "source": "templates/core/.agents/skills/systematic-debug/SKILL.md",
+      "target": ".agents/skills/systematic-debug/SKILL.md",
+      "required": true,
+      "purpose": "4-phase root-cause debugging (reproduce, isolate, falsifiable hypothesis with 2-cycle stop rule, minimal regression-tested fix)."
+    },
+    {
+      "id": "skill-compound-and-prune",
+      "source": "templates/core/.agents/skills/compound-and-prune/SKILL.md",
+      "target": ".agents/skills/compound-and-prune/SKILL.md",
+      "required": true,
+      "purpose": "Capture non-discoverable lessons, graduate recurring failures into deterministic tooling, and prune stale prose to prevent context rot."
+    },
+    {
+      "id": "skill-audit-context",
+      "source": "templates/core/.agents/skills/audit-context/SKILL.md",
+      "target": ".agents/skills/audit-context/SKILL.md",
+      "required": true,
+      "purpose": "Self-auditing context health check verifying commands, links, canonical examples, line budget, and bloat removal."
+    },
+    {
+      "id": "skill-session-handoff",
+      "source": "templates/core/.agents/skills/session-handoff/SKILL.md",
+      "target": ".agents/skills/session-handoff/SKILL.md",
+      "required": true,
+      "purpose": "Write a concise gitignored .agents/handoff.md before context rot or switching agents/sessions."
     },
     {
       "id": "skill-record-decision",
       "source": "templates/core/.agents/skills/record-decision/SKILL.md",
       "target": ".agents/skills/record-decision/SKILL.md",
       "required": true,
-      "purpose": "On-demand workflow for logging Architecture Decision Records (ADRs) under docs/decisions/."
+      "purpose": "Log concise Architecture Decision Records (ADRs) under docs/decisions/."
     },
     {
       "id": "doc-architecture",
@@ -77,7 +106,7 @@
       "agent": "Claude Code",
       "source": "templates/shims/CLAUDE.md",
       "target": "CLAUDE.md",
-      "notes": "Thin pointer instructing Claude Code to follow AGENTS.md and .agents/."
+      "notes": "Windows-safe pointer using @AGENTS.md so Claude Code loads AGENTS.md without rule duplication."
     },
     {
       "id": "cursor",
@@ -103,18 +132,22 @@
   ],
   "packs": [],
   "packsDirectory": "templates/stacks",
+  "gitignoreRecommended": [
+    ".agents/handoff.md"
+  ],
   "placeholders": {
     "PROJECT_NAME": "Human-readable name of the target project.",
     "PROJECT_SUMMARY": "1-2 sentence summary of what the project does and who/what it serves.",
     "TECH_STACK": "Primary languages, frameworks, runtime, and key data stores.",
     "CMD_INSTALL": "Command to install project dependencies.",
     "CMD_DEV": "Command to start the local development environment or server.",
-    "CMD_TEST": "Command to run the automated test suite.",
+    "CMD_TEST_SINGLE": "Fast command to run a single test file or single test case during iteration.",
+    "CMD_TEST": "Command to run the full automated test suite.",
     "CMD_LINT": "Command to run linting and formatting checks.",
     "CMD_TYPECHECK": "Command to run static type checking (omit row if not applicable).",
     "CMD_BUILD": "Command to produce a production build or package.",
-    "REPO_MAP_ROWS": "Markdown table rows mapping top-level directories to their responsibilities.",
-    "PROJECT_GUARDRAILS": "Optional project-specific constraints or conventions (remove section if none).",
+    "CANONICAL_EXAMPLE_ROWS": "Markdown table rows mapping key code patterns (e.g., API route, service, test) to 1 exemplary real file path.",
+    "KNOWN_LANDMINES": "Non-obvious environment quirks, tool limitations, ruled-out approaches, and hard project-specific constraints.",
     "ARCHITECTURE_OVERVIEW": "High-level summary of components, boundaries, and data flow.",
     "KEY_INVARIANTS": "Critical assumptions, contracts, or invariants that must not be broken."
   }

@@ -3,56 +3,55 @@
 > {{PROJECT_SUMMARY}}
 
 - **Stack:** {{TECH_STACK}}
-- **Canonical Agent Config:** This file (`AGENTS.md`) and `.agents/` are the single source of truth for all coding agents.
+- **Single Source of Truth:** This file and `.agents/` govern all coding agents. Check `.agents/handoff.md` (if present) and any local `AGENTS.md` in subdirectories you touch.
 
-## Quick Commands
+## Commands
 
 | Task | Command |
 | :--- | :--- |
 | Install | `{{CMD_INSTALL}}` |
 | Dev | `{{CMD_DEV}}` |
-| Test | `{{CMD_TEST}}` |
+| Single Test | `{{CMD_TEST_SINGLE}}` |
+| Full Test | `{{CMD_TEST}}` |
 | Lint / Format | `{{CMD_LINT}}` |
 | Typecheck | `{{CMD_TYPECHECK}}` |
 | Build | `{{CMD_BUILD}}` |
 
-## Repository Map
+## Boundaries
 
-| Path | Responsibility |
+| Policy | Scope |
 | :--- | :--- |
-{{REPO_MAP_ROWS}}
+| **Do freely** | Read code, inspect git history, run local tests/linters/builds, make focused edits within scope. |
+| **Ask first** | Add/upgrade dependencies, alter public APIs or DB schemas, rename/delete shared modules, change CI/infra, or do broad refactors. |
+| **Never do** | Commit secrets/env files, run destructive resets (`reset --hard`, `DROP`, force-push) unapproved, weaken/skip checks to pass, or guess past 2 failed bug hypotheses. |
 
-## Autonomy & Guardrails
+## Task-Tier Routing
 
-| Category | Policy |
+| Tier | Scope | Required Rigor |
+| :--- | :--- | :--- |
+| **Tier 1** | Localized fix / 1–2 files | Edit directly, run single test + lint, report concisely. No ceremony. |
+| **Tier 2** | Multi-file feature or refactor | Brief plan + assumptions upfront (`plan-and-verify`), run full relevant suite. |
+| **Tier 3** | Schema, auth, infra, architecture | Explicit user approval before editing, full suite, log ADR (`record-decision`). |
+
+## Canonical Examples (Mirror Code, Not Prose)
+
+| Pattern | Reference File |
 | :--- | :--- |
-| **Do freely** | Read files, inspect git history, run local tests/linters/builds, make focused edits within task scope. |
-| **Ask first** | Add or upgrade dependencies, change public APIs or database schemas, rename/delete shared modules, modify CI/CD or infra, or make broad cross-cutting refactors. |
-| **Never do** | Commit secrets or `.env` files, run destructive git/data resets (`reset --hard`, `DROP`, force-push) without explicit approval, disable/skip failing checks to appear green. |
+{{CANONICAL_EXAMPLE_ROWS}}
 
-### Project-Specific Rules
-{{PROJECT_GUARDRAILS}}
+## Known Landmines & Non-Obvious Rules
 
-## Working Loop & Definition of Done
-
-1. **Orient first:** Read relevant files and check existing patterns before editing.
-2. **Plan non-trivial work:** For multi-file or ambiguous tasks, state assumptions and a brief plan before changing code.
-3. **Keep diffs tight:** Solve the requested problem cleanly without unrelated formatting or drive-by refactors.
-4. **Verify with evidence:** Run the applicable test, lint, typecheck, and build commands before claiming completion.
-5. **Report clearly:** Summarize what changed, which commands ran (and their results), and any remaining risks or follow-ups.
+{{KNOWN_LANDMINES}}
 
 ## Context Routing (Load On Demand)
 
-Read these only when relevant to the current task:
-
-- **Rules (`.agents/rules/`):**
-  - [`engineering.md`](./.agents/rules/engineering.md) — Scope discipline, code quality, and dependency hygiene.
-  - [`verification.md`](./.agents/rules/verification.md) — Testing, reproduction, and completion standards.
-  - [`security.md`](./.agents/rules/security.md) — Secrets handling, input boundaries, and safe operations.
+- **Rules (`.agents/rules/`):** [`engineering.md`](./.agents/rules/engineering.md) (scope, tooling > prose) · [`verification.md`](./.agents/rules/verification.md) (evidence, 2-hypothesis stop) · [`security.md`](./.agents/rules/security.md) (secrets, boundaries)
 - **Skills (`.agents/skills/`):**
-  - [`orient-codebase`](./.agents/skills/orient-codebase/SKILL.md) — Fast cold-start orientation and updating project maps.
-  - [`plan-and-verify`](./.agents/skills/plan-and-verify/SKILL.md) — Planning and verifying non-trivial or multi-file changes.
-  - [`record-decision`](./.agents/skills/record-decision/SKILL.md) — Writing Architecture Decision Records (ADRs).
-- **Project Docs (`docs/`):**
-  - [`docs/architecture.md`](./docs/architecture.md) — System boundaries, data flow, and key invariants.
-  - [`docs/decisions/`](./docs/decisions/0000-template.md) — Recorded architectural decisions.
+  - [`orient-codebase`](./.agents/skills/orient-codebase/SKILL.md) — Fast cold-start orientation & handoff pickup.
+  - [`plan-and-verify`](./.agents/skills/plan-and-verify/SKILL.md) — Planning & verification for Tier 2/3 work.
+  - [`systematic-debug`](./.agents/skills/systematic-debug/SKILL.md) — 4-phase root-cause debugging.
+  - [`compound-and-prune`](./.agents/skills/compound-and-prune/SKILL.md) — Capture landmines, graduate rules to tooling, prune bloat.
+  - [`audit-context`](./.agents/skills/audit-context/SKILL.md) — Verify commands, links, examples, and <=100-line budget.
+  - [`session-handoff`](./.agents/skills/session-handoff/SKILL.md) — Write crisp `.agents/handoff.md` before switching sessions/tools.
+  - [`record-decision`](./.agents/skills/record-decision/SKILL.md) — Log ADRs under `docs/decisions/`.
+- **Docs:** [`docs/architecture.md`](./docs/architecture.md) · [`docs/decisions/`](./docs/decisions/0000-template.md)

@@ -2,25 +2,26 @@
 name: orient-codebase
 description: >-
   Use this skill at the start of a new session on an unfamiliar repository,
-  or after major structural changes, to rapidly map the codebase and keep
-  AGENTS.md and docs/architecture.md accurate.
+  when resuming from a handoff, or after major structural changes to map
+  the codebase rapidly with minimal token waste.
 ---
 
 # Orient Codebase
 
-Rapidly build an accurate mental model of the repository with minimal token waste.
+Build an accurate mental model quickly without dumping unnecessary files into context.
 
 ## Steps
 
-1. **Read the entry points first:**
-   - Read `AGENTS.md` and `docs/architecture.md` (if present).
-   - Check recent architectural decisions in `docs/decisions/` (titles/summaries only unless relevant).
-2. **Inspect project metadata & layout:**
-   - Read the primary manifest/config file (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, etc.) to confirm dependencies and scripts.
-   - List top-level directories (depth 2 max) instead of recursively dumping the entire tree.
-3. **Check recent momentum (if Git is initialized):**
-   - Run `git status --short` and `git log -n 10 --oneline` to see active work and conventions.
-4. **Trace the active area:**
-   - Locate the entry point and tests for the specific module relevant to the user's request before reading unrelated folders.
-5. **Keep maps accurate:**
-   - If you discover that `AGENTS.md` commands, the Repository Map, or `docs/architecture.md` are out of date, flag the drift and offer (or apply, if in scope) a targeted update.
+1. **Check for an active session handoff first:**
+   - If `.agents/handoff.md` exists, read it immediately to pick up verified facts, ruled-out hypotheses, and the exact next command.
+2. **Read high-signal entry points:**
+   - Read root `AGENTS.md` and `docs/architecture.md` (if present).
+   - Check if any subdirectory you plan to edit contains a local sharded `AGENTS.md` and read it.
+   - Scan filenames in `docs/decisions/` only if relevant to your task.
+3. **Inspect project metadata & git momentum:**
+   - Read the primary manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, etc.) to verify exact tooling and versions.
+   - If Git is initialized, run `git status --short` and `git log -n 10 --oneline`.
+4. **Jump straight to the active slice:**
+   - Open the relevant canonical example file from `AGENTS.md` and the specific source/test files for the task—avoid recursively listing the entire repository.
+5. **Flag stale context:**
+   - If `AGENTS.md` commands, canonical examples, or landmines are out of date, note the drift (or run `audit-context` if widespread).
