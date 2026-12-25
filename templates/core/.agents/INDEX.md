@@ -4,10 +4,10 @@
 
 ## Core Rules (`.agents/rules/`)
 
-- [`engineering.md`](./rules/engineering.md) — Deep modules, Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, fitness functions, and blast-radius discipline.
+- [`engineering.md`](./rules/engineering.md) — Deep modules, Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, build-vs-buy minimalism, & fitness functions.
 - [`verification.md`](./rules/verification.md) — Evidence-based completion, `Single → Affected → Full` test progression, immutable characterization tests, and 2-hypothesis stop rule.
 - [`security.md`](./rules/security.md) — OWASP ASVS 5.0 / NIST SSDF / CWE Top 25 defaults: boundary parsing, deny-by-default auth, resource bounds, and secrets hygiene.
-- [`git-workflow.md`](./rules/git-workflow.md) — Protected `main`, short-lived branches/worktrees, atomic Conventional Commits, explicit staging, and Draft PRs.
+- [`git-workflow.md`](./rules/git-workflow.md) — Protected `main`, worktrees, parallel ownership, atomic commits, zero AI co-author trailers, `.git-blame-ignore-revs`, & Draft PRs.
 - [`documentation.md`](./rules/documentation.md) — Diátaxis separation, Google Style Guide voice, cognitive ergonomics, and same-PR code-to-docs parity.
 
 ## Core On-Demand Skills (`.agents/skills/`)
@@ -15,6 +15,7 @@
 | Skill | When to Use |
 | :--- | :--- |
 | [`orient-codebase`](./skills/orient-codebase/SKILL.md) | Cold-start orientation (LSP/dep-graph first) & picking up `.agents/handoff.md`. |
+| [`spec-feature`](./skills/spec-feature/SKILL.md) | Lean 1-page requirements & Given/When/Then acceptance spec before ambiguous/Tier 3 builds. |
 | [`plan-and-verify`](./skills/plan-and-verify/SKILL.md) | Tier 2/3 planning, blast-radius check, & fresh-context Builder/Verifier review. |
 | [`safe-refactor`](./skills/safe-refactor/SKILL.md) | Legacy/brownfield refactors: characterization tests, impact map, Strangler Fig slices. |
 | [`systematic-debug`](./skills/systematic-debug/SKILL.md) | 4-phase root-cause debugging for unclear bugs or failures surviving 2 hypotheses. |

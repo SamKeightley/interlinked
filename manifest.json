@@ -25,7 +25,7 @@
       "source": "templates/core/.agents/rules/engineering.md",
       "target": ".agents/rules/engineering.md",
       "required": true,
-      "purpose": "Deep modules (Ousterhout), Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, cognitive complexity, legacy quarantine, and fitness functions."
+      "purpose": "Deep modules (Ousterhout), Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, build-vs-buy minimalism (with clean-room exception), cross-platform env hygiene, and fitness functions."
     },
     {
       "id": "rule-verification",
@@ -46,7 +46,7 @@
       "source": "templates/core/.agents/rules/git-workflow.md",
       "target": ".agents/rules/git-workflow.md",
       "required": true,
-      "purpose": "Protected main, short-lived branches and worktree isolation, atomic Conventional Commits, explicit staging, Draft PRs, and forbidden Git flags."
+      "purpose": "Protected main, worktrees, parallel agent disjoint ownership, atomic Conventional Commits, zero AI attribution trailers, .git-blame-ignore-revs, and Draft PRs."
     },
     {
       "id": "rule-documentation",
@@ -61,6 +61,13 @@
       "target": ".agents/skills/orient-codebase/SKILL.md",
       "required": true,
       "purpose": "Structural-first orientation (LSP/code-graph/workspace dep-graph) checking ephemeral handoffs, sharded AGENTS.md files, and legacy quarantine."
+    },
+    {
+      "id": "skill-spec-feature",
+      "source": "templates/core/.agents/skills/spec-feature/SKILL.md",
+      "target": ".agents/skills/spec-feature/SKILL.md",
+      "required": true,
+      "purpose": "Lean 1-page requirements and Given/When/Then acceptance spec discovery before ambiguous or Tier 3 features."
     },
     {
       "id": "skill-plan-and-verify",
