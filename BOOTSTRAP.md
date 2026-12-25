@@ -49,7 +49,7 @@ Ask **only** what you could not infer from Phase 2 (keep it to 2–5 short quest
   - *Testing / Quality:* `testing-architecture`, `architecture-health`
   - *Web / UI / Interfaces:* `ui-engineering`, `web-engineering`, `api-design`
   - *Data / Ops / Legacy:* `data-migrations`, `observability`, `devops-release`, `legacy-migration`
-  - *Systems Traits:* handles crypto/keys/wire protocols/deterministic state → `crypto-and-protocols`; real-time loops/GPU/audio DSP/embedded/drivers/FFI → `systems-and-hardware`; parsers/codecs/DSLs/analyzers/compilers/provers → `parsers-compilers-and-provers`; multi-threaded/async/backpressure/crash-safe storage → `concurrency-and-resilience`.
+  - *Systems Traits:* handles crypto/keys/wire protocols/deterministic state → `crypto-and-protocols`; sockets/P2P/RPC/transport/DoS/partitions → `networking-and-transport`; real-time loops/GPU/audio DSP/embedded/drivers/FFI → `systems-and-hardware`; parsers/codecs/DSLs/analyzers/compilers/provers → `parsers-compilers-and-provers`; multi-threaded/async/backpressure/crash-safe storage → `concurrency-and-resilience`.
 - **Git / PR & history policy:** Confirm whether to keep the default **PR-first policy** (short-lived branches, atomic Conventional Commits, Draft PRs, zero AI attribution trailers) and, for existing repos with messy history, present the risk-stratified options (Controlled History Rewrite with `git bundle` backup for solo/private repos vs. Clean Forward Epoch + `.git-blame-ignore-revs` for shared/public repos).
 - **Brownfield-specific questions (only for existing/large repos):**
   - **Legacy Quarantine:** Which directories or old patterns must agents **NOT** imitate (and what should they mirror instead)?
