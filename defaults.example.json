@@ -1,0 +1,15 @@
+{
+  "shims": [
+    "claude",
+    "cursor",
+    "copilot"
+  ],
+  "gitPolicy": "pr-first-zero-ai-trailers",
+  "shardedAgents": true,
+  "cursorIgnore": true,
+  "defaultDomains": [
+    "testing-architecture",
+    "architecture-health"
+  ],
+  "autoApplyIfNoOverwrite": false
+}

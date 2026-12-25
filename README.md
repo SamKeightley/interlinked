@@ -18,17 +18,20 @@ A pure agent-driven engineering harness that equips any repository—greenfield,
 
 **Prerequisites:** Any coding agent (Antigravity, Claude Code, Codex, Cursor, GitHub Copilot) opened inside your target repository, with read access to this repo via GitHub URL or local path.
 
-### Option A — Full Bootstrap (New or Existing Repository)
+### Option A — Full Bootstrap (One-Word Confirm)
 
 Paste this prompt into your coding agent from inside your **target repository**:
 
-> Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/interlinked` (or local path `d:\-agent-tool-boilerplate`) and bootstrap this repository. Follow the non-destructive workflow, ask me only what you cannot infer from the repo, and wait for my approval on the file plan before writing files.
+> Read `BOOTSTRAP.md` and `manifest.json` from `https://github.com/SamKeightley/interlinked` (or local path `d:\-agent-tool-boilerplate`) and bootstrap this repository. Present the pre-selected Setup Card and wait for my `yes` (or overrides) before writing files.
+
+> [!TIP]
+> **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets: `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `legacy-onboard`.
 
 ### Option B — Incremental Day-N Expansion (Already Bootstrapped)
 
 > Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to install the `systems-and-hardware` and `concurrency-and-resilience` packs into this repository.
 
-**Verify Expected Output:** Before writing any file, the agent presents a `CREATE / MERGE / SKIP` file plan tailored to your repo. After approval, confirm:
+**Verify Expected Output:** Before writing any file (unless Express Mode has zero overwrites), the agent prints a compact 5-line Setup Card + grouped file plan and waits for `yes` or overrides. After applying, confirm:
 - Root `AGENTS.md` is `< 100` lines with zero leftover `{{PLACEHOLDERS}}`.
 - `.agents/INDEX.md` lists every installed core rule, skill, language pack, and domain pack.
 - `.agents/handoff.md` is ignored in `.gitignore` and zero application source files were modified.
@@ -54,7 +57,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ## Modular Pack Catalog
 
-Install *only* the packs matching your repository's languages and orthogonal engineering traits (`manifest.json` `v11.1.0`):
+Install *only* the packs matching your repository's languages and orthogonal engineering traits (`manifest.json` `v11.2.0`):
 
 ### Language Assurance Packs (`templates/stacks/` — 5 Packs)
 - [`rust`](./templates/stacks/rust/pack.json) · [`typescript-node`](./templates/stacks/typescript-node/pack.json) · [`python`](./templates/stacks/python/pack.json) · [`go`](./templates/stacks/go/pack.json) · [`c-cpp`](./templates/stacks/c-cpp/pack.json)
@@ -88,7 +91,8 @@ Install *only* the packs matching your repository's languages and orthogonal eng
 ├── README.md                       # Quickstart, wiki map, & pack catalog
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Full bootstrap + incremental Day-N Add Pack runbook
-├── manifest.json                   # Authoritative catalog (26 core, 4 shims, 5 stacks, 14 domains)
+├── manifest.json                   # Authoritative catalog (26 core, 4 shims, 5 stacks, 14 domains, 7 presets)
+├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
 ├── assets/                         # Brand artwork (interlinked-header.jpg & interlinked-logo.jpg)
 ├── wiki/                           # 7-page Diátaxis engineering wiki + vector SVG diagrams
 └── templates/

@@ -23,7 +23,15 @@ jobs:
           root = pathlib.Path(".")
           manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
           example_pack = json.loads((root / "templates/stacks/_example-pack/pack.json").read_text(encoding="utf-8"))
-          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']})")
+          json.loads((root / "defaults.example.json").read_text(encoding="utf-8"))
+          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']}) & defaults.example.json")
+
+          domain_ids = {d["id"] for d in manifest.get("domains", [])}
+          for preset_id, preset in manifest.get("presets", {}).items():
+              unknown = [d for d in preset.get("domains", []) if d not in domain_ids]
+              if unknown:
+                  sys.exit(f"Unknown domain(s) in preset '{preset_id}': {unknown}")
+          print(f"Presets OK ({len(manifest.get('presets', {}))} presets validated)")
 
           missing = []
           for item in manifest["core"] + manifest["shims"]:

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "11.1.0",
+  "version": "11.2.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
   "description": "Universal, pure agent-driven project bootstrap kit using a Hub-and-Spoke AGENTS.md + .agents/INDEX.md architecture with Dual-Sympathy agent-legible code laws, Mechanical Sympathy, scale-invariant agent orchestration, convergent security/network/systems assurance, risk-stratified Git/PR hygiene, code-to-docs parity, 5 language packs, and 14 orthogonal domain packs.",
@@ -344,6 +344,75 @@
     }
   ],
   "domainsDirectory": "templates/domains",
+  "userDefaultsFile": "~/.interlinked.json",
+  "presets": {
+    "systems-cleanroom": {
+      "description": "Deterministic zero-dependency protocols, cryptography, codecs, and high-assurance libraries.",
+      "domains": [
+        "crypto-and-protocols",
+        "parsers-compilers-and-provers",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "distributed-node": {
+      "description": "Networked nodes, P2P meshes, consensus runtimes, and crash-safe WAL/storage daemons.",
+      "domains": [
+        "crypto-and-protocols",
+        "networking-and-transport",
+        "concurrency-and-resilience",
+        "observability",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "realtime-engine": {
+      "description": "Game engines, GPU/shader renderers, audio DSP, embedded firmware, and low-level hardware/FFI.",
+      "domains": [
+        "systems-and-hardware",
+        "concurrency-and-resilience",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "compiler-toolchain": {
+      "description": "Programming languages, compilers, DSLs, static analyzers, formatters, and formal/SMT provers.",
+      "domains": [
+        "parsers-compilers-and-provers",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "web-fullstack": {
+      "description": "Websites, web apps, design systems, and frontend/fullstack TypeScript platforms.",
+      "domains": [
+        "web-engineering",
+        "ui-engineering",
+        "api-design",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "backend-service": {
+      "description": "Production APIs, microservices, databases, containers, and cloud-deployed backends.",
+      "domains": [
+        "api-design",
+        "data-migrations",
+        "observability",
+        "devops-release",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "legacy-onboard": {
+      "description": "Existing messy or large brownfield repos adopting quality ratchets, hotspots, and Strangler Fig refactors.",
+      "domains": [
+        "legacy-migration",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    }
+  },
   "gitignoreRecommended": [
     ".agents/handoff.md"
   ],
