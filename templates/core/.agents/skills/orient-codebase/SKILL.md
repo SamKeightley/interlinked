@@ -16,6 +16,7 @@ Build an accurate mental model quickly—especially on large codebases—without
    - If `.agents/handoff.md` exists, read it immediately to pick up verified facts, ruled-out hypotheses, and the exact next command.
 2. **Read high-signal entry points:**
    - Read root `AGENTS.md` (note **Canonical Examples**, **Legacy Quarantine**, and **Known Landmines**) and `docs/architecture.md` (if present).
+   - Read `docs/decisions/TOMBSTONES.md` (if present) alongside `AGENTS.md` / `.agents/handoff.md` so ruled-out designs and failed optimizations are never repeated.
    - Check if any subdirectory/package you plan to edit contains a local sharded `AGENTS.md` and read it.
    - Scan filenames in `docs/decisions/` only if relevant to your task.
 3. **Prefer structural navigation over blind grep:**

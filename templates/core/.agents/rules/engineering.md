@@ -1,5 +1,5 @@
 ---
-description: Core software design standards covering Ousterhout deep modules, Functional Core / Imperative Shell, Rule of Three vs. knowledge-DRY, build-vs-buy minimalism (with clean-room exception), cross-platform env hygiene, and fitness functions.
+description: Core software design standards covering Ousterhout deep modules, Functional Core / Imperative Shell, proof-carrying APIs, decidable-subset bias, subtractive engineering, Rule of Three vs. knowledge-DRY, build-vs-buy minimalism, cross-platform hygiene, and fitness functions.
 ---
 
 # Engineering Standards
@@ -8,6 +8,9 @@ description: Core software design standards covering Ousterhout deep modules, Fu
 - **Functional Core, Imperative Shell:** Keep pure business rules, calculations, and state transitions side-effect-free and deterministic (trivially testable without mocks); isolate I/O, DB, HTTP, and UI in thin outer adapters.
 - **Knowledge-DRY vs. Rule of Three (AHA):** Enforce **strict single-source-of-truth DRY** for business rules, schemas, constants, and security checks. For coincidental code similarity, wait for **3 concrete instances** before abstracting—never merge unrelated paths into a flag-heavy generic helper.
 - **Make illegal states unrepresentable, cap complexity & forbid silent suppressions:** Encode invariants in types/enums where supported, separate commands from queries (CQS), and keep function **Cognitive Complexity <= 10–15**. Never silence a newly triggered complexity, structural, or dead-code lint (`#[allow(...)]`, `eslint-disable`, `# noqa`, `//nolint`) just to pass CI—extract a cohesive helper or remove the dead code instead (allow suppressions only with a brief inline justification for genuine exceptions like generated tables or CLI usage text).
+- **Proof-Carrying Internal APIs (Typestate & Capabilities):** Encode protocol/lifecycle transitions in types or typestates where supported, and require unforgeable **Capability Tokens** minted *only* inside auth/validation boundary modules so downstream internals cannot execute unauthorized or out-of-order actions.
+- **Decidable-Subset Bias on Critical Paths:** Keep security, parsing, scheduling, and consensus code in statically analyzable subsets—bounded loops, exhaustive `match`/switch arms, linear/acyclic dataflow, and non-backtracking parsers (avoid ReDoS-prone regexes and unbounded recursion).
+- **Subtractive Engineering:** Counter structural entropy by preferring net-negative-LOC solutions and retiring dead feature flags, obsolete adapters, and unused abstractions alongside feature work rather than stacking new layers on top.
 - **Build vs. Supply-Chain Minimalism (3-Zone Rule):**
   - *Build natively:* Core product IP and trivial utilities solvable in `<50–100` lines of standard library (zero `left-pad` micro-packages).
   - *Adopt audited libraries:* Commodity high-risk domains (cryptography, OAuth/OIDC, complex format/timezone/SQL/HTML parsers) unless the repo enforces a **Zero-Dependency / Clean-Room** policy—in which case never add external deps, and verify custom primitives with official external test vectors (NIST CAVP/ACVP, RFCs), differential oracles, and fuzzing.

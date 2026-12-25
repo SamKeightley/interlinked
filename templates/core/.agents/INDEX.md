@@ -1,6 +1,6 @@
 # Agent Rules & Skills Index
 
-> Load only the rules and skills relevant to your current task. Keep root `AGENTS.md` strictly under 100 lines by registering all stack packs, domain packs, and new skills here instead of inline in `AGENTS.md`.
+> Load only the rules and skills relevant to your current task. Keep root `AGENTS.md` strictly under 100 lines by registering all stack packs, domain packs, and new skills here instead of inline in `AGENTS.md`. Enforce zero-token mechanical checks in [`.agents/fitness.json`](./fitness.json) and log ruled-out experiments in [`docs/decisions/TOMBSTONES.md`](../docs/decisions/TOMBSTONES.md).
 
 ## Core Rules (`.agents/rules/`)
 
@@ -15,8 +15,9 @@
 
 | Skill | When to Use |
 | :--- | :--- |
-| [`orient-codebase`](./skills/orient-codebase/SKILL.md) | Cold-start orientation (LSP/dep-graph first) & picking up `.agents/handoff.md`. |
-| [`spec-feature`](./skills/spec-feature/SKILL.md) | Lean 1-page requirements & Given/When/Then acceptance spec before ambiguous/Tier 3 builds. |
+| [`orient-codebase`](./skills/orient-codebase/SKILL.md) | Cold-start orientation (LSP/dep-graph first), `.agents/handoff.md`, & Tombstone ledger scan. |
+| [`spec-feature`](./skills/spec-feature/SKILL.md) | Lean 1-page Given/When/Then spec & Walking-Skeleton vertical slice before ambiguous/Tier 3 builds. |
+| [`threat-model`](./skills/threat-model/SKILL.md) | Shift-left STRIDE/LINDDUN & attack-tree modeling across trust boundaries, authz, keys, & Lethal Trifecta. |
 | [`agent-orchestration`](./skills/agent-orchestration/SKILL.md) | Scale-invariant Contract-First Fan-Out/Fan-In (1 or N agents) & frontier verification patterns. |
 | [`plan-and-verify`](./skills/plan-and-verify/SKILL.md) | Tier 2/3 planning, blast-radius check, & fresh-context Builder/Verifier review. |
 | [`safe-refactor`](./skills/safe-refactor/SKILL.md) | Legacy/brownfield refactors: characterization tests, impact map, Strangler Fig slices. |
