@@ -1,7 +1,7 @@
 {
   "id": "architecture-health",
-  "name": "Architecture Health & Day-1 Quality Ratchet",
-  "description": "Enforces Ousterhout deep modules, Functional Core / Imperative Shell, Day-1 Quality Ratchet (cognitive complexity, jscpd clone detection, dead-code gates, fitness functions), and bounded architectural reviews.",
+  "name": "Architecture Health, Modularization & Day-1 Ratchet",
+  "description": "Enforces Ousterhout deep modules, Parnas/Connascence file splitting, design pattern selection, Functional Core / Imperative Shell, and Day-1 Quality Ratchets (cognitive complexity, jscpd clone detection, dead-code gates, fitness functions).",
   "files": [
     {
       "source": "templates/domains/architecture-health/rules/architecture-health.md",
@@ -10,10 +10,15 @@
     {
       "source": "templates/domains/architecture-health/skills/architecture-review/SKILL.md",
       "target": ".agents/skills/architecture-review/SKILL.md"
+    },
+    {
+      "source": "templates/domains/architecture-health/skills/design-and-modularize/SKILL.md",
+      "target": ".agents/skills/design-and-modularize/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`architecture-health.md`](./rules/architecture-health.md) — Day-1 Quality Ratchet, complexity/clone/dead-code ceilings, and deep-module design.",
-    "- Skill: [`architecture-review`](./skills/architecture-review/SKILL.md) — Objective codebase health audit (complexity, duplication, dead code, layer boundaries)."
+    "- Rule: [`architecture-health.md`](./rules/architecture-health.md) — Deep modules, Parnas file splitting, pattern selection, & Day-1 Quality Ratchets.",
+    "- Skill: [`architecture-review`](./skills/architecture-review/SKILL.md) — Objective codebase health audit (complexity, duplication, dead code, layer boundaries).",
+    "- Skill: [`design-and-modularize`](./skills/design-and-modularize/SKILL.md) — Pattern Selection Matrix & Parnas/Connascence file-splitting criteria."
   ]
 }

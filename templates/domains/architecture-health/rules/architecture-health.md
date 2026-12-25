@@ -5,6 +5,8 @@ description: Structural code health standards enforcing Ousterhout deep modules,
 # Architecture Health & Day-1 Quality Ratchet
 
 - **Deep modules & downward complexity (Ousterhout):** Every module should offer a small, intuitive interface hiding real internal complexity. Reject "classitis" (chains of shallow pass-through wrappers) and parameter-bloated catch-all helpers.
+- **Scientific file splitting (Parnas + Connascence):** Split files by distinct *design secrets* (independent change axes, trust/I/O/`unsafe` boundaries, or disjoint parallel ownership)—never by arbitrary line counts, and never when splitting forces private internals `pub` or breaks a single change vector.
+- **Right pattern for the problem shape:** Match the paradigm to the domain (ADTs/Typestate for finite states, Sans-I/O for protocols, Functional Core/Imperative Shell for apps, Data-Oriented/SoA for hot loops, Bounded Channels/Actors for concurrency, Immutable Pipelines for translators) via `design-and-modularize`.
 - **Functional Core, Imperative Shell:** Keep core domain rules pure, deterministic, and I/O-free; isolate frameworks, databases, network clients, and UI behind thin adapter boundaries.
 - **Make illegal states unrepresentable:** Use sum types/enums, newtypes, and boundary parsers so invariants are checked at compile time or ingestion—never duplicated across 10 call sites.
 - **Day-1 Quality Ratchet (One-Way Gate):** Configure automated baselines on Commit #1 (or baseline current brownfield debt) so no PR may ever regress:

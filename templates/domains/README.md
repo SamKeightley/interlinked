@@ -9,7 +9,7 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | Pack ID | Engineering Trait / Domain | Contents | Manifest |
 | :--- | :--- | :--- | :--- |
 | `testing-architecture` | Spec-First TDD & Mutation Hardening | Rule + `mutation-tdd` skill | [`testing-architecture/pack.json`](./testing-architecture/pack.json) |
-| `architecture-health` | Structural Health & Day-1 Ratchet | Rule + `architecture-review` skill | [`architecture-health/pack.json`](./architecture-health/pack.json) |
+| `architecture-health` | Structural Health, Modularization & Pattern Selection | Rule + `architecture-review`, `design-and-modularize` | [`architecture-health/pack.json`](./architecture-health/pack.json) |
 | `ui-engineering` | UI/UX, HCI, Tokens & WCAG 2.2 AA | Rule + `ui-audit` skill | [`ui-engineering/pack.json`](./ui-engineering/pack.json) |
 | `web-engineering` | Web Platform, Security Headers, Caching & SEO | Rule + `web-audit` skill | [`web-engineering/pack.json`](./web-engineering/pack.json) |
 | `api-design` | API, Protocol & CLI Contract Design | Rule | [`api-design/pack.json`](./api-design/pack.json) |
