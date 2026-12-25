@@ -11,7 +11,7 @@ You are bootstrapping or expanding a **target repository** using templates from 
   1. Read `manifest.json` (`packs` and `domains`) and each requested pack's `pack.json`.
   2. Present a brief `CREATE / MERGE / SKIP` file plan and wait for approval.
   3. Copy the pack's `files` into `.agents/rules/` and `.agents/skills/` (never overwriting custom rules silently).
-  4. Append the pack's `indexEntries` (or `./rules/<file>` links) under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`**—do **not** inflate root `AGENTS.md`.
+  4. Append the pack's `indexEntries` under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`**—do **not** inflate root `AGENTS.md`.
   5. Verify links and zero broken paths, then hand off.
 
 ---
@@ -45,8 +45,12 @@ Ask **only** what you could not infer from Phase 2 (keep it to 2–5 short quest
 - **Project summary** (only if greenfield or no README/description): 1–2 sentence description of what the project will be and its intended stack.
 - **Agent shims:** Ask which coding agents will be used so you only install needed shims from `manifest.json` (`shims`).
   - *Note:* Antigravity and Codex natively read `AGENTS.md` and `.agents/` — `GEMINI.md` is only needed if the user also uses tools that strictly require `GEMINI.md`.
-- **Language packs & opt-in domain packs:** Recommend matching language `packs` and relevant `domains` (`testing-architecture`, `architecture-health`, `ui-engineering`, `web-engineering`, `api-design`, `legacy-migration`, `data-migrations`, `observability`, `devops-release`, `crypto-protocol`, `game-engine`, `compiler-lang`) and confirm—install *only* the domains this repo genuinely uses.
-- **Git / PR policy:** Confirm whether to keep the default **PR-first policy** (short-lived branches, atomic Conventional Commits, Draft PRs, never push directly to `main`) or relax it for a solo scratch repo.
+- **Trait-based pack selection:** Recommend matching language `packs` and relevant orthogonal `domains` based on what the codebase *actually does* (not arbitrary project labels):
+  - *Testing / Quality:* `testing-architecture`, `architecture-health`
+  - *Web / UI / Interfaces:* `ui-engineering`, `web-engineering`, `api-design`
+  - *Data / Ops / Legacy:* `data-migrations`, `observability`, `devops-release`, `legacy-migration`
+  - *Systems Traits:* handles crypto/keys/wire protocols/deterministic state → `crypto-and-protocols`; real-time loops/GPU/audio DSP/embedded/drivers/FFI → `systems-and-hardware`; parsers/codecs/DSLs/analyzers/compilers/provers → `parsers-compilers-and-provers`; multi-threaded/async/backpressure/crash-safe storage → `concurrency-and-resilience`.
+- **Git / PR & history policy:** Confirm whether to keep the default **PR-first policy** (short-lived branches, atomic Conventional Commits, Draft PRs, zero AI attribution trailers) and, for existing repos with messy history, present the risk-stratified options (Controlled History Rewrite with `git bundle` backup for solo/private repos vs. Clean Forward Epoch + `.git-blame-ignore-revs` for shared/public repos).
 - **Brownfield-specific questions (only for existing/large repos):**
   - **Legacy Quarantine:** Which directories or old patterns must agents **NOT** imitate (and what should they mirror instead)?
   - **Crown Jewels / Landmines:** Which 2–3 subsystems have the highest blast radius or non-obvious environment/tool traps?
@@ -71,7 +75,7 @@ Once approved, write the planned files into the **target repository**:
 4. **Apply selected stack & domain packs** (if any):
    - Read each selected pack's `pack.json` from `manifest.json` (`packs` and `domains`).
    - Copy its `files` into `.agents/rules/` and `.agents/skills/`.
-   - Register every installed pack under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`** (using relative paths like `./rules/<file>.md` and `./skills/<name>/SKILL.md`)—never bloat root `AGENTS.md` with pack lists.
+   - Append each pack's `indexEntries` under `## Installed Stack & Domain Packs` in **`.agents/INDEX.md`**—never bloat root `AGENTS.md` with pack lists.
    - Use language pack `recommendedCommands` as reference patterns if the target repo does not yet define a single-test, affected-test, or lint/security command.
 5. **Shard complex subdirectories (large repos / monorepos):** If approved, create minimal local `AGENTS.md` files (10–25 lines) inside high-complexity subsystems/packages (e.g., `crates/core/`, `db/migrations/`, `infra/`) for local-only commands, invariants, and landmines instead of inflating the root file.
 6. **Replace all `{{PLACEHOLDERS}}`:**
