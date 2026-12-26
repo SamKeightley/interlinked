@@ -5,6 +5,7 @@
     "copilot"
   ],
   "gitPolicy": "pr-first-zero-ai-trailers",
+  "posture": "standard",
   "shardedAgents": true,
   "cursorIgnore": true,
   "defaultDomains": [

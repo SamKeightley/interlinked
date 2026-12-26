@@ -12,8 +12,12 @@ Build an accurate mental model quickly—especially on large codebases—without
 
 ## Steps
 
-1. **Check for an active session handoff first:**
+1. **Check active handoff & defensive security posture first:**
    - If `.agents/handoff.md` exists, read it immediately to pick up verified facts, ruled-out hypotheses, and the exact next command.
+   - If `.agents/interlinked.lock.json` exists, note its `posture` field (`standard`, `raised`, or `locked`):
+     - **`standard`:** Normal `AGENTS.md` Boundaries apply.
+     - **`raised`:** High-assurance mode—ask before adding dependencies, modifying auth/crypto/build/CI/persistence boundaries, or making external network calls; require a fresh-context Verifier on Tier 2+.
+     - **`locked`:** Read-only audit / untrusted PR triage mode—**zero file writes, zero commits, zero mutating shell commands, and zero outbound network calls**; inspect and report only.
 2. **Read high-signal entry points:**
    - Read root `AGENTS.md` (note **Canonical Examples**, **Legacy Quarantine**, and **Known Landmines**) and `docs/architecture.md` (if present).
    - Read `docs/decisions/TOMBSTONES.md` (if present) alongside `AGENTS.md` / `.agents/handoff.md` so ruled-out designs and failed optimizations are never repeated.

@@ -813,11 +813,20 @@ class TestInterlinked(unittest.TestCase):
         # Verify initialize
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "interlinked")
 
-        # Verify tools/list: all 6 tools with strictly read-only hints
+        # Verify tools/list: all 8 tools with strictly read-only hints
         tools = responses[1]["result"]["tools"]
         self.assertEqual(
             [t["name"] for t in tools],
-            ["list_packs", "read_rule", "read_skill", "run_check", "run_cochange", "check_update"],
+            [
+                "list_packs",
+                "read_rule",
+                "read_skill",
+                "run_check",
+                "run_cochange",
+                "check_update",
+                "context_budget",
+                "run_guard",
+            ],
         )
         for tool in tools:
             self.assertTrue(tool["annotations"]["readOnlyHint"], tool["name"])
@@ -927,6 +936,266 @@ class TestInterlinked(unittest.TestCase):
             )
             self.assertEqual(rc4, 0, out4)
             self.assertEqual(json.loads(out4)["status"], "OFFLINE")
+
+    def test_budget_measures_floor_skills_and_thresholds(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "repo"
+            target.mkdir()
+            vars_file = _write_vars(
+                Path(td) / "vars.json",
+                {
+                    "packs": ["rust"],
+                    "domains": ["testing-architecture"],
+                    "shims": ["claude", "cursor"],
+                    "emitGlobShims": True,
+                    "placeholders": _sample_placeholders(),
+                },
+            )
+            rc_apply, out_apply = _run_cli("apply", "--vars", str(vars_file), "--target", str(target))
+            self.assertEqual(rc_apply, 0, out_apply)
+
+            rc, out = _run_cli("budget", "--target", str(target), "--json")
+            self.assertEqual(rc, 0, out)
+            payload = json.loads(out)
+            self.assertGreater(payload["summary"]["alwaysLoadedFloor"]["estimatedTokens"], 0)
+            self.assertGreater(payload["summary"]["conditionalAndSharded"]["files"], 0)
+            self.assertGreater(payload["summary"]["onDemandRules"]["files"], 0)
+            self.assertGreater(payload["summary"]["onDemandSkillBodies"]["files"], 0)
+            categories = {i["category"] for i in payload["alwaysLoadedItems"]}
+            self.assertIn("root-hub", categories)
+            self.assertIn("always-shim", categories)
+            self.assertIn("skill-frontmatter-tax", categories)
+
+            # Add oversized sharded AGENTS.md (>40 lines) and verbose SKILL.md description (>300 chars)
+            sub = target / "pkg"
+            sub.mkdir()
+            (sub / "AGENTS.md").write_text("# Sub\n" + ("- rule\n" * 45), encoding="utf-8")
+            bad_skill = target / ".agents/skills/verbose-skill"
+            bad_skill.mkdir(parents=True)
+            (bad_skill / "SKILL.md").write_text(
+                f"---\nname: verbose-skill\ndescription: {'x' * 340}\n---\n# Verbose\n",
+                encoding="utf-8",
+            )
+
+            rc_strict, out_strict = _run_cli(
+                "budget", "--target", str(target), "--max-always-tokens", "50", "--strict", "--json"
+            )
+            self.assertEqual(rc_strict, 1)
+            p2 = json.loads(out_strict)
+            self.assertTrue(any("Sharded pkg/AGENTS.md" in w for w in p2["warnings"]), p2["warnings"])
+            self.assertTrue(any("Verbose SKILL.md description" in w for w in p2["warnings"]), p2["warnings"])
+            self.assertTrue(any("Always-loaded context floor" in w for w in p2["warnings"]), p2["warnings"])
+
+    def test_guard_blocks_secrets_env_main_ai_trailers_and_redacts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "guarded_repo"
+            repo.mkdir()
+
+            def git(*args: str) -> str:
+                res = subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    capture_output=True, text=True, check=True,
+                )
+                return res.stdout
+
+            git("init", "-b", "main")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test User")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+            (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-m", "chore: initial commit")
+
+            # Construct synthetic test token at runtime so test source contains no raw token literal
+            fake_aws = "AKIA" + "IOSFODNN7EXAMPLE"
+            fake_aws_real = "AKIA" + "9X8Y7Z6W5V4U3T2S"
+            fake_gh = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+            # 1. Staged on main with .env, .agents/handoff.md, and leaked secret
+            (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+            (repo / ".agents").mkdir()
+            (repo / ".agents/handoff.md").write_text("# Handoff\n", encoding="utf-8")
+            (repo / "app.py").write_text(f'AWS = "{fake_aws_real}"\nGH = "{fake_gh}"\n', encoding="utf-8")
+            git("add", "-f", ".env", ".agents/handoff.md", "app.py")
+
+            rc, out = _run_cli("guard", "--target", str(repo), "--staged", "--json")
+            self.assertEqual(rc, 1)
+            payload = json.loads(out)
+            kinds = {v["kind"] for v in payload["violations"]}
+            self.assertIn("protected-branch", kinds)
+            self.assertIn("blocked-path", kinds)
+            self.assertIn("secret:aws-access-key", kinds)
+            self.assertIn("secret:github-token", kinds)
+            # Raw secrets must never be echoed back in guard output
+            self.assertNotIn(fake_aws_real, out)
+            self.assertNotIn(fake_gh, out)
+
+            # 2. Switch to feature branch with clean file -> PASS
+            git("reset", "--hard", "HEAD")
+            git("checkout", "-b", "feat/clean")
+            (repo / "clean.py").write_text(f'EXAMPLE_KEY = "{fake_aws}"\nVALUE = 42\n', encoding="utf-8")
+            git("add", "clean.py")
+            rc_ok, out_ok = _run_cli("guard", "--target", str(repo), "--staged", "--json")
+            self.assertEqual(rc_ok, 0, out_ok)
+
+            # 3. Commit message AI attribution trailer check
+            bad_msg = Path(td) / "COMMIT_EDITMSG_BAD"
+            bad_msg.write_text("feat: add api\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n", encoding="utf-8")
+            rc_msg, out_msg = _run_cli("guard", "--target", str(repo), "--commit-msg", str(bad_msg), "--json")
+            self.assertEqual(rc_msg, 1)
+            self.assertTrue(
+                any(v["kind"] == "ai-attribution-trailer" for v in json.loads(out_msg)["violations"]),
+                out_msg,
+            )
+
+            good_msg = Path(td) / "COMMIT_EDITMSG_GOOD"
+            good_msg.write_text("feat: add api\n\nImplements bounded handler.\n", encoding="utf-8")
+            rc_gmsg, out_gmsg = _run_cli("guard", "--target", str(repo), "--commit-msg", str(good_msg), "--json")
+            self.assertEqual(rc_gmsg, 0, out_gmsg)
+
+            # 4. --scan-paths catches secret and rejects path traversal
+            (repo / "notes.log").write_text(f"token={fake_gh}\n", encoding="utf-8")
+            rc_scan, out_scan = _run_cli(
+                "guard", "--target", str(repo), "--scan-paths", "notes.log,../outside.txt", "--json"
+            )
+            self.assertEqual(rc_scan, 1)
+            scan_kinds = {v["kind"] for v in json.loads(out_scan)["violations"]}
+            self.assertIn("secret:github-token", scan_kinds)
+            self.assertIn("path-outside-target", scan_kinds)
+
+            # 5. _redact_text scrubs real secrets while keeping placeholders intact
+            redacted, count = interlinked._redact_text(f"gh={fake_gh} ex={fake_aws}")
+            self.assertEqual(count, 1)
+            self.assertIn("[REDACTED:github-token]", redacted)
+            self.assertNotIn(fake_gh, redacted)
+            self.assertIn(fake_aws, redacted)
+
+    def test_posture_tiers_locked_enforcement_and_retire_when_expiry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "repo"
+            target.mkdir()
+            vars_file = _write_vars(
+                Path(td) / "vars.json",
+                {
+                    "packs": ["rust"],
+                    "domains": ["testing-architecture"],
+                    "shims": ["claude"],
+                    "placeholders": {
+                        **_sample_placeholders(),
+                        "KNOWN_LANDMINES": (
+                            "- Old workaround [retire-when: 2020-01-01]\n"
+                            "- Future migration [retire-when: 2099-12-31]"
+                        ),
+                    },
+                },
+            )
+
+            # Apply with --posture raised
+            rc, out = _run_cli(
+                "apply", "--vars", str(vars_file), "--target", str(target), "--posture", "raised"
+            )
+            self.assertEqual(rc, 0, out)
+
+            # Check reports posture=raised and flags only the expired [retire-when: 2020-01-01]
+            rc_chk, out_chk = _run_cli("check", "--target", str(target), "--json")
+            self.assertEqual(rc_chk, 0, out_chk)
+            pchk = json.loads(out_chk)
+            self.assertEqual(pchk["stats"]["posture"], "raised")
+            self.assertEqual(pchk["stats"]["retireTags"], 2)
+            self.assertEqual(pchk["stats"]["expiredRetireTags"], 1)
+            self.assertTrue(any("[EXPIRED]" in w and "2020-01-01" in w for w in pchk["warnings"]), pchk["warnings"])
+
+            # Switch to locked posture
+            rc_p, out_p = _run_cli("posture", "--target", str(target), "--set", "locked", "--json")
+            self.assertEqual(rc_p, 0, out_p)
+            self.assertEqual(json.loads(out_p)["posture"], "locked")
+
+            # Locked posture blocks guard --staged unconditionally
+            rc_g, out_g = _run_cli("guard", "--target", str(target), "--staged", "--json")
+            self.assertEqual(rc_g, 1)
+            self.assertTrue(
+                any(v["kind"] == "posture-locked" for v in json.loads(out_g)["violations"]),
+                out_g,
+            )
+
+            # Claude hook handler blocks Edit in locked posture, blocks --no-verify, allows git status
+            c1, m1 = interlinked._handle_claude_hook(
+                target, json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {}})
+            )
+            self.assertEqual(c1, 2)
+            self.assertIn("locked", m1)
+
+            c2, _ = interlinked._handle_claude_hook(
+                target,
+                json.dumps(
+                    {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git status"}}
+                ),
+            )
+            self.assertEqual(c2, 0)
+
+            c3, _ = interlinked._handle_claude_hook(
+                target,
+                json.dumps(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "git commit --no-verify -m x"},
+                    }
+                ),
+            )
+            self.assertEqual(c3, 2)
+
+    def test_install_hooks_git_and_claude_idempotent_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "hooked_repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init"], capture_output=True, text=True, check=True)
+
+            # Seed existing custom pre-commit hook and custom .claude/settings.json
+            pre_commit = repo / ".git/hooks/pre-commit"
+            pre_commit.write_text("#!/usr/bin/env sh\necho custom-hook\n", encoding="utf-8")
+            (repo / ".claude").mkdir()
+            settings_path = repo / ".claude/settings.json"
+            settings_path.write_text(
+                json.dumps(
+                    {
+                        "permissions": {"allow": ["Read"]},
+                        "hooks": {"PreToolUse": [{"matcher": "WebFetch", "hooks": [{"type": "command", "command": "echo hi"}]}]},
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # Install twice (idempotency)
+            for _ in range(2):
+                rc, out = _run_cli("install-hooks", "--target", str(repo), "--agent", "all")
+                self.assertEqual(rc, 0, out)
+
+            pc_text = pre_commit.read_text(encoding="utf-8")
+            self.assertIn("echo custom-hook", pc_text)
+            self.assertEqual(pc_text.count(interlinked.HOOK_START), 1)
+            self.assertTrue((repo / ".git/hooks/commit-msg").is_file())
+
+            cfg = json.loads(settings_path.read_text(encoding="utf-8"))
+            self.assertEqual(cfg["permissions"], {"allow": ["Read"]})
+            self.assertEqual(len(cfg["hooks"]["PreToolUse"]), 2)
+
+            # Uninstall preserves custom hook and custom Claude settings, removes commit-msg cleanly
+            rc_un, out_un = _run_cli("install-hooks", "--target", str(repo), "--agent", "all", "--uninstall")
+            self.assertEqual(rc_un, 0, out_un)
+
+            pc_after = pre_commit.read_text(encoding="utf-8")
+            self.assertIn("echo custom-hook", pc_after)
+            self.assertNotIn(interlinked.HOOK_START, pc_after)
+            self.assertFalse((repo / ".git/hooks/commit-msg").exists())
+
+            cfg_after = json.loads(settings_path.read_text(encoding="utf-8"))
+            self.assertEqual(cfg_after["permissions"], {"allow": ["Read"]})
+            self.assertEqual(len(cfg_after["hooks"]["PreToolUse"]), 1)
+            self.assertEqual(cfg_after["hooks"]["PreToolUse"][0]["matcher"], "WebFetch")
 
 
 if __name__ == "__main__":

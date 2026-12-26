@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""interlinked CLI: deterministic apply, check, verify, cochange, validate-pack, upgrade, and read-only MCP server."""
+"""interlinked CLI: deterministic apply, check, check-update, verify, budget, guard, posture, install-hooks, cochange, validate-pack, upgrade, and read-only MCP server."""
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import urllib.error
@@ -26,17 +29,58 @@ LEDGER_REL = "docs/assurance-ledger.md"
 PACKS_HEADING = "## Installed Stack & Domain Packs"
 STEALTH_START = "# >>> interlinked stealth >>>"
 STEALTH_END = "# <<< interlinked stealth <<<"
+HOOK_START = "# >>> interlinked hook >>>"
+HOOK_END = "# <<< interlinked hook <<<"
+VALID_POSTURES = ("standard", "raised", "locked")
 PROTECTED_FILES = {"AGENTS.md", "docs/architecture.md", "docs/assurance-ledger.md"}
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z][A-Z0-9_]*\}\}")
 LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 FENCE_RE = re.compile(r"```.*?```", re.S)
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 SHA_CELL_RE = re.compile(r"`([0-9a-fA-F]{7,40})`")
+RETIRE_WHEN_RE = re.compile(r"\[retire-when\s*:\s*([^\]]+)\]", re.I)
+ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 PACK_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 INDEX_LINK_RE = re.compile(r"^\./(rules/[^)\s]+\.md|skills/[a-z][a-z0-9-]*/SKILL\.md)$")
 TARGET_RULE_RE = re.compile(r"^\.agents/rules/[^\s/]+\.md$")
 TARGET_SKILL_RE = re.compile(r"^\.agents/skills/([a-z][a-z0-9-]*)/SKILL\.md$")
 SKIP_WALK_DIRS = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", "__pycache__"}
 FITNESS_SKIP_DIRS = SKIP_WALK_DIRS | {".agents"}
+SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("private-key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
+    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")),
+    ("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("stripe-live-key", re.compile(r"\bsk_live_[0-9A-Za-z]{24,}\b")),
+    ("anthropic-key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
+    ("openai-key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
+]
+GENERIC_SECRET_RE = re.compile(
+    r"""(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|password|passwd)\b\s*[:=]\s*(['"])([^'"\r\n]{16,})\1"""
+)
+PLACEHOLDER_SECRET_MARKERS = (
+    "example",
+    "sample",
+    "placeholder",
+    "changeme",
+    "your_",
+    "your-",
+    "replace_me",
+    "dummy",
+    "fake",
+    "test_",
+    "xxxx",
+    "00000000",
+    "12345678",
+    "<",
+    "{{",
+)
+AI_TRAILER_RE = re.compile(
+    r"(?im)^(?:co-authored-by|authored-by|signed-off-by)\s*:\s*.*(?:claude|anthropic|openai|chatgpt|copilot|cursor|gemini|antigravity|devin|aider|noreply@anthropic\.com).*$|^.*generated\s+(?:with|by)\s+(?:claude|chatgpt|copilot|cursor|ai\b).*$"
+)
+BLOCKED_STAGED_NAMES = {".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
+ALLOWED_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
 PACK_ALLOWED_KEYS = {
     "$schema",
     "id",
@@ -318,7 +362,7 @@ def _merge_gitignore(target: Path, entries: list[str], newline: str, dry_run: bo
     return True
 
 
-def _git_info_exclude_path(target: Path) -> Path:
+def _git_dir(target: Path) -> Path:
     dot_git = target / ".git"
     if dot_git.is_file():
         text = dot_git.read_text(encoding="utf-8", errors="ignore").strip()
@@ -327,8 +371,12 @@ def _git_info_exclude_path(target: Path) -> Path:
             gdir = Path(raw)
             if not gdir.is_absolute():
                 gdir = (target / gdir).resolve()
-            return gdir / "info" / "exclude"
-    return dot_git / "info" / "exclude"
+            return gdir
+    return dot_git
+
+
+def _git_info_exclude_path(target: Path) -> Path:
+    return _git_dir(target) / "info" / "exclude"
 
 
 def _collect_stealth_entries(
@@ -504,6 +552,9 @@ def cmd_apply(args: argparse.Namespace) -> int:
     force = args.force or bool(cfg.get("overwriteExisting", False))
     emit_glob = args.emit_glob_shims or bool(cfg.get("emitGlobShims", False))
     stealth = getattr(args, "stealth", False) or bool(cfg.get("stealth", False))
+    posture = (getattr(args, "posture", None) or cfg.get("posture") or "standard").strip().lower()
+    if posture not in VALID_POSTURES:
+        raise SystemExit(f"Error: invalid posture '{posture}' (expected one of {', '.join(VALID_POSTURES)})")
 
     preset_name = cfg.get("preset") or None
     preset_domains: list[str] = []
@@ -586,6 +637,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         "interlinkedCommit": _git_head(kit_root),
         "upstreamRepo": manifest.get("upstreamRepo", DEFAULT_UPSTREAM_REPO),
         "upstreamManifestUrl": manifest.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL),
+        "posture": posture,
         "preset": preset_name,
         "packs": packs,
         "domains": domains,
@@ -778,6 +830,47 @@ def _evaluate_check(
         errors.append("Missing .agents/INDEX.md while rules/skills exist")
 
     warnings = _check_ledger_staleness(target)
+
+    # Check [retire-when: ...] metabolism tags across repo governance files (excluding skill manuals & inline code examples).
+    today = datetime.date.today()
+    retire_tags = 0
+    expired_retire_tags = 0
+    retire_scope = sorted(sharded) + rule_files + doc_files
+    for mf in retire_scope:
+        src_rel = mf.relative_to(target).as_posix()
+        text = FENCE_RE.sub("", mf.read_text(encoding="utf-8", errors="ignore"))
+        for idx, line in enumerate(text.splitlines(), start=1):
+            active_line = INLINE_CODE_RE.sub("", line)
+            for m in RETIRE_WHEN_RE.finditer(active_line):
+                cond = m.group(1).strip()
+                retire_tags += 1
+                dm = ISO_DATE_RE.search(cond)
+                if dm:
+                    try:
+                        due = datetime.date.fromisoformat(dm.group(1))
+                        if due <= today:
+                            expired_retire_tags += 1
+                            warnings.append(
+                                f"[EXPIRED] {src_rel}:{idx}: [retire-when: {cond}] reached retirement date ({due.isoformat()})"
+                            )
+                    except ValueError:
+                        pass
+
+    posture = "standard"
+    lock_file = target / LOCK_REL
+    if lock_file.is_file():
+        try:
+            lock_data = json.loads(lock_file.read_text(encoding="utf-8"))
+            raw_posture = lock_data.get("posture", "standard")
+            if raw_posture not in VALID_POSTURES:
+                errors.append(
+                    f"Invalid posture '{raw_posture}' in {LOCK_REL} (expected one of {', '.join(VALID_POSTURES)})"
+                )
+            else:
+                posture = raw_posture
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f"Invalid JSON in {LOCK_REL}: {exc}")
+
     ok = not errors and (not strict_ledger or not warnings)
     return {
         "ok": ok,
@@ -790,6 +883,9 @@ def _evaluate_check(
             "skills": len(skill_files),
             "shims": len(shims),
             "checkedMarkdownFiles": len(link_scope),
+            "posture": posture,
+            "retireTags": retire_tags,
+            "expiredRetireTags": expired_retire_tags,
         },
     }
 
@@ -1481,6 +1577,39 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
             },
             "annotations": ro_hints,
         },
+        {
+            "name": "context_budget",
+            "description": "Measure always-loaded vs. on-demand lines, bytes, and estimated tokens across AGENTS.md, shims, skills frontmatter, and rules.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "maxAlwaysTokens": {"type": "integer", "description": "Warning threshold for always-loaded floor tokens (default 2500)."},
+                    "maxSkillDescChars": {"type": "integer", "description": "Warning threshold for SKILL.md description length (default 300)."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "run_guard",
+            "description": "Run read-only secret, blocked-file, stealth-leak, and posture hygiene scan on staged git changes or explicit paths.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "staged": {"type": "boolean", "description": "Scan git staged changes (default true if scanPaths omitted)."},
+                    "scanPaths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional repo-relative file paths to scan for leaked secrets.",
+                    },
+                    "allowMain": {"type": "boolean", "description": "Allow commits on main/master during check."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
     ]
 
 
@@ -1566,6 +1695,28 @@ def _mcp_call_tool(
             upstream_url=arguments.get("upstreamUrl"),
             kit_root=kit_root if not arguments.get("upstreamUrl") else None,
             timeout=float(arguments.get("timeout", 3.0)),
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "context_budget":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        payload = _evaluate_budget(
+            tgt,
+            max_always_tokens=int(arguments.get("maxAlwaysTokens", 2500)),
+            max_skill_desc_chars=int(arguments.get("maxSkillDescChars", 300)),
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "run_guard":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        raw_paths = arguments.get("scanPaths")
+        scan_paths = [str(p) for p in raw_paths] if isinstance(raw_paths, list) else None
+        staged = bool(arguments.get("staged", scan_paths is None))
+        payload = _evaluate_guard(
+            tgt,
+            staged=staged,
+            scan_paths=scan_paths,
+            allow_main=bool(arguments.get("allowMain", False)),
         )
         return ok_result(json.dumps(payload, indent=2))
 
@@ -1766,6 +1917,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             "upstreamManifestUrl": manifest.get(
                 "upstreamManifestUrl", lock.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL)
             ),
+            "posture": lock.get("posture", "standard"),
             "managedFiles": dict(sorted(managed.items())),
         }
     )
@@ -1931,11 +2083,730 @@ def cmd_check_update(args: argparse.Namespace) -> int:
     return 0
 
 
+def _estimate_tokens(byte_count: int) -> int:
+    return math.ceil(byte_count / 4) if byte_count > 0 else 0
+
+
+def _shannon_entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    freq: dict[str, int] = {}
+    for ch in s:
+        freq[ch] = freq.get(ch, 0) + 1
+    n = len(s)
+    return -sum((c / n) * math.log2(c / n) for c in freq.values())
+
+
+def _is_placeholder_secret(val: str) -> bool:
+    low = val.lower()
+    if any(m in low for m in PLACEHOLDER_SECRET_MARKERS):
+        return True
+    if len(set(low)) <= 4:
+        return True
+    return False
+
+
+def _mask_secret(raw: str) -> str:
+    if len(raw) <= 10:
+        return "[REDACTED]"
+    return f"{raw[:4]}...{raw[-4:]}"
+
+
+def _scan_text_for_secrets(text: str) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        for kind, pat in SECRET_PATTERNS:
+            for m in pat.finditer(line):
+                val = m.group(0)
+                if not _is_placeholder_secret(val):
+                    findings.append(
+                        {"kind": kind, "line": idx, "preview": _mask_secret(val)}
+                    )
+        for m in GENERIC_SECRET_RE.finditer(line):
+            val = m.group(2)
+            if not _is_placeholder_secret(val) and _shannon_entropy(val) >= 3.8:
+                findings.append(
+                    {"kind": "high-entropy-secret", "line": idx, "preview": _mask_secret(val)}
+                )
+    return findings
+
+
+def _redact_text(text: str) -> tuple[str, int]:
+    count = 0
+    out = text
+    for kind, pat in SECRET_PATTERNS:
+        def _repl(m: re.Match[str], k: str = kind) -> str:
+            nonlocal count
+            if _is_placeholder_secret(m.group(0)):
+                return m.group(0)
+            count += 1
+            return f"[REDACTED:{k}]"
+        out = pat.sub(_repl, out)
+
+    def _repl_generic(m: re.Match[str]) -> str:
+        nonlocal count
+        val = m.group(2)
+        if _is_placeholder_secret(val) or _shannon_entropy(val) < 3.8:
+            return m.group(0)
+        count += 1
+        quote = m.group(1)
+        prefix = m.group(0)[: m.start(2) - m.start(0)]
+        return f"{prefix}[REDACTED:secret]{quote}"
+
+    out = GENERIC_SECRET_RE.sub(_repl_generic, out)
+    return out, count
+
+
+def _load_posture(target: Path) -> str:
+    lock_path = target / LOCK_REL
+    if not lock_path.is_file():
+        return "standard"
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+        val = str(data.get("posture", "standard")).strip().lower()
+        return val if val in VALID_POSTURES else "standard"
+    except (OSError, json.JSONDecodeError):
+        return "standard"
+
+
+def _read_stealth_entries(target: Path) -> list[str]:
+    excl = _git_info_exclude_path(target)
+    if not excl.is_file():
+        return []
+    text = excl.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")
+    m = re.search(
+        rf"^{re.escape(STEALTH_START)}\n(.*?)^{re.escape(STEALTH_END)}$",
+        text,
+        re.M | re.S,
+    )
+    if not m:
+        return []
+    return [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
+def _evaluate_budget(
+    target: Path,
+    max_always_tokens: int = 2500,
+    max_skill_desc_chars: int = 300,
+    max_sharded_lines: int = 40,
+) -> dict[str, Any]:
+    target = target.resolve()
+    warnings: list[str] = []
+
+    def measure_file(path: Path) -> dict[str, Any]:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8", errors="ignore")
+        lines = len(text.splitlines())
+        b = len(raw)
+        return {
+            "path": _posix(path.relative_to(target)),
+            "lines": lines,
+            "bytes": b,
+            "estimatedTokens": _estimate_tokens(b),
+        }
+
+    always_items: list[dict[str, Any]] = []
+    conditional_items: list[dict[str, Any]] = []
+    on_demand_rules: list[dict[str, Any]] = []
+    on_demand_skills: list[dict[str, Any]] = []
+
+    agents_root = target / "AGENTS.md"
+    if agents_root.is_file():
+        always_items.append({**measure_file(agents_root), "category": "root-hub"})
+
+    always_shim_candidates = [
+        target / "CLAUDE.md",
+        target / "GEMINI.md",
+        target / "CONVENTIONS.md",
+        target / ".clinerules",
+        target / ".windsurfrules",
+        target / ".github/copilot-instructions.md",
+    ]
+    for sp in always_shim_candidates:
+        if sp.is_file():
+            always_items.append({**measure_file(sp), "category": "always-shim"})
+
+    if (target / ".cursor/rules").is_dir():
+        for mdc in sorted((target / ".cursor/rules").glob("*.mdc")):
+            fm = _parse_frontmatter(mdc.read_text(encoding="utf-8", errors="ignore")) or {}
+            is_always = fm.get("alwaysApply", "").lower() == "true"
+            rec = measure_file(mdc)
+            if is_always:
+                always_items.append({**rec, "category": "always-shim"})
+            else:
+                conditional_items.append({**rec, "category": "glob-shim"})
+
+    if (target / ".windsurf/rules").is_dir():
+        for wf in sorted((target / ".windsurf/rules").glob("*.md")):
+            always_items.append({**measure_file(wf), "category": "always-shim"})
+
+    for cond_dir, pat in (
+        (target / ".claude/rules", "*.md"),
+        (target / ".github/instructions", "*.instructions.md"),
+    ):
+        if cond_dir.is_dir():
+            for cf in sorted(cond_dir.glob(pat)):
+                conditional_items.append({**measure_file(cf), "category": "glob-shim"})
+
+    for root, dirs, files in os.walk(target):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_WALK_DIRS)
+        if "AGENTS.md" in files:
+            p = Path(root) / "AGENTS.md"
+            if p.resolve() != agents_root.resolve():
+                rec = {**measure_file(p), "category": "sharded-agents"}
+                conditional_items.append(rec)
+                if rec["lines"] > max_sharded_lines:
+                    warnings.append(
+                        f"Sharded {rec['path']} has {rec['lines']} lines (recommended <= {max_sharded_lines})"
+                    )
+
+    idx_path = target / INDEX_REL
+    if idx_path.is_file():
+        on_demand_rules.append({**measure_file(idx_path), "category": "index"})
+    if (target / ".agents/rules").is_dir():
+        for rf in sorted((target / ".agents/rules").glob("*.md")):
+            on_demand_rules.append({**measure_file(rf), "category": "rule"})
+
+    skill_meta_bytes = 0
+    skill_meta_count = 0
+    if (target / ".agents/skills").is_dir():
+        for sf in sorted((target / ".agents/skills").glob("*/SKILL.md")):
+            text = sf.read_text(encoding="utf-8", errors="ignore")
+            fm = _parse_frontmatter(text) or {}
+            sname = fm.get("name", sf.parent.name)
+            sdesc = fm.get("description", "")
+            meta_bytes = len(f"{sname}: {sdesc}\n".encode("utf-8"))
+            skill_meta_bytes += meta_bytes
+            skill_meta_count += 1
+            if len(sdesc) > max_skill_desc_chars:
+                warnings.append(
+                    f"Verbose SKILL.md description ({len(sdesc)} chars > {max_skill_desc_chars}): "
+                    f"{_posix(sf.relative_to(target))}"
+                )
+            on_demand_skills.append(
+                {**measure_file(sf), "category": "skill", "descriptionChars": len(sdesc)}
+            )
+
+    if skill_meta_count > 0:
+        always_items.append(
+            {
+                "path": f".agents/skills/*/SKILL.md (frontmatter x{skill_meta_count})",
+                "lines": skill_meta_count,
+                "bytes": skill_meta_bytes,
+                "estimatedTokens": _estimate_tokens(skill_meta_bytes),
+                "category": "skill-frontmatter-tax",
+            }
+        )
+
+    def summarize(items: list[dict[str, Any]]) -> dict[str, int]:
+        total_bytes = sum(i["bytes"] for i in items)
+        return {
+            "files": len(items),
+            "lines": sum(i["lines"] for i in items),
+            "bytes": total_bytes,
+            "estimatedTokens": _estimate_tokens(total_bytes),
+        }
+
+    always_sum = summarize(always_items)
+    cond_sum = summarize(conditional_items)
+    rules_sum = summarize(on_demand_rules)
+    skills_sum = summarize(on_demand_skills)
+
+    if always_sum["estimatedTokens"] > max_always_tokens:
+        warnings.append(
+            f"Always-loaded context floor is ~{always_sum['estimatedTokens']} tokens "
+            f"(budget <= {max_always_tokens})"
+        )
+
+    all_files = sorted(
+        [i for i in always_items + conditional_items + on_demand_rules + on_demand_skills],
+        key=lambda x: (-x["bytes"], x["path"]),
+    )
+    return {
+        "ok": not warnings,
+        "target": str(target),
+        "thresholds": {
+            "maxAlwaysTokens": max_always_tokens,
+            "maxSkillDescChars": max_skill_desc_chars,
+            "maxShardedLines": max_sharded_lines,
+        },
+        "summary": {
+            "alwaysLoadedFloor": always_sum,
+            "conditionalAndSharded": cond_sum,
+            "onDemandRules": rules_sum,
+            "onDemandSkillBodies": skills_sum,
+        },
+        "alwaysLoadedItems": always_items,
+        "topOffenders": all_files[:5],
+        "warnings": warnings,
+    }
+
+
+def cmd_budget(args: argparse.Namespace) -> int:
+    payload = _evaluate_budget(
+        Path(args.target),
+        max_always_tokens=args.max_always_tokens,
+        max_skill_desc_chars=args.max_skill_desc_chars,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        s = payload["summary"]
+        print(
+            f"interlinked budget: always_floor=~{s['alwaysLoadedFloor']['estimatedTokens']} tok "
+            f"({s['alwaysLoadedFloor']['bytes']}B), "
+            f"conditional=~{s['conditionalAndSharded']['estimatedTokens']} tok, "
+            f"rules=~{s['onDemandRules']['estimatedTokens']} tok, "
+            f"skills=~{s['onDemandSkillBodies']['estimatedTokens']} tok"
+        )
+        for item in payload["alwaysLoadedItems"]:
+            print(f"  [FLOOR] {item['path']}: ~{item['estimatedTokens']} tok ({item['bytes']}B)")
+        for w in payload["warnings"]:
+            print(f"  [WARN] {w}")
+    if args.strict and payload["warnings"]:
+        return 1
+    return 0
+
+
+def _is_blocked_staged_path(rel_posix: str, stealth_entries: list[str]) -> str | None:
+    rel = _posix(rel_posix)
+    name = Path(rel).name
+    low = name.lower()
+    if low in BLOCKED_STAGED_NAMES:
+        return f"sensitive file '{rel}'"
+    if low.startswith(".env.") and not any(low.endswith(suf) for suf in ALLOWED_ENV_SUFFIXES):
+        return f"secret env file '{rel}'"
+    if low.endswith((".pem", ".key", ".p12", ".pfx")):
+        return f"private key material '{rel}'"
+    if rel == ".agents/handoff.md":
+        return "ephemeral handoff '.agents/handoff.md' must remain gitignored"
+    for entry in stealth_entries:
+        e = _posix(entry)
+        if e.endswith("/"):
+            if rel.startswith(e):
+                return f"stealth-excluded path '{rel}' (Mode 4)"
+        elif rel == e or _glob_match(rel, e):
+            return f"stealth-excluded path '{rel}' (Mode 4)"
+    return None
+
+
+def _evaluate_guard(
+    target: Path,
+    staged: bool = True,
+    commit_msg: Path | None = None,
+    scan_paths: list[str] | None = None,
+    allow_main: bool = False,
+    allow_ai_trailers: bool = False,
+) -> dict[str, Any]:
+    target = target.resolve()
+    posture = _load_posture(target)
+    violations: list[dict[str, Any]] = []
+    scanned_files = 0
+
+    if posture == "locked" and (staged or commit_msg is not None):
+        violations.append(
+            {
+                "kind": "posture-locked",
+                "file": LOCK_REL,
+                "message": "Security posture is 'locked' (read-only audit mode); commits and mutations are blocked.",
+            }
+        )
+
+    if staged:
+        chk = _git(target, "rev-parse", "--is-inside-work-tree")
+        if chk and chk.returncode == 0:
+            br = _git(target, "symbolic-ref", "--short", "HEAD")
+            branch = br.stdout.strip() if (br and br.returncode == 0) else ""
+            env_allow = os.environ.get("INTERLINKED_ALLOW_MAIN") == "1"
+            if branch in ("main", "master") and not allow_main and not env_allow:
+                violations.append(
+                    {
+                        "kind": "protected-branch",
+                        "file": ".git/HEAD",
+                        "message": f"Direct commit on protected branch '{branch}' blocked (use a feature branch or --allow-main).",
+                    }
+                )
+            stealth_entries = _read_stealth_entries(target)
+            diff_res = _git(target, "diff", "--cached", "--name-only", "--diff-filter=ACMR")
+            staged_files = (
+                [_posix(ln.strip()) for ln in diff_res.stdout.splitlines() if ln.strip()]
+                if (diff_res and diff_res.returncode == 0)
+                else []
+            )
+            for rel in staged_files:
+                scanned_files += 1
+                reason = _is_blocked_staged_path(rel, stealth_entries)
+                if reason:
+                    violations.append(
+                        {
+                            "kind": "blocked-path",
+                            "file": rel,
+                            "message": f"Blocked staged file: {reason}",
+                        }
+                    )
+                show_res = _git(target, "show", f":{rel}")
+                if not show_res or show_res.returncode != 0:
+                    continue
+                content = show_res.stdout
+                if "\x00" in content[:8192]:
+                    continue
+                for hit in _scan_text_for_secrets(content):
+                    violations.append(
+                        {
+                            "kind": f"secret:{hit['kind']}",
+                            "file": rel,
+                            "line": hit["line"],
+                            "message": f"Possible {hit['kind']} in staged {rel}:{hit['line']} ({hit['preview']})",
+                        }
+                    )
+
+    if commit_msg is not None:
+        if not commit_msg.is_file():
+            violations.append(
+                {
+                    "kind": "commit-msg-missing",
+                    "file": str(commit_msg),
+                    "message": f"Commit message file not found: {commit_msg}",
+                }
+            )
+        else:
+            raw_msg = commit_msg.read_text(encoding="utf-8", errors="ignore")
+            active_lines = [ln for ln in raw_msg.splitlines() if not ln.lstrip().startswith("#")]
+            cleaned = "\n".join(active_lines).strip()
+            if not cleaned:
+                violations.append(
+                    {
+                        "kind": "empty-commit-msg",
+                        "file": str(commit_msg),
+                        "message": "Commit message is empty.",
+                    }
+                )
+            if not allow_ai_trailers:
+                for idx, ln in enumerate(active_lines, start=1):
+                    if AI_TRAILER_RE.search(ln):
+                        violations.append(
+                            {
+                                "kind": "ai-attribution-trailer",
+                                "file": str(commit_msg),
+                                "line": idx,
+                                "message": f"Forbidden AI attribution trailer on line {idx} (override with --allow-ai-trailers).",
+                            }
+                        )
+            for hit in _scan_text_for_secrets(cleaned):
+                violations.append(
+                    {
+                        "kind": f"secret:{hit['kind']}",
+                        "file": str(commit_msg),
+                        "line": hit["line"],
+                        "message": f"Possible {hit['kind']} in commit message ({hit['preview']})",
+                    }
+                )
+
+    if scan_paths:
+        for raw_p in scan_paths:
+            p = (target / raw_p).resolve() if not Path(raw_p).is_absolute() else Path(raw_p).resolve()
+            try:
+                rel = _posix(p.relative_to(target))
+            except ValueError:
+                violations.append(
+                    {
+                        "kind": "path-outside-target",
+                        "file": raw_p,
+                        "message": f"Scan path escapes target directory: {raw_p}",
+                    }
+                )
+                continue
+            if not p.is_file():
+                continue
+            scanned_files += 1
+            raw_bytes = p.read_bytes()
+            if b"\x00" in raw_bytes[:8192]:
+                continue
+            for hit in _scan_text_for_secrets(raw_bytes.decode("utf-8", errors="ignore")):
+                violations.append(
+                    {
+                        "kind": f"secret:{hit['kind']}",
+                        "file": rel,
+                        "line": hit["line"],
+                        "message": f"Possible {hit['kind']} in {rel}:{hit['line']} ({hit['preview']})",
+                    }
+                )
+
+    return {
+        "ok": not violations,
+        "target": str(target),
+        "posture": posture,
+        "scannedFiles": scanned_files,
+        "violations": violations,
+    }
+
+
+MUTATING_CLAUDE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+DANGEROUS_GIT_RE = re.compile(
+    r"(?i)\bgit\b.*\s(?:--no-verify|-n\b.*commit|push\b.*(?:--force|-f)\b.*\b(?:main|master)\b)"
+)
+GIT_COMMIT_CMD_RE = re.compile(r"(?i)\bgit\s+(?:-C\s+\S+\s+)?commit\b")
+
+
+def _handle_claude_hook(target: Path, stdin_text: str) -> tuple[int, str]:
+    """Process a Claude Code PreToolUse/PostToolUse JSON hook payload from stdin.
+
+    Returns (exit_code, message). Exit code 2 blocks the tool call in Claude Code.
+    """
+    try:
+        event = json.loads(stdin_text) if stdin_text.strip() else {}
+    except json.JSONDecodeError:
+        return 0, ""
+    if not isinstance(event, dict):
+        return 0, ""
+
+    posture = _load_posture(target)
+    tool_name = str(event.get("tool_name", "") or "")
+    tool_input = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
+    hook_event = str(event.get("hook_event_name", "PreToolUse") or "PreToolUse")
+
+    if hook_event == "PreToolUse":
+        if posture == "locked" and tool_name in MUTATING_CLAUDE_TOOLS:
+            return (
+                2,
+                f"[interlinked:locked] Blocked {tool_name}: repository posture is 'locked' (read-only audit mode).",
+            )
+        if tool_name == "Bash":
+            cmd = str(tool_input.get("command", "") or "")
+            if DANGEROUS_GIT_RE.search(cmd):
+                return (
+                    2,
+                    "[interlinked:guard] Blocked dangerous git flag (--no-verify or force-push to main/master).",
+                )
+            if posture == "locked" and GIT_COMMIT_CMD_RE.search(cmd):
+                return (
+                    2,
+                    "[interlinked:locked] Blocked git commit: repository posture is 'locked' (read-only audit mode).",
+                )
+            if GIT_COMMIT_CMD_RE.search(cmd):
+                res = _evaluate_guard(target, staged=True)
+                if not res["ok"]:
+                    msgs = "; ".join(v["message"] for v in res["violations"])
+                    return 2, f"[interlinked:guard] Blocked git commit: {msgs}"
+    return 0, ""
+
+
+def cmd_guard(args: argparse.Namespace) -> int:
+    if args.redact_stdin:
+        text = sys.stdin.read()
+        sanitized, _ = _redact_text(text)
+        sys.stdout.write(sanitized)
+        return 0
+
+    if args.claude_hook:
+        code, msg = _handle_claude_hook(Path(args.target).resolve(), sys.stdin.read())
+        if msg:
+            print(msg, file=sys.stderr if code != 0 else sys.stdout)
+        return code
+
+    scan_paths = [p.strip() for p in args.scan_paths.split(",") if p.strip()] if args.scan_paths else None
+    commit_msg = Path(args.commit_msg) if args.commit_msg else None
+    staged = bool(args.staged) or (commit_msg is None and scan_paths is None)
+    payload = _evaluate_guard(
+        Path(args.target),
+        staged=staged,
+        commit_msg=commit_msg,
+        scan_paths=scan_paths,
+        allow_main=args.allow_main,
+        allow_ai_trailers=args.allow_ai_trailers,
+    )
+    ok = bool(payload["ok"])
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        for v in payload["violations"]:
+            print(f"[GUARD:{v['kind']}] {v['message']}")
+        print(
+            f"interlinked guard {'PASS' if ok else 'FAIL'} "
+            f"(posture={payload['posture']}, scanned={payload['scannedFiles']}, violations={len(payload['violations'])})"
+        )
+    return 0 if ok else 1
+
+
+def cmd_posture(args: argparse.Namespace) -> int:
+    target = Path(args.target).resolve()
+    lock_path = target / LOCK_REL
+    if args.set_posture:
+        new_p = args.set_posture.strip().lower()
+        if new_p not in VALID_POSTURES:
+            raise SystemExit(f"Error: invalid posture '{new_p}' (expected one of {', '.join(VALID_POSTURES)})")
+        if not lock_path.is_file():
+            raise SystemExit(f"Error: lockfile not found at {lock_path}; run apply first.")
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        prev = lock.get("posture", "standard")
+        lock["posture"] = new_p
+        _write_text(lock_path, json.dumps(lock, indent=2) + "\n", _detect_newline(target), dry_run=False)
+        payload = {"ok": True, "target": str(target), "previous": prev, "posture": new_p}
+    else:
+        cur = _load_posture(target)
+        payload = {"ok": True, "target": str(target), "posture": cur}
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        if "previous" in payload:
+            print(f"interlinked posture: {payload['previous']} -> {payload['posture']}")
+        else:
+            print(f"interlinked posture: {payload['posture']}")
+    return 0
+
+
+def _merge_hook_block(existing: str, block: str | None) -> str:
+    norm = existing.replace("\r\n", "\n").replace("\r", "\n")
+    block_re = re.compile(
+        rf"\n?^{re.escape(HOOK_START)}\n.*?^{re.escape(HOOK_END)}\n?",
+        re.M | re.S,
+    )
+    cleaned = block_re.sub("\n", norm)
+    if block is None:
+        return cleaned.strip("\n") + "\n" if cleaned.strip() else ""
+    base = cleaned.rstrip("\n")
+    if not base:
+        base = "#!/usr/bin/env sh"
+    return f"{base}\n\n{HOOK_START}\n{block.rstrip()}\n{HOOK_END}\n"
+
+
+def _install_git_hooks(target: Path, script_path: Path, dry_run: bool, uninstall: bool) -> list[str]:
+    gdir = _git_dir(target)
+    if not gdir.is_dir():
+        raise SystemExit(f"Error: git directory not found at {gdir}")
+    hooks_dir = gdir / "hooks"
+    script_posix = script_path.resolve().as_posix()
+    actions: list[str] = []
+
+    hook_specs = {
+        "pre-commit": (
+            f'INTERLINKED_SCRIPT="{script_posix}"\n'
+            'if [ -f "$INTERLINKED_SCRIPT" ]; then\n'
+            '  if command -v python3 >/dev/null 2>&1; then\n'
+            '    python3 "$INTERLINKED_SCRIPT" guard --target . --staged || exit 1\n'
+            '  elif command -v python >/dev/null 2>&1; then\n'
+            '    python "$INTERLINKED_SCRIPT" guard --target . --staged || exit 1\n'
+            '  fi\n'
+            'fi'
+        ),
+        "commit-msg": (
+            f'INTERLINKED_SCRIPT="{script_posix}"\n'
+            'if [ -f "$INTERLINKED_SCRIPT" ]; then\n'
+            '  if command -v python3 >/dev/null 2>&1; then\n'
+            '    python3 "$INTERLINKED_SCRIPT" guard --target . --commit-msg "$1" || exit 1\n'
+            '  elif command -v python >/dev/null 2>&1; then\n'
+            '    python "$INTERLINKED_SCRIPT" guard --target . --commit-msg "$1" || exit 1\n'
+            '  fi\n'
+            'fi'
+        ),
+    }
+
+    for hname, body in hook_specs.items():
+        hpath = hooks_dir / hname
+        existing = hpath.read_text(encoding="utf-8", errors="ignore") if hpath.is_file() else ""
+        updated = _merge_hook_block(existing, None if uninstall else body)
+        if uninstall:
+            if not hpath.is_file():
+                continue
+            if updated.strip() in ("", "#!/usr/bin/env sh"):
+                if not dry_run:
+                    hpath.unlink()
+                actions.append(f"{'WOULD REMOVE' if dry_run else 'REMOVE'}: {hpath}")
+            else:
+                _write_text(hpath, updated, "\n", dry_run)
+                actions.append(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: {hpath}")
+        else:
+            _write_text(hpath, updated, "\n", dry_run)
+            if not dry_run:
+                try:
+                    mode = hpath.stat().st_mode
+                    hpath.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                except OSError:
+                    pass
+            actions.append(f"{'WOULD INSTALL' if dry_run else 'INSTALL'}: {hpath}")
+    return actions
+
+
+def _install_claude_hooks(target: Path, script_path: Path, dry_run: bool, uninstall: bool) -> list[str]:
+    settings_path = target / ".claude" / "settings.json"
+    data: dict[str, Any] = {}
+    if settings_path.is_file():
+        try:
+            loaded = json.loads(settings_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"Error: invalid JSON in {settings_path}: {exc}")
+
+    script_posix = script_path.resolve().as_posix()
+    marker = "interlinked-managed-hook"
+    hooks_obj = data.setdefault("hooks", {})
+    if not isinstance(hooks_obj, dict):
+        raise SystemExit(f"Error: 'hooks' in {settings_path} must be a JSON object")
+
+    pre_list = hooks_obj.get("PreToolUse", [])
+    if not isinstance(pre_list, list):
+        pre_list = []
+
+    def is_managed(entry: Any) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        if entry.get("_managedBy") == marker:
+            return True
+        for h in entry.get("hooks", []):
+            if isinstance(h, dict) and "interlinked.py" in str(h.get("command", "")) and "guard" in str(h.get("command", "")):
+                return True
+        return False
+
+    cleaned = [e for e in pre_list if not is_managed(e)]
+    if not uninstall:
+        cleaned.append(
+            {
+                "_managedBy": marker,
+                "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": f'python "{script_posix}" guard --target . --claude-hook',
+                    }
+                ],
+            }
+        )
+
+    if cleaned:
+        hooks_obj["PreToolUse"] = cleaned
+    else:
+        hooks_obj.pop("PreToolUse", None)
+    if not hooks_obj:
+        data.pop("hooks", None)
+
+    _write_text(settings_path, json.dumps(data, indent=2) + "\n", _detect_newline(target), dry_run)
+    verb = "UNINSTALL" if uninstall else "INSTALL"
+    return [f"{'WOULD ' + verb if dry_run else verb}: {_posix(settings_path.relative_to(target))}"]
+
+
+def cmd_install_hooks(args: argparse.Namespace) -> int:
+    target = Path(args.target).resolve()
+    script_path = Path(args.kit_root).resolve() / "interlinked.py"
+    if not script_path.is_file():
+        script_path = Path(__file__).resolve()
+    agents = ["git", "claude"] if args.agent == "all" else [args.agent]
+    actions: list[str] = []
+    if "git" in agents:
+        actions.extend(_install_git_hooks(target, script_path, args.dry_run, args.uninstall))
+    if "claude" in agents:
+        actions.extend(_install_claude_hooks(target, script_path, args.dry_run, args.uninstall))
+    for act in actions:
+        print(act)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     default_kit = str(Path(__file__).resolve().parent)
     p = argparse.ArgumentParser(
         prog="interlinked",
-        description="interlinked bootstrap, check, verify, cochange, validate-pack, upgrade, and read-only MCP CLI",
+        description="interlinked bootstrap, check, check-update, verify, budget, guard, posture, install-hooks, cochange, validate-pack, upgrade, and read-only MCP CLI",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -1944,6 +2815,7 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("--target", required=True)
     pa.add_argument("--kit-root", default=default_kit)
     pa.add_argument("--overlay", default=None, help="Optional organization overlay directory containing manifest.json")
+    pa.add_argument("--posture", choices=VALID_POSTURES, default=None, help="Security posture tier: standard, raised, or locked")
     pa.add_argument("--stealth", action="store_true", help="Mode 4 Stealth: exclude managed paths via .git/info/exclude without touching .gitignore")
     pa.add_argument("--dry-run", action="store_true")
     pa.add_argument("--emit-glob-shims", action="store_true")
@@ -1962,6 +2834,40 @@ def main(argv: list[str] | None = None) -> int:
     pv.add_argument("--strict-ledger", action="store_true")
     pv.add_argument("--json", action="store_true")
     pv.set_defaults(func=cmd_verify)
+
+    pb = sub.add_parser("budget", help="Measure always-loaded vs. on-demand context token rent")
+    pb.add_argument("--target", required=True)
+    pb.add_argument("--max-always-tokens", type=int, default=2500)
+    pb.add_argument("--max-skill-desc-chars", type=int, default=300)
+    pb.add_argument("--strict", action="store_true", help="Exit non-zero if any context budget threshold is exceeded")
+    pb.add_argument("--json", action="store_true")
+    pb.set_defaults(func=cmd_budget)
+
+    pg = sub.add_parser("guard", help="Deterministic secret, blocked-file, AI-trailer, and posture gate")
+    pg.add_argument("--target", required=True)
+    pg.add_argument("--staged", action="store_true", help="Scan staged git diff, branch, stealth paths, and secrets")
+    pg.add_argument("--commit-msg", default=None, help="Path to commit message file to verify (blocks AI attribution trailers)")
+    pg.add_argument("--scan-paths", default=None, help="Comma-separated repo-relative file paths to scan for secrets")
+    pg.add_argument("--redact-stdin", action="store_true", help="Read stdin and output secret-redacted text to stdout")
+    pg.add_argument("--claude-hook", action="store_true", help="Process Claude Code PreToolUse hook JSON on stdin (exit 2 blocks)")
+    pg.add_argument("--allow-main", action="store_true", help="Allow direct commits on main/master")
+    pg.add_argument("--allow-ai-trailers", action="store_true", help="Allow AI attribution trailers in commit messages")
+    pg.add_argument("--json", action="store_true")
+    pg.set_defaults(func=cmd_guard)
+
+    pp = sub.add_parser("posture", help="Inspect or switch defensive security posture (standard|raised|locked)")
+    pp.add_argument("--target", required=True)
+    pp.add_argument("--set", dest="set_posture", choices=VALID_POSTURES, default=None)
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=cmd_posture)
+
+    pih = sub.add_parser("install-hooks", help="Opt-in non-destructive installation of git or project-local Claude runtime hooks")
+    pih.add_argument("--target", required=True)
+    pih.add_argument("--agent", choices=("git", "claude", "all"), default="git")
+    pih.add_argument("--kit-root", default=default_kit)
+    pih.add_argument("--dry-run", action="store_true")
+    pih.add_argument("--uninstall", action="store_true")
+    pih.set_defaults(func=cmd_install_hooks)
 
     pco = sub.add_parser("cochange", help="Temporal co-change radar flagging missing historically coupled files")
     pco.add_argument("--target", required=True)

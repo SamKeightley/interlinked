@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "13.1.0",
+  "version": "13.2.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
-  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: deterministic interlinked.py engine (apply, check, check-update, verify, upgrade Mode 3, --stealth Mode 4, declarative .agents/fitness.json, temporal cochange radar, validate-pack, extends org overlays, and read-only MCP stdio server), 29 core items, 7 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, Ring 2 pack.schema.json, and empirical evals/ benchmark harness.",
+  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: deterministic interlinked.py engine (apply, check, check-update, verify, budget, guard, posture, install-hooks, upgrade Mode 3, --stealth Mode 4, declarative .agents/fitness.json, temporal cochange radar, validate-pack, extends org overlays, and 8-tool read-only MCP stdio server), 29 core items, 7 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, Ring 2 pack.schema.json, and empirical evals/ benchmark harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "upstreamRepo": "https://github.com/SamKeightley/interlinked",
   "upstreamManifestUrl": "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json",
