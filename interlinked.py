@@ -2932,10 +2932,13 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             if not dest.is_file():
                 print(f"SKIP (removed locally): {rel}")
                 continue
-            cur_sha = _sha256(dest.read_bytes())
-            if cur_sha == up_sha:
+            raw_cur = dest.read_bytes()
+            cur_sha = _sha256(raw_cur)
+            cur_lf_sha = _sha256(raw_cur.replace(b"\r\n", b"\n"))
+            up_lf_sha = _sha256(_encode(content, "\n"))
+            if cur_sha == up_sha or cur_lf_sha == up_lf_sha:
                 managed[rel] = {"source": src_id, "sha256": up_sha}
-            elif cur_sha == prev["sha256"]:
+            elif cur_sha == prev["sha256"] or cur_lf_sha == prev["sha256"]:
                 _write_text(dest, content, newline, dry_run)
                 if rel == EMBED_CLI_REL and not dry_run:
                     try:
