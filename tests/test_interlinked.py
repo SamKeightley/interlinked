@@ -816,7 +816,7 @@ class TestInterlinked(unittest.TestCase):
         # Verify initialize
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "interlinked")
 
-        # Verify tools/list: all 15 tools with strictly read-only hints
+        # Verify tools/list: all 16 tools with strictly read-only hints
         tools = responses[1]["result"]["tools"]
         self.assertEqual(
             [t["name"] for t in tools],
@@ -836,6 +836,7 @@ class TestInterlinked(unittest.TestCase):
                 "inspect_repo",
                 "analyze_impact",
                 "check_pr_scope",
+                "plan_orchestration",
             ],
         )
         for tool in tools:
@@ -3098,6 +3099,555 @@ class TestInterlinked(unittest.TestCase):
             self.assertTrue(
                 any(v["kind"] == "immutable-migration-modified" for v in json.loads(out_ren)["violations"])
             )
+
+    def test_v16_orchestrate_plan_verify_status_cochange_and_mcp_16th_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "orch_repo"
+            (repo / "src/core").mkdir(parents=True)
+            (repo / "src/api").mkdir(parents=True)
+            (repo / "src/render").mkdir(parents=True)
+            (repo / "shaders").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+
+            def git(*args: str) -> str:
+                res = subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    capture_output=True, text=True, check=True,
+                )
+                return res.stdout
+
+            git("init", "-b", "main")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "Tester")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+
+            # Shared Wave 0 contract file imported across >= 2 shards
+            (repo / "src/types.py").write_text("class PacketFrame:\n    pass\n", encoding="utf-8")
+            (repo / "src/core/engine.py").write_text(
+                "from src.types import PacketFrame\ndef run_engine(): return PacketFrame()\n",
+                encoding="utf-8",
+            )
+            (repo / "src/api/routes.py").write_text(
+                "from src.types import PacketFrame\ndef handle_route(): return PacketFrame()\n",
+                encoding="utf-8",
+            )
+            (repo / "tests/test_routes.py").write_text(
+                "from src.api.routes import handle_route\ndef test_r(): assert handle_route()\n",
+                encoding="utf-8",
+            )
+
+            # Bootstrap repo cleanly first and commit baseline
+            rc_init, out_init = _run_cli("init", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc_init, 0, out_init)
+            git("add", ".")
+            git("commit", "-m", "chore: bootstrap baseline")
+
+            # Establish >= 0.6 co-change history between src/render/mesh.rs and shaders/mesh.wgsl across 3 commits
+            for rev in (1, 2, 3):
+                (repo / "src/render/mesh.rs").write_text(f"pub const REV: u32 = {rev};\n", encoding="utf-8")
+                (repo / "shaders/mesh.wgsl").write_text(f"const REV: u32 = {rev}u;\n", encoding="utf-8")
+                git("add", "src/render/mesh.rs", "shaders/mesh.wgsl")
+                git("commit", "-m", f"feat: coupled render rev {rev}")
+
+            git("checkout", "-b", "feat/orchestrated-slice")
+
+            # 1. Explicit overlapping --shards MUST be rejected with exit 1
+            rc_ov, out_ov = _run_cli(
+                "orchestrate", "plan",
+                "--target", str(repo),
+                "--goal", "Upgrade packet framing",
+                "--shards", "worker-1:src/**;worker-2:src/core/**",
+                "--json",
+            )
+            self.assertEqual(rc_ov, 1, out_ov)
+            p_ov = json.loads(out_ov)
+            self.assertFalse(p_ov["ok"])
+            self.assertTrue(len(p_ov["overlaps"]) >= 1)
+
+            # 2. Explicit --shards splitting coupled mesh.rs and mesh.wgsl across different workers emits couplingWarnings
+            rc_split, out_split = _run_cli(
+                "orchestrate", "plan",
+                "--target", str(repo),
+                "--goal", "Update mesh pipeline",
+                "--shards", "worker-1:src/render/**;worker-2:shaders/**",
+                "--json",
+            )
+            self.assertEqual(rc_split, 0, out_split)
+            p_split = json.loads(out_split)
+            self.assertTrue(p_split["ok"])
+            self.assertTrue(
+                any(
+                    {w["fileA"], w["fileB"]} == {"shaders/mesh.wgsl", "src/render/mesh.rs"}
+                    for w in p_split["couplingWarnings"]
+                ),
+                p_split["couplingWarnings"],
+            )
+
+            # 3. 16th read-only MCP tool `plan_orchestration` writes ZERO files to disk!
+            mcp_req = {
+                "jsonrpc": "2.0",
+                "id": 160,
+                "method": "tools/call",
+                "params": {
+                    "name": "plan_orchestration",
+                    "arguments": {
+                        "target": str(repo),
+                        "goal": "Implement v2 packet framing across core, api, and render",
+                        "workers": 3,
+                    },
+                },
+            }
+            in_b = io.BytesIO((json.dumps(mcp_req) + "\n").encode("utf-8"))
+            out_b = io.BytesIO()
+            self.assertEqual(interlinked.run_mcp_server(KIT_ROOT, repo, in_stream=in_b, out_stream=out_b), 0)
+            mcp_resp = json.loads(out_b.getvalue().decode("utf-8").strip())
+            self.assertFalse(mcp_resp["result"]["isError"])
+            p_mcp = json.loads(mcp_resp["result"]["content"][0]["text"])
+            self.assertTrue(p_mcp["ok"])
+            self.assertFalse(p_mcp["tasksWritten"])
+            self.assertFalse((repo / ".agents/tasks.json").exists())
+            # Confirm plan_orchestration schema exposes NO writeTasks mutation parameter
+            orch_spec = [t for t in interlinked._mcp_tools_spec() if t["name"] == "plan_orchestration"][0]
+            self.assertNotIn("writeTasks", orch_spec["inputSchema"]["properties"])
+
+            # 4. Auto-sharding with --write-tasks keeps coupled files in SAME worker shard, detects Wave 0 contract,
+            #    guarantees provably disjoint globs, <25-line briefs, and seeds Wave 0 / 1 / 2 DAG!
+            rc_plan, out_plan = _run_cli(
+                "orchestrate", "plan",
+                "--target", str(repo),
+                "--goal", "Implement v2 packet framing across core, api, and render",
+                "--workers", "3",
+                "--write-tasks",
+                "--json",
+            )
+            self.assertEqual(rc_plan, 0, out_plan)
+            p_plan = json.loads(out_plan)
+            self.assertTrue(p_plan["ok"])
+            self.assertTrue(p_plan["tasksWritten"])
+            self.assertIn("src/types.py", p_plan["wave0ContractFiles"])
+            self.assertEqual(p_plan["couplingWarnings"], [])
+
+            # Confirm mesh.rs and mesh.wgsl were placed in the SAME worker shard
+            mesh_owners = [
+                sh["workerId"]
+                for sh in p_plan["shards"]
+                if "src/render/mesh.rs" in sh["matchedFiles"] or "shaders/mesh.wgsl" in sh["matchedFiles"]
+            ]
+            self.assertEqual(len(mesh_owners), 1)
+            for sh in p_plan["shards"]:
+                if sh["workerId"] == mesh_owners[0]:
+                    self.assertIn("src/render/mesh.rs", sh["matchedFiles"])
+                    self.assertIn("shaders/mesh.wgsl", sh["matchedFiles"])
+
+            # Confirm pairwise disjointness across all auto-generated worker globs
+            shards_list = p_plan["shards"]
+            for i in range(len(shards_list)):
+                for j in range(i + 1, len(shards_list)):
+                    for g1 in shards_list[i]["files"]:
+                        for g2 in shards_list[j]["files"]:
+                            self.assertFalse(
+                                interlinked._globs_overlap(repo, g1, g2),
+                                f"Overlap between {g1} and {g2}",
+                            )
+
+            # Confirm briefs are crisp (<25 lines) and contain required contract elements
+            for wb in p_plan["briefs"]["workerBriefs"]:
+                self.assertLess(len(wb["brief"].splitlines()), 25, wb["brief"])
+                self.assertIn("Exclusive File Lease:", wb["brief"])
+                self.assertIn("AGENTS.md", wb["brief"])
+                self.assertIn("interlinked.py run", wb["brief"])
+            vbrief = p_plan["briefs"]["verifierBrief"]
+            self.assertLess(len(vbrief.splitlines()), 25, vbrief)
+            self.assertIn("Stage 1", vbrief)
+            self.assertIn("Stage 2", vbrief)
+            self.assertIn("orchestrate verify", vbrief)
+
+            # Verify Wave 0 -> Wave 1 -> Wave 2 task DAG in orchestrate status
+            rc_st, out_st = _run_cli("orchestrate", "status", "--target", str(repo), "--json")
+            self.assertEqual(rc_st, 0, out_st)
+            p_st = json.loads(out_st)
+            self.assertTrue(p_st["multiAgentDefault"])
+            self.assertEqual(p_st["readiness"], "wave-0-contracts")
+            self.assertEqual([t["id"] for t in p_st["waves"]["wave0"]], ["O-0"])
+            self.assertEqual([t["id"] for t in p_st["waves"]["wave2"]], ["O-VERIFY"])
+            w1_ids = [t["id"] for t in p_st["waves"]["wave1"]]
+            self.assertGreaterEqual(len(w1_ids), 2)
+
+            # 5. orchestrate verify detects incomplete workers -> FAN_IN_BLOCKED
+            rc_v1, out_v1 = _run_cli("orchestrate", "verify", "--target", str(repo), "--json")
+            self.assertEqual(rc_v1, 1, out_v1)
+            p_v1 = json.loads(out_v1)
+            self.assertEqual(p_v1["verdict"], "FAN_IN_BLOCKED")
+            self.assertGreater(len(p_v1["incompleteWorkers"]), 0)
+
+            # Complete O-0 and all Wave 1 worker tasks, then touch an unleased rogue file -> leaseEscape!
+            for tid in ["O-0"] + w1_ids:
+                self.assertEqual(
+                    _run_cli("tasks", "--target", str(repo), "done", "--id", tid, "--evidence", "unit tests pass")[0],
+                    0,
+                )
+            (repo / "unleased_rogue.py").write_text("ROGUE = 1\n", encoding="utf-8")
+            rc_v2, out_v2 = _run_cli("orchestrate", "verify", "--target", str(repo), "--json")
+            self.assertEqual(rc_v2, 1, out_v2)
+            p_v2 = json.loads(out_v2)
+            self.assertEqual(p_v2["verdict"], "FAN_IN_BLOCKED")
+            self.assertIn("unleased_rogue.py", p_v2["leaseEscapes"])
+            (repo / "unleased_rogue.py").unlink()
+
+            # Clean leased modification committed on feature branch -> VERIFIED_PASS!
+            (repo / "src/api/routes.py").write_text(
+                "from src.types import PacketFrame\ndef handle_route():\n    return PacketFrame()\n",
+                encoding="utf-8",
+            )
+            git("add", "src/api/routes.py", ".agents/tasks.json")
+            git("commit", "-m", "feat: complete orchestrated wave 1")
+            rc_v3, out_v3 = _run_cli("orchestrate", "verify", "--target", str(repo), "--strict", "--json")
+            self.assertEqual(rc_v3, 0, out_v3)
+            p_v3 = json.loads(out_v3)
+            self.assertEqual(p_v3["verdict"], "VERIFIED_PASS")
+
+    def test_v16_init_zero_json_command_and_agent_shims_defaults_and_doctor_100(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "zero_json_repo"
+            (repo / "src").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "README.md").write_text(
+                "# HyperFrame Codec\n\n"
+                "[![CI](https://img.shields.io/badge/ci-passing-brightgreen)](https://example.com)\n\n"
+                "Deterministic zero-copy binary framing library for low-latency telemetry pipelines.\n\n"
+                "## Usage\nRun cargo test.\n",
+                encoding="utf-8",
+            )
+            (repo / "Cargo.toml").write_text(
+                '[package]\nname = "hyperframe"\nversion = "0.2.0"\nedition = "2021"\n\n[dependencies]\n',
+                encoding="utf-8",
+            )
+            (repo / "src/lib.rs").write_text("pub fn encode_header(v: u32) -> [u8; 4] { v.to_be_bytes() }\n", encoding="utf-8")
+            (repo / "tests/frame_test.rs").write_text("use hyperframe::encode_header;\n#[test]\nfn ok() { assert_eq!(encode_header(1)[3], 1); }\n", encoding="utf-8")
+
+            custom_defaults = root / "saved-defaults.json"
+            rc, out = _run_cli(
+                "init",
+                "--target", str(repo),
+                "--kit-root", str(KIT_ROOT),
+                "--shims", "claude,windsurf,copilot",
+                "--emit-commands",
+                "--emit-agents",
+                "--emit-glob-shims",
+                "--save-defaults",
+                "--defaults-path", str(custom_defaults),
+                "--json",
+            )
+            self.assertEqual(rc, 0, out)
+            p_init = json.loads(out)
+            self.assertTrue(p_init["ok"])
+            self.assertTrue(p_init["multiAgentDefault"])
+            self.assertTrue(p_init["emitCommands"])
+            self.assertTrue(p_init["emitAgents"])
+            self.assertIn("Deterministic zero-copy binary framing library", p_init["placeholders"]["PROJECT_SUMMARY"])
+            self.assertIn("`src/lib.rs`", p_init["placeholders"]["CANONICAL_EXAMPLE_ROWS"])
+            self.assertIn("`tests/frame_test.rs`", p_init["placeholders"]["CANONICAL_EXAMPLE_ROWS"])
+
+            # Verify --save-defaults wrote expected global preference keys
+            self.assertTrue(custom_defaults.is_file())
+            saved_d = json.loads(custom_defaults.read_text(encoding="utf-8"))
+            self.assertEqual(saved_d["shims"], ["claude", "windsurf", "copilot"])
+            self.assertTrue(saved_d["multiAgentDefault"])
+            self.assertTrue(saved_d["emitCommands"])
+            self.assertTrue(saved_d["emitAgents"])
+            self.assertTrue(saved_d["emitGlobShims"])
+            self.assertIn("testing-architecture", saved_d["defaultDomains"])
+
+            # Verify all 7 slash-command shims across Claude, Windsurf, and Copilot (<= 10 lines each!)
+            expected_cmds = ("orchestrate", "doctor", "ship", "audit", "spec", "gc", "handoff")
+            for cmd in expected_cmds:
+                for rel_p in (
+                    f".claude/commands/{cmd}.md",
+                    f".windsurf/workflows/{cmd}.md",
+                    f".github/prompts/{cmd}.prompt.md",
+                ):
+                    fp = repo / rel_p
+                    self.assertTrue(fp.is_file(), f"Missing command shim: {rel_p}")
+                    lines = fp.read_text(encoding="utf-8").splitlines()
+                    self.assertLessEqual(len(lines), 10, f"Command shim >10 lines ({len(lines)}): {rel_p}")
+                    self.assertIn(".agents/skills/", fp.read_text(encoding="utf-8"))
+
+            # Verify all 3 native subagent role shims in .claude/agents/ (<= 14 lines each!)
+            for role in ("interlinked-explorer", "interlinked-worker", "interlinked-verifier"):
+                ap = repo / f".claude/agents/{role}.md"
+                self.assertTrue(ap.is_file(), f"Missing agent role shim: {role}")
+                txt = ap.read_text(encoding="utf-8")
+                self.assertLessEqual(len(txt.splitlines()), 14, txt)
+                fm = interlinked._parse_frontmatter(txt)
+                self.assertIsNotNone(fm)
+                self.assertEqual(fm["name"], role)
+                self.assertTrue(len(fm.get("description", "")) > 10)
+
+            # Verify budget classifies command & agent shims as conditional (not always-loaded floor)
+            rc_b, out_b = _run_cli("budget", "--target", str(repo), "--json")
+            self.assertEqual(rc_b, 0, out_b)
+            pb = json.loads(out_b)
+            always_paths = {it["path"] for it in pb["alwaysLoadedItems"]}
+            self.assertFalse(any(p.startswith((".claude/commands/", ".claude/agents/", ".windsurf/workflows/", ".github/prompts/")) for p in always_paths))
+            self.assertGreaterEqual(pb["summary"]["conditionalAndSharded"]["files"], 24)
+
+            # Verify doctor --strict scores a perfect 100/100 Grade A!
+            rc_doc, out_doc = _run_cli("doctor", "--target", str(repo), "--strict", "--json")
+            self.assertEqual(rc_doc, 0, out_doc)
+            p_doc = json.loads(out_doc)
+            self.assertEqual(p_doc["score"], 100)
+            self.assertEqual(p_doc["grade"], "A")
+
+            # Verify --single-agent and --no-emit-agents override saved defaults cleanly
+            repo2 = root / "single_agent_repo"
+            repo2.mkdir()
+            rc2, out2 = _run_cli(
+                "init",
+                "--target", str(repo2),
+                "--kit-root", str(KIT_ROOT),
+                "--defaults-path", str(custom_defaults),
+                "--single-agent",
+                "--no-emit-agents",
+                "--json",
+            )
+            self.assertEqual(rc2, 0, out2)
+            lock2 = json.loads((repo2 / interlinked.LOCK_REL).read_text(encoding="utf-8"))
+            self.assertFalse(lock2["multiAgentDefault"])
+            self.assertFalse(lock2["emitAgents"])
+            self.assertFalse((repo2 / ".claude/agents").exists())
+
+    def test_v16_zero_arg_tui_wizard_unbootstrapped_and_bootstrapped(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "tui_repo"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname = "tui-demo"\ndescription = "TUI demo package"\n', encoding="utf-8")
+            (repo / "app.py").write_text("def hello():\n    return 'world'\n", encoding="utf-8")
+
+            # 1. Unbootstrapped repo: selecting '1' bootstraps with Multi-Agent ON
+            out1 = io.StringIO()
+            rc1 = interlinked.run_tui(KIT_ROOT, repo, in_stream=io.StringIO("1\n"), out_stream=out1)
+            self.assertEqual(rc1, 0, out1.getvalue())
+            txt1 = out1.getvalue()
+            self.assertIn("Smart Bootstrap", txt1)
+            self.assertIn("tok", txt1)
+            self.assertIn("[PASS] Bootstrapped", txt1)
+            self.assertTrue((repo / "AGENTS.md").is_file())
+            lock = json.loads((repo / interlinked.LOCK_REL).read_text(encoding="utf-8"))
+            self.assertTrue(lock["multiAgentDefault"])
+            self.assertEqual(lock["posture"], "standard")
+
+            # 2. Bootstrapped repo: run Doctor ('1'), cycle posture ('4': standard -> raised), check orchestrate ('2'), quit ('q')
+            out2 = io.StringIO()
+            rc2 = interlinked.run_tui(KIT_ROOT, repo, in_stream=io.StringIO("1\n4\n2\nq\n"), out_stream=out2)
+            self.assertEqual(rc2, 0, out2.getvalue())
+            txt2 = out2.getvalue()
+            self.assertIn("Posture: standard · Multi-Agent: ON", txt2)
+            self.assertIn("Doctor: Score 100/100 (Grade A)", txt2)
+            self.assertIn("Posture cycled: standard -> raised", txt2)
+            self.assertIn("Orchestrate: Multi-Agent=ON", txt2)
+            lock_after = json.loads((repo / interlinked.LOCK_REL).read_text(encoding="utf-8"))
+            self.assertEqual(lock_after["posture"], "raised")
+
+    def test_v16_ui_local_control_center_security_csrf_and_full_api_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "ui_repo"
+            (repo / "src").mkdir(parents=True)
+            (repo / "src/core.py").write_text("def calc(): return 1\n", encoding="utf-8")
+            (repo / "src/api.py").write_text("def serve(): return 2\n", encoding="utf-8")
+
+            # 1. Non-loopback --host MUST be rejected with exit 1 unless --allow-remote is set
+            rc_remote, out_remote = _run_cli("ui", "--target", str(repo), "--host", "0.0.0.0", "--no-open")
+            self.assertEqual(rc_remote, 1, out_remote)
+            self.assertIn("Refusing to bind non-loopback host", out_remote)
+
+            # 2. Start local ThreadingHTTPServer on ephemeral port 127.0.0.1:0
+            srv, csrf_tok = interlinked._create_ui_server(KIT_ROOT, repo, host="127.0.0.1", port=0)
+            port = srv.server_address[1]
+            base_url = f"http://127.0.0.1:{port}"
+            th = interlinked.threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                opener = interlinked.urllib.request.build_opener(interlinked.urllib.request.ProxyHandler({}))
+
+                def http_call(
+                    method: str,
+                    path: str,
+                    body: dict | None = None,
+                    token: str | None = csrf_tok,
+                ) -> tuple[int, str, dict[str, str]]:
+                    data = json.dumps(body).encode("utf-8") if body is not None else (b"{}" if method == "POST" else None)
+                    headers: dict[str, str] = {}
+                    if body is not None or method == "POST":
+                        headers["Content-Type"] = "application/json"
+                    if token is not None:
+                        headers["X-Interlinked-Token"] = token
+                    req = interlinked.urllib.request.Request(f"{base_url}{path}", data=data, headers=headers, method=method)
+                    try:
+                        with opener.open(req, timeout=5.0) as resp:
+                            return resp.status, resp.read().decode("utf-8"), dict(resp.headers)
+                    except interlinked.urllib.error.HTTPError as err:
+                        return err.code, err.read().decode("utf-8"), dict(err.headers)
+
+                # A. GET / returns self-contained HTML5 dashboard with ZERO external CDN URLs
+                code_html, html_txt, _ = http_call("GET", "/", token=None)
+                self.assertEqual(code_html, 200)
+                self.assertIn("interlinked Control Center", html_txt)
+                self.assertIn("<svg", html_txt)
+                self.assertNotIn("http://", html_txt)
+                self.assertNotIn("https://", html_txt)
+
+                # B. POST without X-Interlinked-Token (and with wrong token) rejected with 403 CSRF error
+                code_no_csrf, body_no_csrf, _ = http_call("POST", "/api/init", {"stealth": False}, token=None)
+                self.assertEqual(code_no_csrf, 403, body_no_csrf)
+                self.assertFalse(json.loads(body_no_csrf)["ok"])
+
+                code_bad_csrf, body_bad_csrf, _ = http_call("POST", "/api/init", {"stealth": False}, token="wrong-token")
+                self.assertEqual(code_bad_csrf, 403, body_bad_csrf)
+
+                # C. GET /api/state before bootstrap -> installed=False, inspect populated
+                c_st0, b_st0, _ = http_call("GET", "/api/state")
+                self.assertEqual(c_st0, 200, b_st0)
+                st0 = json.loads(b_st0)
+                self.assertFalse(st0["installed"])
+                self.assertIsNotNone(st0["inspect"])
+
+                # D. POST /api/init -> bootstraps repository cleanly
+                c_init, b_init, _ = http_call("POST", "/api/init", {"packs": ["python"], "shims": ["claude"], "multiAgentDefault": True})
+                self.assertEqual(c_init, 200, b_init)
+                self.assertTrue(json.loads(b_init)["ok"])
+
+                c_st1, b_st1, _ = http_call("GET", "/api/state")
+                self.assertEqual(c_st1, 200)
+                st1 = json.loads(b_st1)
+                self.assertTrue(st1["installed"])
+                self.assertEqual(st1["doctor"]["score"], 100)
+
+                # E. POST /api/posture & POST /api/multi-agent
+                c_pos, b_pos, _ = http_call("POST", "/api/posture", {"posture": "raised"})
+                self.assertEqual(c_pos, 200, b_pos)
+                self.assertEqual(json.loads(b_pos)["posture"], "raised")
+
+                c_ma, b_ma, _ = http_call("POST", "/api/multi-agent", {"multiAgentDefault": False})
+                self.assertEqual(c_ma, 200, b_ma)
+                self.assertFalse(json.loads(b_ma)["multiAgentDefault"])
+
+                # F. POST /api/packs (Mode 2 live sync) adds 'go' + 'api-design' without overwriting customized python.md!
+                py_rule = repo / ".agents/rules/python.md"
+                custom_py = py_rule.read_text(encoding="utf-8") + "\n<!-- team-custom-python-note -->\n"
+                py_rule.write_text(custom_py, encoding="utf-8")
+
+                c_pk, b_pk, _ = http_call(
+                    "POST",
+                    "/api/packs",
+                    {"packs": ["python", "go"], "domains": ["testing-architecture", "api-design"]},
+                )
+                self.assertEqual(c_pk, 200, b_pk)
+                p_pk = json.loads(b_pk)
+                self.assertTrue(p_pk["ok"])
+                self.assertIn(".agents/rules/go.md", p_pk["added"])
+                self.assertIn(".agents/rules/python.md", p_pk["skippedCustomized"])
+                self.assertIn("<!-- team-custom-python-note -->", py_rule.read_text(encoding="utf-8"))
+                self.assertTrue((repo / ".agents/rules/go.md").is_file())
+                self.assertIn("go.md", (repo / ".agents/INDEX.md").read_text(encoding="utf-8"))
+
+                # Repo remains 100/100 Grade A after Mode 2 live pack sync!
+                rc_doc, out_doc = _run_cli("doctor", "--target", str(repo), "--strict", "--json")
+                self.assertEqual(rc_doc, 0, out_doc)
+                self.assertEqual(json.loads(out_doc)["score"], 100)
+
+                # G. POST /api/orchestrate plans & writes tasks, then marks O-W1 done
+                c_or, b_or, _ = http_call(
+                    "POST",
+                    "/api/orchestrate",
+                    {"goal": "Split core and API endpoints", "workers": 2, "writeTasks": True},
+                )
+                self.assertEqual(c_or, 200, b_or)
+                p_or = json.loads(b_or)
+                self.assertTrue(p_or["tasksWritten"])
+                self.assertEqual(p_or["workerCount"], 2)
+
+                c_dn, b_dn, _ = http_call(
+                    "POST",
+                    "/api/orchestrate",
+                    {"completeTaskId": "O-W1", "evidence": "pytest passed"},
+                )
+                self.assertEqual(c_dn, 200, b_dn)
+                self.assertEqual(json.loads(b_dn)["task"]["status"], "done")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                th.join(timeout=2.0)
+
+    def test_v16_poka_yoke_intent_aliases_and_difflib_did_you_mean(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "alias_repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], capture_output=True, check=True)
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+            # 1. Intent aliases: setup -> init, status/health -> doctor, ship -> pr-check, team -> orchestrate
+            rc_set, out_set = _run_cli("setup", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc_set, 0, out_set)
+            self.assertTrue(json.loads(out_set)["ok"])
+
+            subprocess.run(["git", "-C", str(repo), "add", "."], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "chore: bootstrap"], capture_output=True, check=True)
+
+            rc_st, out_st = _run_cli("status", "--target", str(repo), "--json")
+            self.assertEqual(rc_st, 0, out_st)
+            self.assertEqual(json.loads(out_st)["score"], 100)
+
+            rc_hl, out_hl = _run_cli("health", "--target", str(repo), "--json")
+            self.assertEqual(rc_hl, 0, out_hl)
+            self.assertEqual(json.loads(out_hl)["grade"], "A")
+
+            rc_sh, out_sh = _run_cli("ship", "--target", str(repo), "--json")
+            self.assertEqual(rc_sh, 0, out_sh)
+            self.assertEqual(json.loads(out_sh)["status"], "Ready-For-Draft-PR")
+
+            rc_tm, out_tm = _run_cli("team", "status", "--target", str(repo), "--json")
+            self.assertEqual(rc_tm, 0, out_tm)
+            self.assertTrue(json.loads(out_tm)["multiAgentDefault"])
+
+            # 2. difflib "did you mean" suggestions across CLI subcommands, packs, domains, presets, shims, and MCP
+            with self.assertRaises(SystemExit) as cm_cmd:
+                _run_cli("doctr", "--target", str(repo))
+            self.assertIn("did you mean 'doctor'", str(cm_cmd.exception))
+
+            with self.assertRaises(SystemExit) as cm_pack:
+                _run_cli("init", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--packs", "russt")
+            self.assertIn("did you mean 'rust'", str(cm_pack.exception))
+
+            with self.assertRaises(SystemExit) as cm_dom:
+                _run_cli("init", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--domains", "api-desig")
+            self.assertIn("did you mean 'api-design'", str(cm_dom.exception))
+
+            with self.assertRaises(SystemExit) as cm_pre:
+                _run_cli("init", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--preset", "web-fullstak")
+            self.assertIn("did you mean 'web-fullstack'", str(cm_pre.exception))
+
+            with self.assertRaises(SystemExit) as cm_shim:
+                _run_cli("init", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--shims", "claud")
+            self.assertIn("did you mean 'claude'", str(cm_shim.exception))
+
+            # MCP read_rule and read_skill typo forgiveness
+            mcp_reqs = [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_rule", "arguments": {"name": "engineerin"}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_skill", "arguments": {"name": "orient-codebas"}}},
+            ]
+            in_b = io.BytesIO(("\n".join(json.dumps(r) for r in mcp_reqs) + "\n").encode("utf-8"))
+            out_b = io.BytesIO()
+            self.assertEqual(interlinked.run_mcp_server(KIT_ROOT, repo, in_stream=in_b, out_stream=out_b), 0)
+            resps = [json.loads(ln) for ln in out_b.getvalue().decode("utf-8").splitlines() if ln.strip()]
+            self.assertTrue(resps[0]["result"]["isError"])
+            self.assertIn("did you mean 'engineering'", resps[0]["result"]["content"][0]["text"])
+            self.assertTrue(resps[1]["result"]["isError"])
+            self.assertIn("did you mean 'orient-codebase'", resps[1]["result"]["content"][0]["text"])
 
 
 if __name__ == "__main__":

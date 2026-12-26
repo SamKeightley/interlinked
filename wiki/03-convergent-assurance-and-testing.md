@@ -36,18 +36,26 @@ This kit replaces open-ended audits with a **5-Pillar Bounded Assurance Contract
 
 ---
 
-## Scale-Invariant Agentic Orchestration (`agent-orchestration`)
+## Default-On Conductor → Disjoint Workers → Two-Stage Gatekeeper (`agent-orchestration`)
 
-Following Anthropic's *Building Effective Agents*, deterministic workflows beat open-ended autonomy until complexity genuinely earns extra agents. Our **Contract-First Fan-Out / Fan-In** pattern runs identically for **1 sequential agent** or **N parallel worktree agents**:
+Following Anthropic's *Building Effective Agents*, deterministic stage gates beat open-ended multi-agent chatter. With `multiAgentDefault: true` (and `--emit-agents` native `.claude/agents/interlinked-{explorer,worker,verifier}.md` roles), Tier 2 and Tier 3 tasks automatically run the **Conductor → Disjoint Workers → Two-Stage Gatekeeper** pipeline whenever subagents are available—while Tier 1 stays fast single-agent execution and single-agent CLI tools degrade seamlessly to phase-isolated sequential passes:
 
-1. **Contract Freeze:** Lock narrow public interfaces, acceptance criteria, and disjoint file slices—land the shared contract first.
-2. **Spec-Driven Red Gate:** Write failing spec and negative/attack tests before implementation.
-3. **Isolated Slice Execution:** Implement strictly inside owned files (`Single → Affected` tests, 2-hypothesis stop rule via `systematic-debug`).
-4. **Fresh-Context Evaluator-Optimizer (Cap `<= 2` Cycles):** Independent read-only verifier audits `git diff` against the contract and deterministic gates—escalating to the human if unresolved after 2 cycles.
-5. **Deterministic Gate & Compound:** Full suite + `sync-docs` + `compound-and-prune` before opening a Draft PR.
+```mermaid
+flowchart LR
+    P1["Phase 1: Conductor & Wave 0 Contracts (orchestrate plan)"] --> P2["Phase 2: Leased Parallel Workers (disjoint globs)"]
+    P2 --> P3["Phase 3: Deterministic Fan-In (orchestrate verify)"]
+    P3 --> P4["Phase 4: Two-Stage Gatekeeper (Stage 1 Spec -> Stage 2 Quality)"]
+    P4 -- "Defect -> owning shard (<= 2 cycles)" --> P2
+```
 
-### 4 Frontier Patterns for Critical Subsystems
+1. **Phase 1 — Conductor & Wave 0 Contracts (`orchestrate plan`):** Run `python .agents/interlinked.py orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition work into non-overlapping worker glob leases using `impact` + temporal `cochange` coupling so historically coupled files stay in the same shard. Freeze and commit Wave 0 shared interfaces/schemas and red-gate spec tests first.
+2. **Phase 2 — Wave 1 Leased Parallel Workers:** Spawn isolated fresh-context Workers (`interlinked-worker`) from `<25`-line Worker Briefs. Each worker edits strictly inside its leased globs (`tasks claim --files`), runs `Single → Affected` checks under backpressure (`interlinked.py run -- <cmd>`), logs conflict-free notes (`fragment new`), and records evidence (`tasks done --evidence "..."`).
+3. **Phase 3 — Deterministic Fan-In Gate (`orchestrate verify`):** Run `python .agents/interlinked.py orchestrate verify --target .` to mechanically enforce zero lease escapes, completed worker tasks, `verify --changed`, `guard`, `cochange`, and `pr-check`.
+4. **Phase 4 — Wave 2 Fresh-Context Two-Stage Gatekeeper (Cap `<= 2` Cycles):** An independent read-only Verifier (`interlinked-verifier`, given *only* `git diff`, `AGENTS.md`, the spec, and gate results) runs **Stage 1: Binary Spec Compliance (`PASS`/`FAIL` per requirement)** followed by **Stage 2: Engineering, Security & Test Oracle Quality**. Any defect routes back to the owning worker shard; once both stages pass, run full checks + `sync-docs` + `compound-and-prune` and open a Draft PR.
+
+### 5 Frontier Patterns for Critical Subsystems
 - **Clean-Room Blind Test vs. Implementation:** One pass writes spec + attack tests *without seeing the implementation*; another implements *without seeing internal test assertions* (only pass/fail output)—eliminating tautological AI tests.
+- **Clean-Room Chinese-Wall Specifier / Builder Split:** A Specifier observes black-box behavior and writes a pure behavioral specification (copying zero code or wording); an isolated Builder implements strictly from that spec without reading reference or copyleft code.
 - **Differential Reference Oracle:** Implement critical math, crypto, codecs, or consensus as both a tiny obvious reference model and a fast production engine, then fuzz 100k+ inputs proving bit-exact equivalence.
 - **Mutation-Guided Convergence:** Feed *only* surviving mutants to an isolated test-hardening pass (forbidding production edits) until `0` real survivors remain.
 - **Seeded DST / Chaos Loop:** Feed exact failing simulation seeds + minimal event traces to an agent for deterministic 1-shot fixes of race and partition bugs.

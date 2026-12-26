@@ -1,34 +1,36 @@
 ---
 name: agent-orchestration
-description: Use on multi-slice or parallel worktree tasks to coordinate contract-first fan-out, disjoint file leases, and blind verifiers.
+description: Use on Tier 2/3 multi-file or parallel worktree tasks to run Conductor sharding, disjoint-lease Workers, and Two-Stage Verifiers.
 ---
 
 # Scale-Invariant Agentic Orchestration
 
-Apply the simplest deterministic workflow that fits the task—never spawn open-ended multi-agent chaos when a tight linear loop suffices.
+Apply the simplest deterministic workflow that fits the task—keep Tier 1 localized edits single-agent with zero spawn overhead, and default Tier 2 and Tier 3 tasks to structured multi-agent orchestration whenever the host supports subagents.
 
 ## Ground Rule: Workflows Before Autonomy
 
-- Prefer **predefined, verifiable workflows** (fixed stage gates + deterministic checks) over open-ended autonomy.
-- Earn every extra agent or review cycle with a concrete need: disjoint parallelism, fresh-context independence, or blind verification.
+- Prefer **predefined, verifiable workflows** (fixed stage gates + mechanical file leases + deterministic checks) over open-ended autonomy.
+- **Default-On for Tier 2/3 (`multiAgentDefault: true`):** Fan out across isolated subagents when available; degrade seamlessly to phase-isolated sequential passes on single-agent CLI runtimes.
 
-## The Scale-Invariant Pattern: Contract-First Fan-Out / Fan-In
+## Canonical Tier 2/3 Pipeline: Conductor → Disjoint Workers → Two-Stage Gatekeeper
 
-Runs identically whether **1 agent executes sequentially across stages** OR **N agents execute concurrently in isolated git worktrees**:
+Runs identically across **N parallel subagents / git worktrees** OR **1 phase-isolated sequential agent**:
 
-1. **Contract & Interface Freeze (1 Architect Pass):**
-   - Lock narrow public types/traits/schemas, Given/When/Then acceptance criteria (`spec-feature`), and **disjoint file ownership** per slice (enforced mechanically across parallel agents via `python .agents/interlinked.py tasks claim --id <id> --owner <agent> --files "<globs>"`).
-   - Commit/land the shared contract *first* so downstream slices never fight over shared interfaces or lockfiles.
-2. **Spec-Driven Red Gate:**
-   - Author executable spec tests + negative/adversarial attack tests against the frozen contract *before* implementation.
-3. **Isolated Slice Execution (1 Sequential Loop OR N Parallel Worktrees):**
-   - Each slice implements strictly inside its owned files against the frozen contract, passing `Single → Affected` tests locally.
-   - **Parallel Build-Lock Isolation:** For concurrent workers in compiled workspaces (Cargo, CMake, Gradle, Bazel), either assign each worker a private build directory (e.g., `CARGO_TARGET_DIR=build/wN-target`) OR enforce a **Single-Writer Build Lock** (workers edit owned files and run lightweight format/static hygiene checks while the coordinator executes unified compile/test verification) to prevent lock contention and formatting fixup cycles.
-   - **Conflict-Free Parallel Recording:** Record per-slice decisions, release notes, or progress entries via standalone fragment files (`python .agents/interlinked.py fragment new --title "..."`) rather than editing shared append-only markdown logs across worktrees.
-4. **Fresh-Context Evaluator-Optimizer (Hard Cap `<= 2` Cycles):**
-   - An isolated read-only **Verifier** (fresh subagent or fresh session given *only* `git diff`, the contract, and deterministic gates—zero builder confirmation bias) audits correctness, security, and architecture. Stop and escalate to the user if unresolved after 2 cycles.
-5. **Deterministic Gate & Compound:**
-   - Run the full deterministic suite + `sync-docs` + `compound-and-prune` before opening a Draft PR. Keep foundational setup/bootstrap commits cleanly separated from subsequent feature or remediation branches.
+1. **Phase 1 — Conductor & Wave 0 Contracts:**
+   - Run `python .agents/interlinked.py orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition work into non-overlapping worker glob leases (respecting `impact` + temporal `cochange` coupling so coupled files stay in the same shard).
+   - Lock narrow public types/traits/schemas and Given/When/Then acceptance criteria (`spec-feature`), author red-gate spec/attack tests where applicable, and commit/land **Wave 0 shared contracts first** before fanning out so workers never fight over shared interfaces or lockfiles.
+2. **Phase 2 — Wave 1 Parallel Disjoint Workers:**
+   - Spawn isolated fresh-context subagents (or `.claude/agents/interlinked-worker.md`) using the generated `<25`-line Worker Briefs.
+   - Each worker edits **strictly inside its leased globs** (enforced via `tasks claim --files`), iterates `Single → Affected` checks under backpressure via `python .agents/interlinked.py run --target . -- <cmd>`, and closes its shard with `python .agents/interlinked.py tasks done --id <id> --evidence "<commands & pass summary>"`.
+   - **Parallel Build-Lock Isolation:** In compiled workspaces (Cargo, CMake, Gradle, Bazel), assign each worker a private build directory (e.g., `CARGO_TARGET_DIR=build/wN-target`) OR enforce a **Single-Writer Build Lock** (workers run format/static hygiene while the Conductor runs unified compile/test verification).
+   - **Conflict-Free Parallel Recording:** Log per-shard notes or decisions via `python .agents/interlinked.py fragment new --title "..."` instead of shared append-only markdown files.
+3. **Phase 3 — Deterministic Fan-In Gate:**
+   - Run `python .agents/interlinked.py orchestrate verify --target .` to mechanically enforce zero lease escapes, all worker tasks completed with evidence, `verify --changed`, `guard`, `cochange`, and `pr-check`.
+4. **Phase 4 — Wave 2 Fresh-Context Two-Stage Verifier (Hard Cap `<= 2` Cycles):**
+   - Spawn an independent read-only Verifier subagent (or `.claude/agents/interlinked-verifier.md`, given *only* `git diff`, `AGENTS.md`, the contract/spec, and gate output—zero builder confirmation bias):
+     - **Stage 1 — Binary Spec Compliance (`PASS` / `FAIL` per requirement):** Audit every requirement, edge case, and invariant against the spec. Stop immediately on any gap before Stage 2.
+     - **Stage 2 — Engineering, Security & Test Oracle Quality:** Audit modularity, security boundaries, non-tautological test assertions, stray debug artifacts, and LOC/complexity discipline.
+   - Route any defect back to the **owning worker shard** (escalate to the user if unresolved after 2 cycles). Sign off only when both stages pass, then run full suite + `sync-docs` + `compound-and-prune` before opening a Draft PR.
 
 ## Fresh-Context Iterative Loop (Beads + Ralph Pattern)
 

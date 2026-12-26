@@ -6,6 +6,9 @@
   ],
   "gitPolicy": "pr-first-zero-ai-trailers",
   "posture": "standard",
+  "multiAgentDefault": true,
+  "emitCommands": true,
+  "emitAgents": true,
   "shardedAgents": true,
   "cursorIgnore": true,
   "defaultDomains": [

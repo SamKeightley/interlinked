@@ -47,9 +47,9 @@ Listing every rule and skill inline inside root `AGENTS.md` breaks down as soon 
 Frameworks like `BMAD` and `superpowers` fail on large repos when they force heavy ceremony onto 3-line fixes. We use two self-regulating loops instead:
 
 ### 1. Adaptive Task-Tier Routing
-- **Tier 1 (Localized fix, 1–2 files):** Edit directly, run single test + lint, atomic commit. Zero ceremony.
-- **Tier 2 (Multi-file feature/refactor):** Compact plan + blast-radius check, affected suite, `sync-docs`, fresh-context diff review, Draft PR.
-- **Tier 3 (Schema, auth, infra, protocol, architecture):** Lean `spec-feature` + explicit approval, full suite, fresh-context verifier, Draft PR, ADR (`record-decision`).
+- **Tier 1 (Localized fix, 1–2 files):** Edit directly, run single test + lint, atomic commit. Zero subagent ceremony.
+- **Tier 2 (Multi-file feature/refactor):** **Multi-Agent Default (`agent-orchestration`)** — Conductor freezes contracts (`orchestrate plan`) → parallel disjoint-lease Workers → `orchestrate verify` + Fresh-Context Two-Stage Verifier, affected suite, `sync-docs`, Draft PR *(phase-isolated sequential fallback on single-agent runtimes)*.
+- **Tier 3 (Schema, auth, infra, protocol, architecture):** Explicit approval + **Mandatory Multi-Agent Pipeline** — `spec-feature`/`threat-model` + Wave 0 contracts → parallel isolated Workers → `orchestrate verify` + Fresh-Context Two-Stage Verifier, full suite, Draft PR, ADR (`record-decision`).
 
 ### 2. Rule Graduation & Pruning (`compound-and-prune` + `audit-context`)
 
@@ -65,3 +65,18 @@ flowchart LR
 ```
 
 Every prose rule is treated as *temporary technical debt*. As a project matures and recurring failures graduate into deterministic linters, type constraints, or fitness functions, root `AGENTS.md` actually gets **shorter** while the repository gets **safer**.
+
+---
+
+## Zero-Typing HCI & Calm Ergonomics
+
+Human cognitive budget matters just as much as LLM token budget. Every onboarding and Day-2 interaction is engineered around established Human-Computer Interaction (HCI) laws so developers confirm intent instead of typing boilerplate:
+
+| HCI Principle | Mechanism in `interlinked` | Developer & Agent Benefit |
+| :--- | :--- | :--- |
+| **KLM-GOMS Keystroke Elimination** | `python interlinked.py init -y` & 1-click Setup Card confirmation | Collapses manual `vars.json` authoring and multi-flag CLI invocations into a single action. |
+| **Recognition over Recall (Nielsen)** | Native 1-click chat choice pills (`ask_question` / `AskUserQuestion`) & zero-arg Arrow-Key TUI (`python interlinked.py`) | Surfaces concrete options (`Apply detected setup`, `Stealth Mode`, `Customize`) instead of free-text recall. |
+| **Hick's Law Contextual Routing** | `inspect` auto-detects stack, topology, and domain presets upfront | Presents **1 pre-selected Setup Card** with 3 clear choices rather than an overwhelming 40-pack menu. |
+| **Shneiderman Direct Manipulation** | Local browser Visual Control Center (`python .agents/interlinked.py ui`) | Visual Harness Health (`doctor`), live pack inspection, and active worker lease monitoring with zero cloud dependencies. |
+| **Fitts's Law `/` Slash Commands** | `--emit-commands` palette (`/orchestrate`, `/doctor`, `/ship`, `/audit`, `/spec`, `/gc`, `/handoff`) | Places high-frequency Day-2 workflows 1 keystroke away right at the IDE/CLI prompt cursor. |
+| **Calm Profile Persistence** | Reusable `~/.interlinked.json` (`--save-defaults`, `multiAgentDefault`, `shims`, `posture`) | Remembers team/personal preferences quietly so subsequent repositories onboard with zero repetitive prompts. |

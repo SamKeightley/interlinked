@@ -4,7 +4,7 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), a vendored zero-dependency Day-2 runtime (`.agents/interlinked.py`: `apply`, `inspect`, `check`, `check-update`, `verify --changed`, `budget`, `guard --owner`, `pr-check`, `fragment`, `posture`, `install-hooks`, `run`, `scan-skills`, `map --changed`, `impact`, `tasks`, `emit-ci`, `doctor`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, 15-tool read-only `mcp`), modular rules, ultra-compact `<=160`-char frontmatter Super-Agent skills, and 10 Windows-safe cross-agent shims.
+A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** with **Default-On Multi-Agent Orchestration** and **Zero-Typing HCI** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), a vendored zero-dependency Day-2 runtime (`.agents/interlinked.py`: 0-arg Arrow-Key TUI, `init`, `ui` Browser Control Center, `orchestrate`, `apply`, `inspect`, `check`, `check-update`, `verify --changed`, `budget`, `guard --owner`, `pr-check`, `fragment`, `posture`, `install-hooks`, `run`, `scan-skills`, `map --changed`, `impact`, `tasks`, `emit-ci`, `doctor`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, 16-tool read-only `mcp`), modular rules, ultra-compact `<=160`-char frontmatter Super-Agent skills, `/` slash-command & subagent role shims, and 10 Windows-safe cross-agent shims.
 
 ---
 
@@ -18,11 +18,19 @@ A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First
 
 **Prerequisites:** Any coding agent (Antigravity, Claude Code, Codex, Cursor, GitHub Copilot) opened inside your target repository, with access to GitHub.
 
-### Option A — Full Bootstrap (One-Word Confirm)
+### Option A — 1-Click Agent Bootstrap (Zero Typing) or Terminal TUI / Browser UI
 
-Paste this prompt into your coding agent from inside your **target repository**:
+Paste this short prompt into your coding agent (Antigravity, Claude Code, Codex, Cursor, Copilot) inside your **target repository**—the agent auto-inspects your repo and presents **clickable multiple-choice buttons** (`Multi-Agent ON` by default):
 
-> Shallow-clone `https://github.com/SamKeightley/interlinked.git` into a temporary directory, read `BOOTSTRAP.md` and `manifest.json`, and bootstrap this repository. Present the pre-selected Setup Card and wait for my `yes` (or overrides) before writing files.
+> Bootstrap this repo from `https://github.com/SamKeightley/interlinked.git` (`BOOTSTRAP.md`).
+
+Or run **zero-typing** directly from your terminal (once bootstrapped, `.agents/interlinked.py` lives locally in your repo):
+
+```bash
+python interlinked.py                            # 0-arg interactive Arrow-Key TUI wizard
+python interlinked.py init -y --save-defaults    # 1-command zero-JSON bootstrap + save global profile
+python .agents/interlinked.py ui                 # Local 127.0.0.1 Visual Control Center in your browser
+```
 
 > [!TIP]
 > **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets (12): `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `ai-agent-platform`, `numerical-dsp`, `cloud-infra-platform`, `mobile-app`, `embedded-firmware`, `legacy-onboard`.
@@ -49,9 +57,9 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 | Pillar & Wiki Page | Key Theories, Research & Practices Canvassed |
 | :--- | :--- |
 | **[00. The 12 First-Principles Laws](./wiki/00-first-principles-laws.md)** | Shannon Rate-Distortion (Token-Rent Accounting), Ashby Requisite Variety, Curry-Howard/Typestate, Rice's Theorem, Metamorphic Oracles, Lehman Subtractive Engineering, Kalman Closed Loops, Gunther USL, Little's Law/Kingman, Promise Theory Idempotency, Parnas Volatility Hiding, & Bayesian Fault Bisection. |
-| **[01. Context Engineering & Hub-and-Spoke](./wiki/01-context-engineering-and-hub-and-spoke.md)** | ETH Zurich *Evaluating AGENTS.md* findings, context rot, Non-Discoverable Filter, 52-line root Hub + `.agents/INDEX.md`, sharded subdirectory `AGENTS.md`, Adaptive Task-Tier Routing (1/2/3), Rule Graduation (`compound-and-prune`), `audit-context`, and ephemeral `session-handoff`. |
+| **[01. Context Engineering & Hub-and-Spoke](./wiki/01-context-engineering-and-hub-and-spoke.md)** | ETH Zurich *Evaluating AGENTS.md* findings, context rot, Non-Discoverable Filter, 52-line root Hub + `.agents/INDEX.md`, Adaptive Task-Tier Routing (1/2/3), Rule Graduation (`compound-and-prune`), `audit-context`, `session-handoff`, and **Zero-Typing HCI** (KLM-GOMS, Recognition over Recall, Hick's Law TUI, Shneiderman Direct Manipulation `ui`, `/` slash palette, Calm `~/.interlinked.json`). |
 | **[02. Dual-Sympathy Code & Architecture](./wiki/02-dual-sympathy-and-software-architecture.md)** | **The 7 Laws of Dual-Sympathy (Human + Agent) Code** (LoB, literal grep-ability, inline type contracts, Inverted-Pyramid file anatomy, token density, explicit effects, zero junk drawers), Ousterhout *Deep Modules*, Parnas *Information Hiding* & *Connascence* file splitting, Functional Core / Imperative Shell, Knowledge-DRY vs. Rule of Three (AHA), 3-Zone Build-vs-Buy (with Clean-Room Exception), Day-1 Quality Ratchets, Token-Economy Auditing, and the **Software Pattern Selection Matrix**. |
-| **[03. Convergent Assurance, Testing & Orchestration](./wiki/03-convergent-assurance-and-testing.md)** | Ending the **Infinite Audit Paradox** (`convergent-audit` + `docs/assurance-ledger.md`: separate lanes, deterministic gates, Quote-First reachability, Zero-Findings Permission, Fresh-Context Defense-Attorney Retraction, hard exit criteria), OWASP ASVS 5.0 / NIST SSDF / CWE Top 25, Killing Test Quality Theater (**Mutation Testing** via `cargo-mutants`/`Stryker`/`mutmut`, Red-Green TDD, PBT/oracles, adversarial attack suites), and **Scale-Invariant Agentic Orchestration** (Contract-First Fan-Out/Fan-In + Clean-Room Blind Test/Impl, Differential Reference Oracles, Mutation Convergence, Seeded DST). |
+| **[03. Convergent Assurance, Testing & Orchestration](./wiki/03-convergent-assurance-and-testing.md)** | Ending the **Infinite Audit Paradox** (`convergent-audit` + `docs/assurance-ledger.md`), OWASP ASVS 5.0 / NIST SSDF / CWE Top 25, **Mutation Testing** (`cargo-mutants`/`Stryker`/`mutmut`, PBT/oracles), and **Default-On Conductor → Disjoint Workers → Two-Stage Gatekeeper Orchestration** (`orchestrate plan` co-change-aware sharding, leased Workers, deterministic `orchestrate verify` fan-in, Clean-Room Chinese-Wall Specifier/Builder, Seeded DST). |
 | **[04. Systems, Networking & Mechanical Sympathy](./wiki/04-systems-networking-and-mechanical-sympathy.md)** | Cryptography & Sans-I/O determinism firewalls (constant-time, volatile zeroization, NIST CAVP/ACVP vectors, ZK soundness), rock-solid networking & **Seeded DST** (pre-auth DoS/amplification bounds, Eclipse/Sybil diversity, backpressure, partition healing), **Mechanical Sympathy** (64-byte cache lines, SoA, false-sharing padding, stack→arena→heap hierarchy, branchless SIMD, Single-Writer Principle, crash-safe atomic persistence), and fail-closed parsers/codecs/compilers/provers (round-trip, idempotency, 3-stage fixpoints). |
 | **[05. Web, UI/UX & Documentation Craft](./wiki/05-web-ui-and-documentation-craft.md)** | Full-stack Web Platform (Progressive Enhancement, rendering modes, CSP/HSTS/CORS/SRI, caching/assets, technical SEO), UI Engineering (3-tier design tokens, view/logic separation, 5 mandatory UI states, WCAG 2.2 AA `axe-core` + Keyboard Tab Test, CWV/frame budgets), and **Documentation & Visual Craft** (Diátaxis 4 lanes, Google Developer Style Guide voice, F-pattern scanning, Cognitive Load, Dual Coding + Tufte publication-grade SVGs/Mermaid charts, and mandatory same-PR `sync-docs` parity). |
 | **[06. Git/PR Hygiene & Legacy Migration](./wiki/06-git-pr-hygiene-and-legacy-migration.md)** | Trunk-Based Development, Git Worktrees & parallel disjoint file ownership, Atomic Conventional Commits (the "And" test), **Zero AI `Co-Authored-By:` policy** (copyright/DCO/Linux kernel), Reviewer-First Draft PRs (`<= 400` LOC + Reviewer Focus Areas), **Risk-Stratified Git History Alignment Matrix** (Controlled Rewrite + `git bundle` vs. `.git-blame-ignore-revs` Forward Epoch vs. Secret Purge), and 4-phase legacy modernization (Churn × Complexity Hotspots + Characterization Tests + Strangler Fig). |
@@ -63,7 +71,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v15.1.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json` automatically).
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v16.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
@@ -112,11 +120,11 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── README.md                       # Quickstart, wiki map, & 3-Ring pack catalog
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Mode 1 Bootstrap (inspect --emit-vars), Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
-├── interlinked.py                  # Zero-dep Python stdlib engine (vendored to .agents/interlinked.py on apply; 18 CLI commands + 15-tool MCP)
+├── interlinked.py                  # Zero-dep Python stdlib engine (0-arg TUI, init, ui web dashboard, orchestrate, 21 CLI commands + 16-tool MCP)
 ├── manifest.json                   # Authoritative catalog (30 core, 10 shims, 14 stacks, 26 domains, 12 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io + fitnessDefaults Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
-├── tests/                          # 42 unit tests across test_interlinked.py (36) and test_evals.py (6)
+├── tests/                          # 47 unit tests across test_interlinked.py (41) and test_evals.py (6)
 ├── evals/                          # Automated 3-arm git-worktree benchmark harness (--execute, --validate, --export-matrix, --score)
 ├── assets/                         # Brand artwork (interlinked-header.jpg & interlinked-logo.jpg)
 ├── wiki/                           # 8-page Diátaxis engineering wiki (incl. 12 First-Principles Laws) + vector SVG diagrams

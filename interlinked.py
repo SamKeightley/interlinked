@@ -1,28 +1,93 @@
 #!/usr/bin/env python3
-"""interlinked CLI: deterministic apply, inspect, check, check-update, verify, budget, guard, pr-check, fragment, posture, install-hooks, cochange, impact, validate-pack, run, scan-skills, map, tasks, doctor, emit-ci, upgrade, and 15-tool read-only MCP server."""
+"""interlinked CLI: deterministic init, apply, inspect, orchestrate, ui, TUI wizard, check, check-update, verify, budget, guard, pr-check, fragment, posture, install-hooks, cochange, impact, validate-pack, run, scan-skills, map, tasks, doctor, emit-ci, upgrade, and 16-tool read-only MCP server."""
 
 from __future__ import annotations
 
 import argparse
 import ast
 import datetime
+import difflib
 import fnmatch
 import functools
 import hashlib
+import http.server
 import json
 import math
 import os
 import re
+import secrets
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Iterable, TextIO
+
+CLI_FALLBACK_VERSION = "16.0.0"
+SUBCOMMAND_ALIASES: dict[str, str] = {
+    "status": "doctor",
+    "health": "doctor",
+    "ship": "pr-check",
+    "pr": "pr-check",
+    "sync": "upgrade",
+    "update": "upgrade",
+    "setup": "init",
+    "web": "ui",
+    "dashboard": "ui",
+    "team": "orchestrate",
+    "swarm": "orchestrate",
+}
+COMMAND_SHIM_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "orchestrate",
+        "agent-orchestration",
+        'orchestrate plan --target . --goal "<goal>" --write-tasks',
+        "Plan disjoint multi-agent worker shards, task leases, and blind verifier gate.",
+    ),
+    (
+        "doctor",
+        "audit-context",
+        "doctor --target .",
+        "Run unified 0-100 harness health dashboard and prioritized remediations.",
+    ),
+    (
+        "ship",
+        "git-pr-workflow",
+        "pr-check --target .",
+        "Evaluate PR scope isolation, LOC budget, and Draft PR readiness.",
+    ),
+    (
+        "audit",
+        "convergent-audit",
+        "verify --target .",
+        "Run bounded convergent security, architecture, and fitness audit.",
+    ),
+    (
+        "spec",
+        "spec-feature",
+        "impact --target .",
+        "Author lean Given/When/Then acceptance spec and map blast radius.",
+    ),
+    (
+        "gc",
+        "garbage-collect",
+        "doctor --target . --check-update",
+        "Sweep stale assurance SHAs, expired retire-when tags, and context entropy.",
+    ),
+    (
+        "handoff",
+        "session-handoff",
+        "tasks --target . list",
+        "Write concise gitignored .agents/handoff.md before switching sessions or agents.",
+    ),
+)
 
 DEFAULT_UPSTREAM_REPO = "https://github.com/SamKeightley/interlinked"
 DEFAULT_UPSTREAM_MANIFEST_URL = "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json"
@@ -596,8 +661,17 @@ def _read_source(
     raise SystemExit(f"Error: template source not found: {src_rel}")
 
 
+def _did_you_mean(bad: str, choices: Iterable[str]) -> str:
+    matches = difflib.get_close_matches(str(bad), [str(c) for c in choices], n=2, cutoff=0.5)
+    if not matches:
+        return ""
+    joined = " or ".join(f"'{m}'" for m in matches)
+    return f" (did you mean {joined}?)"
+
+
 def _load_pack(kit_root: Path, manifest: dict[str, Any], group: str, pack_id: str) -> dict[str, Any]:
-    for entry in manifest.get(group, []):
+    entries = manifest.get(group, [])
+    for entry in entries:
         if entry["id"] == pack_id:
             entry_root = Path(entry.get("_root", kit_root))
             mpath = entry_root / entry["manifest"]
@@ -609,7 +683,8 @@ def _load_pack(kit_root: Path, manifest: dict[str, Any], group: str, pack_id: st
             data["_root"] = entry_root
             data["_packDir"] = mpath.parent
             return data
-    raise SystemExit(f"Error: unknown {group[:-1]} '{pack_id}' in manifest.json")
+    hint = _did_you_mean(pack_id, [e["id"] for e in entries if isinstance(e, dict) and "id" in e])
+    raise SystemExit(f"Error: unknown {group[:-1]} '{pack_id}' in manifest.json{hint}")
 
 
 def _is_skipped(rel: str, skip_patterns: list[str], skip_github: bool) -> bool:
@@ -776,6 +851,105 @@ def _build_glob_shims(shims: list[str], packs: list[dict[str, Any]]) -> list[tup
     return out
 
 
+def _build_command_shims(shims: list[str]) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+    for cmd_name, skill_name, cli_args, desc in COMMAND_SHIM_SPECS:
+        skill_ref = f"`.agents/skills/{skill_name}/SKILL.md`"
+        cli_ref = f"`python .agents/interlinked.py {cli_args}`"
+        if "claude" in shims:
+            out.append(
+                (
+                    f".claude/commands/{cmd_name}.md",
+                    f"generated:command-shim:claude:{cmd_name}",
+                    (
+                        f"---\ndescription: {desc}\n---\n\n"
+                        f"Read and follow {skill_ref} for `$ARGUMENTS`.\n"
+                        f"Run {cli_ref} for deterministic checks.\n"
+                        "Do not duplicate rules here; `AGENTS.md` and `.agents/` are authoritative.\n"
+                    ),
+                )
+            )
+        if "windsurf" in shims:
+            out.append(
+                (
+                    f".windsurf/workflows/{cmd_name}.md",
+                    f"generated:command-shim:windsurf:{cmd_name}",
+                    (
+                        f"---\ndescription: {desc}\n---\n\n"
+                        f"1. Read and follow {skill_ref}.\n"
+                        f"2. Run {cli_ref} for deterministic checks.\n"
+                        "3. Keep `AGENTS.md` and `.agents/` as the single source of truth.\n"
+                    ),
+                )
+            )
+        if "copilot" in shims:
+            out.append(
+                (
+                    f".github/prompts/{cmd_name}.prompt.md",
+                    f"generated:command-shim:copilot:{cmd_name}",
+                    (
+                        f"---\ndescription: {desc}\n---\n\n"
+                        f"Read and follow {skill_ref}.\n"
+                        f"Run {cli_ref} for deterministic checks.\n"
+                        "Do not duplicate rules here; `AGENTS.md` and `.agents/` are authoritative.\n"
+                    ),
+                )
+            )
+    return out
+
+
+def _build_agent_role_shims(shims: list[str]) -> list[tuple[str, str, str]]:
+    if "claude" not in shims:
+        return []
+    return [
+        (
+            ".claude/agents/interlinked-explorer.md",
+            "generated:agent-shim:claude:interlinked-explorer",
+            (
+                "---\n"
+                "name: interlinked-explorer\n"
+                "description: Read-only blast-radius and codebase scout mapping structure and impact before edits.\n"
+                "tools: Read, Grep, Glob, Bash\n"
+                "---\n\n"
+                "Operate strictly read-only; never create, edit, or delete files.\n"
+                "Follow `AGENTS.md` and `.agents/skills/orient-codebase/SKILL.md`.\n"
+                "Run `python .agents/interlinked.py map --target .` and `python .agents/interlinked.py impact --target .`.\n"
+                "Return affected files, public contracts, co-change partners, and targeted tests concisely.\n"
+            ),
+        ),
+        (
+            ".claude/agents/interlinked-worker.md",
+            "generated:agent-shim:claude:interlinked-worker",
+            (
+                "---\n"
+                "name: interlinked-worker\n"
+                "description: Disjoint file-lease implementation worker executing scoped slices under backpressure.\n"
+                "tools: Read, Edit, Write, MultiEdit, Grep, Glob, Bash\n"
+                "---\n\n"
+                "Edit strictly inside your assigned file-lease globs; never touch `AGENTS.md`, `.agents/`, or sibling shards.\n"
+                "Follow `AGENTS.md`, `.agents/INDEX.md`, and `.agents/skills/agent-orchestration/SKILL.md`.\n"
+                "Run targeted tests via `python .agents/interlinked.py run --target . -- <test_cmd>`.\n"
+                "Record task completion evidence and report modified files plus observed test results.\n"
+            ),
+        ),
+        (
+            ".claude/agents/interlinked-verifier.md",
+            "generated:agent-shim:claude:interlinked-verifier",
+            (
+                "---\n"
+                "name: interlinked-verifier\n"
+                "description: Fresh-context Two-Stage Gatekeeper verifier auditing spec compliance and quality read-only.\n"
+                "tools: Read, Grep, Glob, Bash\n"
+                "---\n\n"
+                "Never edit source files; audit with zero builder confirmation bias.\n"
+                "Follow `.agents/skills/agent-orchestration/SKILL.md` and `.agents/skills/convergent-audit/SKILL.md`.\n"
+                "Stage 1 (Spec Compliance): verify each requirement binary PASS/FAIL against diff and tests.\n"
+                "Stage 2 (Quality & Gates): audit security/architecture and run `python .agents/interlinked.py orchestrate verify --target .`.\n"
+            ),
+        ),
+    ]
+
+
 def _seed_fitness_json(base_text: str, pack_defs: list[dict[str, Any]]) -> str:
     try:
         doc = json.loads(base_text)
@@ -826,6 +1000,8 @@ def _collect_spokes(
     skip_patterns: list[str],
     skip_github: bool,
     seed_fitness: bool = True,
+    emit_commands: bool = False,
+    emit_agents: bool = False,
 ) -> tuple[dict[str, tuple[str, str]], list[str], list[str]]:
     """Return (rel -> (source_id, text), index_entries, skipped_rels) for managed spoke files."""
     pack_defs = [_load_pack(kit_root, manifest, "packs", p) for p in packs]
@@ -833,7 +1009,8 @@ def _collect_spokes(
     shim_map = {s["id"]: s for s in manifest.get("shims", [])}
     for sid in shims:
         if sid not in shim_map:
-            raise SystemExit(f"Error: unknown shim '{sid}' in manifest.json")
+            hint = _did_you_mean(sid, shim_map.keys())
+            raise SystemExit(f"Error: unknown shim '{sid}' in manifest.json{hint}")
 
     spokes: dict[str, tuple[str, str]] = {}
     skipped: list[str] = []
@@ -864,6 +1041,12 @@ def _collect_spokes(
     if emit_glob:
         for rel, src_id, content in _build_glob_shims(shims, pack_defs + domain_defs):
             add(rel, src_id, content)
+    if emit_commands:
+        for rel, src_id, content in _build_command_shims(shims):
+            add(rel, src_id, content)
+    if emit_agents:
+        for rel, src_id, content in _build_agent_role_shims(shims):
+            add(rel, src_id, content)
     for ov_item in manifest.get("_overlayFiles", []):
         ov_root = Path(ov_item.get("_root", kit_root))
         add(
@@ -878,37 +1061,73 @@ def _collect_spokes(
     return spokes, index_entries, skipped
 
 
-def cmd_apply(args: argparse.Namespace) -> int:
-    kit_root, target = Path(args.kit_root).resolve(), Path(args.target).resolve()
-    vars_path = Path(args.vars)
-    cfg = json.loads(vars_path.read_text(encoding="utf-8"))
-    overlay_root = _resolve_overlay_dir(getattr(args, "overlay", None), cfg.get("extends"), vars_path)
+def _apply_from_config(
+    kit_root: Path,
+    target: Path,
+    cfg: dict[str, Any],
+    *,
+    overlay_arg: str | None = None,
+    vars_path: Path | None = None,
+    posture_arg: str | None = None,
+    stealth_arg: bool = False,
+    dry_run: bool = False,
+    emit_glob_arg: bool = False,
+    single_agent_arg: bool = False,
+    emit_commands_arg: bool = False,
+    emit_agents_arg: bool = False,
+    no_emit_agents_arg: bool = False,
+    no_embed_cli: bool = False,
+    no_seed_fitness: bool = False,
+    force_arg: bool = False,
+    quiet: bool = False,
+) -> tuple[int, dict[str, Any]]:
+    kit_root, target = kit_root.resolve(), target.resolve()
+    overlay_root = _resolve_overlay_dir(overlay_arg, cfg.get("extends"), vars_path)
     manifest = _merge_overlay_manifest(kit_root, _load_manifest(kit_root), overlay_root)
-    newline, dry_run = _detect_newline(target), args.dry_run
-    force = args.force or bool(cfg.get("overwriteExisting", False))
-    emit_glob = args.emit_glob_shims or bool(cfg.get("emitGlobShims", False))
-    stealth = getattr(args, "stealth", False) or bool(cfg.get("stealth", False))
-    embed_cli = not getattr(args, "no_embed_cli", False) and bool(cfg.get("embedCli", True))
-    seed_fitness = not getattr(args, "no_seed_fitness", False) and bool(cfg.get("seedFitness", True))
-    posture = (getattr(args, "posture", None) or cfg.get("posture") or "standard").strip().lower()
+    newline = _detect_newline(target)
+    force = force_arg or bool(cfg.get("overwriteExisting", False))
+    emit_glob = emit_glob_arg or bool(cfg.get("emitGlobShims", False))
+    emit_commands = emit_commands_arg or bool(cfg.get("emitCommands", False))
+    if single_agent_arg:
+        multi_agent_default = False
+    elif cfg.get("multiAgentDefault") is False:
+        multi_agent_default = False
+    else:
+        multi_agent_default = bool(cfg.get("multiAgentDefault", True))
+    if no_emit_agents_arg:
+        emit_agents = False
+    elif emit_agents_arg:
+        emit_agents = True
+    else:
+        emit_agents = bool(cfg.get("emitAgents", False))
+    stealth = stealth_arg or bool(cfg.get("stealth", False))
+    embed_cli = not no_embed_cli and bool(cfg.get("embedCli", True))
+    seed_fitness = not no_seed_fitness and bool(cfg.get("seedFitness", True))
+    posture = (posture_arg or cfg.get("posture") or "standard").strip().lower()
     if posture not in VALID_POSTURES:
         raise SystemExit(f"Error: invalid posture '{posture}' (expected one of {', '.join(VALID_POSTURES)})")
+
+    def log(msg: str) -> None:
+        if not quiet:
+            print(msg)
 
     preset_name = cfg.get("preset") or None
     preset_domains: list[str] = []
     if preset_name:
-        if preset_name not in manifest.get("presets", {}):
-            raise SystemExit(f"Error: unknown preset '{preset_name}'")
-        preset_domains = list(manifest["presets"][preset_name].get("domains", []))
+        presets_map = manifest.get("presets", {})
+        if preset_name not in presets_map:
+            hint = _did_you_mean(preset_name, presets_map.keys())
+            raise SystemExit(f"Error: unknown preset '{preset_name}'{hint}")
+        preset_domains = list(presets_map[preset_name].get("domains", []))
 
     packs = _dedup(list(cfg.get("packs", [])))
     domains = _dedup(preset_domains + list(cfg.get("domains", [])))
     shims = _dedup(list(cfg.get("shims", [])))
     skip_patterns = list(cfg.get("skipPaths", []))
     placeholders = dict(cfg.get("placeholders", {}))
-    skip_github = (target / ".github" / ".git").exists() and not (target / ".git").exists() and not args.force
+    skip_github = (target / ".github" / ".git").exists() and not (target / ".git").exists() and not force_arg
     if skip_github:
-        print("GUARDRAIL: detected .github/.git without root .git; skipping .github/*")
+        log("GUARDRAIL: detected .github/.git without root .git; skipping .github/*")
 
     spokes, index_entries, skipped_spokes = _collect_spokes(
         kit_root,
@@ -920,6 +1139,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
         skip_patterns,
         skip_github,
         seed_fitness=seed_fitness,
+        emit_commands=emit_commands,
+        emit_agents=emit_agents,
     )
     if embed_cli:
         cli_src = kit_root / "interlinked.py"
@@ -962,16 +1183,17 @@ def cmd_apply(args: argparse.Namespace) -> int:
     )
 
     verb = "WOULD WRITE" if dry_run else "WRITE"
+    written_files: list[str] = []
     for item in manifest["core"]:
         rel = _posix(item["target"])
         if rel not in PROTECTED_FILES and rel != INDEX_REL:
             continue
         if rel in skipped_set:
-            print(f"SKIP (guardrail/skipPaths): {rel}")
+            log(f"SKIP (guardrail/skipPaths): {rel}")
             continue
         dest = target / rel
         if rel in PROTECTED_FILES and dest.exists() and not force:
-            print(f"SKIP (exists): {rel}")
+            log(f"SKIP (exists): {rel}")
             continue
         item_root = Path(item.get("_root", kit_root))
         rendered = _read_source(item["source"], item_root, kit_root)
@@ -987,7 +1209,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
         if rel in blocks_by_target:
             rendered = _apply_overlay_blocks(rel, rendered)
         _write_text(dest, rendered, newline, dry_run)
-        print(f"{verb}: {rel}")
+        written_files.append(rel)
+        log(f"{verb}: {rel}")
 
     for extra_rel in sorted(blocks_by_target):
         if extra_rel in active_core_targets or extra_rel in spokes or extra_rel in skipped_set:
@@ -1000,10 +1223,11 @@ def cmd_apply(args: argparse.Namespace) -> int:
             updated_extra = _apply_overlay_blocks(extra_rel, orig_extra)
             if updated_extra != orig_extra.replace("\r\n", "\n").replace("\r", "\n"):
                 _write_text(extra_dest, updated_extra, newline, dry_run)
-                print(f"{verb}: {extra_rel}")
+                written_files.append(extra_rel)
+                log(f"{verb}: {extra_rel}")
 
     for srel in skipped_spokes:
-        print(f"SKIP (guardrail/skipPaths): {srel}")
+        log(f"SKIP (guardrail/skipPaths): {srel}")
 
     managed: dict[str, dict[str, str]] = {}
     for rel, (src_id, content) in sorted(spokes.items()):
@@ -1016,14 +1240,15 @@ def cmd_apply(args: argparse.Namespace) -> int:
             except OSError:
                 pass
         managed[rel] = {"source": src_id, "sha256": _sha256(data)}
-        print(f"{verb}: {rel}")
+        written_files.append(rel)
+        log(f"{verb}: {rel}")
 
     if stealth:
         if _update_stealth_exclude(target, stealth_entries, newline, dry_run):
-            print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .git/info/exclude")
+            log(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .git/info/exclude")
     else:
         if _merge_gitignore(target, manifest.get("gitignoreRecommended", [".agents/handoff.md"]), newline, dry_run):
-            print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .gitignore")
+            log(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: .gitignore")
 
     lock: dict[str, Any] = {
         "schemaVersion": manifest.get("schemaVersion", "1.0.0"),
@@ -1032,11 +1257,14 @@ def cmd_apply(args: argparse.Namespace) -> int:
         "upstreamRepo": manifest.get("upstreamRepo", DEFAULT_UPSTREAM_REPO),
         "upstreamManifestUrl": manifest.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL),
         "posture": posture,
+        "multiAgentDefault": multi_agent_default,
         "preset": preset_name,
         "packs": packs,
         "domains": domains,
         "shims": shims,
         "emitGlobShims": emit_glob,
+        "emitCommands": emit_commands,
+        "emitAgents": emit_agents,
         "embedCli": embed_cli,
         "seedFitness": seed_fitness,
         "stealth": stealth,
@@ -1046,8 +1274,41 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if overlay_root is not None:
         lock["overlay"] = str(overlay_root)
     _write_text(target / LOCK_REL, json.dumps(lock, indent=2) + "\n", newline, dry_run)
-    print(f"{verb}: {LOCK_REL}")
-    return 0 if dry_run else run_check(target, strict_ledger=False, as_json=False)
+    written_files.append(LOCK_REL)
+    log(f"{verb}: {LOCK_REL}")
+    if dry_run:
+        return 0, {"ok": True, "dryRun": True, "writtenFiles": written_files, "lock": lock, "check": None}
+    if quiet:
+        chk = _evaluate_check(target, strict_ledger=False)
+        return (0 if chk["ok"] else 1), {"ok": bool(chk["ok"]), "dryRun": False, "writtenFiles": written_files, "lock": lock, "check": chk}
+    rc = run_check(target, strict_ledger=False, as_json=False)
+    return rc, {"ok": rc == 0, "dryRun": False, "writtenFiles": written_files, "lock": lock}
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    kit_root, target = Path(args.kit_root).resolve(), Path(args.target).resolve()
+    vars_path = Path(args.vars)
+    cfg = json.loads(vars_path.read_text(encoding="utf-8"))
+    rc, _ = _apply_from_config(
+        kit_root,
+        target,
+        cfg,
+        overlay_arg=getattr(args, "overlay", None),
+        vars_path=vars_path,
+        posture_arg=getattr(args, "posture", None),
+        stealth_arg=bool(getattr(args, "stealth", False)),
+        dry_run=bool(args.dry_run),
+        emit_glob_arg=bool(args.emit_glob_shims),
+        single_agent_arg=bool(getattr(args, "single_agent", False)),
+        emit_commands_arg=bool(getattr(args, "emit_commands", False)),
+        emit_agents_arg=bool(getattr(args, "emit_agents", False)),
+        no_emit_agents_arg=bool(getattr(args, "no_emit_agents", False)),
+        no_embed_cli=bool(getattr(args, "no_embed_cli", False)),
+        no_seed_fitness=bool(getattr(args, "no_seed_fitness", False)),
+        force_arg=bool(args.force),
+        quiet=False,
+    )
+    return rc
 
 
 def _exists_exact_case(base_dir: Path, rel_str: str, cache: dict[Path, set[str]]) -> tuple[bool, bool]:
@@ -1157,8 +1418,12 @@ def _evaluate_check(
             [target / rel for rel in THIN_ROOT_SHIMS]
             + sorted((target / ".cursor/rules").glob("*.mdc"))
             + sorted((target / ".claude/rules").glob("*.md"))
+            + sorted((target / ".claude/commands").glob("*.md"))
+            + sorted((target / ".claude/agents").glob("*.md"))
             + sorted((target / ".windsurf/rules").glob("*.md"))
+            + sorted((target / ".windsurf/workflows").glob("*.md"))
             + sorted((target / ".github/instructions").glob("*.instructions.md"))
+            + sorted((target / ".github/prompts").glob("*.prompt.md"))
         )
         if p.is_file()
     ]
@@ -2248,6 +2513,35 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
             },
             "annotations": ro_hints,
         },
+        {
+            "name": "plan_orchestration",
+            "description": "Compute a deterministic read-only multi-agent orchestration plan: provably disjoint worker file-lease shards, co-change coupling preservation/warnings, Wave 0 shared boundary contracts, and <25-line Worker + Fresh-Context Two-Stage Gatekeeper Verifier briefs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "goal": {"type": "string", "description": "Engineering goal to partition across parallel workers and blind verifier."},
+                    "files": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ],
+                        "description": "Optional CSV string or list of repo-relative files to shard.",
+                    },
+                    "shards": {
+                        "type": "string",
+                        "description": "Optional explicit disjoint shard spec (e.g. 'worker-1:src/core/**,src/types.rs;worker-2:src/api/**').",
+                    },
+                    "workers": {
+                        "type": "integer",
+                        "description": "Maximum parallel worker shards (1-8, default 3).",
+                    },
+                },
+                "required": ["goal"],
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
     ]
 
 
@@ -2288,7 +2582,8 @@ def _mcp_call_tool(
         path = rules.get(rname) or rules.get(rname.removesuffix(".md"))
         if path is None:
             avail = sorted({k for k in rules if not k.endswith(".md")})
-            return err_result(f"Unknown rule {rname!r}. Available rules: {', '.join(avail)}")
+            hint = _did_you_mean(rname.removesuffix(".md"), avail)
+            return err_result(f"Unknown rule {rname!r}{hint}. Available rules: {', '.join(avail)}")
         return ok_result(path.read_text(encoding="utf-8", errors="ignore"))
 
     if name == "read_skill":
@@ -2298,7 +2593,9 @@ def _mcp_call_tool(
         _, skills = _mcp_collect_catalog(kit_root, manifest)
         path = skills.get(sname)
         if path is None:
-            return err_result(f"Unknown skill {sname!r}. Available skills: {', '.join(sorted(skills))}")
+            avail_sk = sorted(skills)
+            hint = _did_you_mean(sname, avail_sk)
+            return err_result(f"Unknown skill {sname!r}{hint}. Available skills: {', '.join(avail_sk)}")
         return ok_result(path.read_text(encoding="utf-8", errors="ignore"))
 
     if name == "run_check":
@@ -2435,6 +2732,27 @@ def _mcp_call_tool(
             tgt,
             base=arguments.get("base"),
             max_loc=int(arguments.get("maxLoc", 400)),
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "plan_orchestration":
+        goal = str(arguments.get("goal", "")).strip()
+        if not goal:
+            return err_result("Missing required 'goal' for plan_orchestration")
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        raw_files = arguments.get("files")
+        files_override_orch: list[str] | None = None
+        if isinstance(raw_files, str):
+            files_override_orch = [f.strip() for f in raw_files.split(",") if f.strip()]
+        elif isinstance(raw_files, list):
+            files_override_orch = [str(f).strip() for f in raw_files if str(f).strip()]
+        payload = _evaluate_orchestrate_plan(
+            tgt,
+            goal=goal,
+            files_override=files_override_orch,
+            shards_spec=arguments.get("shards"),
+            workers=int(arguments.get("workers", 3)),
+            write_tasks=False,
         )
         return ok_result(json.dumps(payload, indent=2))
 
@@ -2584,6 +2902,8 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         skip_patterns,
         skip_github,
         seed_fitness=seed_fitness,
+        emit_commands=bool(lock.get("emitCommands", False)),
+        emit_agents=bool(lock.get("emitAgents", False)),
     )
     cli_src = kit_root / "interlinked.py"
     if embed_cli and cli_src.is_file() and not _is_skipped(EMBED_CLI_REL, skip_patterns, skip_github):
@@ -2717,6 +3037,9 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                 "upstreamManifestUrl", lock.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL)
             ),
             "posture": lock.get("posture", "standard"),
+            "multiAgentDefault": bool(lock.get("multiAgentDefault", True)),
+            "emitCommands": bool(lock.get("emitCommands", False)),
+            "emitAgents": bool(lock.get("emitAgents", False)),
             "embedCli": embed_cli,
             "seedFitness": seed_fitness,
             "managedFiles": dict(sorted(managed.items())),
@@ -3036,13 +3359,17 @@ def _evaluate_budget(
         for wf in sorted((target / ".windsurf/rules").glob("*.md")):
             always_items.append({**measure_file(wf), "category": "always-shim"})
 
-    for cond_dir, pat in (
-        (target / ".claude/rules", "*.md"),
-        (target / ".github/instructions", "*.instructions.md"),
+    for cond_dir, pat, cat in (
+        (target / ".claude/rules", "*.md", "glob-shim"),
+        (target / ".claude/commands", "*.md", "command-shim"),
+        (target / ".claude/agents", "*.md", "agent-role-shim"),
+        (target / ".windsurf/workflows", "*.md", "command-shim"),
+        (target / ".github/instructions", "*.instructions.md", "glob-shim"),
+        (target / ".github/prompts", "*.prompt.md", "command-shim"),
     ):
         if cond_dir.is_dir():
             for cf in sorted(cond_dir.glob(pat)):
-                conditional_items.append({**measure_file(cf), "category": "glob-shim"})
+                conditional_items.append({**measure_file(cf), "category": cat})
 
     for root, dirs, files in os.walk(target):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_WALK_DIRS)
@@ -3204,7 +3531,9 @@ def _is_governance_companion_path(rel_posix: str) -> bool:
         return True
     if rel in THIN_ROOT_SHIMS or rel in (".gitignore", ".cursorignore", ".github/pull_request_template.md"):
         return True
-    return rel.startswith((".agents/", "docs/", ".cursor/", ".claude/", ".windsurf/", ".github/instructions/"))
+    return rel.startswith(
+        (".agents/", "docs/", ".cursor/", ".claude/", ".windsurf/", ".github/instructions/", ".github/prompts/")
+    )
 
 
 def _has_glob_meta(pattern: str) -> bool:
@@ -4383,8 +4712,12 @@ def _collect_skill_scan_targets(
     for glob_dir, pat in (
         (target / ".cursor/rules", "*.mdc"),
         (target / ".claude/rules", "*.md"),
+        (target / ".claude/commands", "*.md"),
+        (target / ".claude/agents", "*.md"),
         (target / ".windsurf/rules", "*.md"),
+        (target / ".windsurf/workflows", "*.md"),
         (target / ".github/instructions", "*.instructions.md"),
+        (target / ".github/prompts", "*.prompt.md"),
     ):
         if glob_dir.is_dir():
             for fp in sorted(glob_dir.glob(pat)):
@@ -6202,6 +6535,9 @@ def _evaluate_inspect(
     if posture not in VALID_POSTURES:
         posture = "standard"
     emit_glob = bool(user_defaults.get("emitGlobShims", False))
+    multi_agent_default = False if user_defaults.get("multiAgentDefault") is False else True
+    emit_commands = bool(user_defaults.get("emitCommands", False))
+    emit_agents = bool(user_defaults.get("emitAgents", False))
 
     # 9. Detect PROJECT_NAME, TECH_STACK, and ready-to-edit varsTemplate
     project_name = target.name or "project"
@@ -6241,7 +6577,10 @@ def _evaluate_inspect(
         "domains": rec_domains,
         "shims": shims,
         "posture": posture,
+        "multiAgentDefault": multi_agent_default,
         "emitGlobShims": emit_glob,
+        "emitCommands": emit_commands,
+        "emitAgents": emit_agents,
         "placeholders": {
             "PROJECT_NAME": project_name,
             "PROJECT_SUMMARY": "TBD",
@@ -6272,6 +6611,9 @@ def _evaluate_inspect(
         "preset": best_preset,
         "shims": shims,
         "posture": posture,
+        "multiAgentDefault": multi_agent_default,
+        "emitCommands": emit_commands,
+        "emitAgents": emit_agents,
         "commands": commands,
         "traits": traits,
         "shardedCandidates": sharded_candidates,
@@ -7173,17 +7515,2605 @@ def cmd_fragment(args: argparse.Namespace) -> int:
     raise SystemExit(f"Error: unknown fragment action '{action}'")
 
 
+# ---------------------------------------------------------------------------
+# 8. Zero-JSON One-Command Bootstrap (init) & Global Defaults Saver
+# ---------------------------------------------------------------------------
+
+
+def _scrub_placeholder_tokens(text: str) -> str:
+    return PLACEHOLDER_RE.sub(lambda m: m.group(0).strip("{}"), text)
+
+
+def _extract_project_summary(target: Path) -> str:
+    fallback = "Repository governed by interlinked engineering baseline."
+    for rname in ("README.md", "readme.md", "Readme.md"):
+        rp = target / rname
+        if not rp.is_file():
+            continue
+        raw = _read_bounded_text(rp, 16384)
+        if not raw:
+            continue
+        cleaned = FENCE_RE.sub("", raw)
+        cleaned = re.sub(r"<!--.*?-->", "", cleaned, flags=re.S)
+        paragraphs: list[list[str]] = []
+        quote_paragraphs: list[list[str]] = []
+        cur: list[str] = []
+        cur_q: list[str] = []
+        for raw_ln in cleaned.splitlines():
+            s = raw_ln.strip()
+            if not s:
+                if cur:
+                    paragraphs.append(cur)
+                    cur = []
+                if cur_q:
+                    quote_paragraphs.append(cur_q)
+                    cur_q = []
+                continue
+            if s.startswith(("#", "|", "---", "***", "===", "<p", "</p", "<div", "</div", "<img", "<a ", "![", "[![")):
+                if cur:
+                    paragraphs.append(cur)
+                    cur = []
+                continue
+            if re.fullmatch(r"(?:\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)|!\[[^\]]*\]\([^)]*\)|\s)+", s):
+                continue
+            if s.startswith(">"):
+                q_body = s.lstrip(">").strip()
+                if q_body and not q_body.startswith("[!"):
+                    cur_q.append(q_body)
+                continue
+            if s.startswith(("- ", "* ")) and len(cur) == 0:
+                continue
+            cur.append(s)
+        if cur:
+            paragraphs.append(cur)
+        if cur_q:
+            quote_paragraphs.append(cur_q)
+
+        for cand_list in (paragraphs, quote_paragraphs):
+            for para in cand_list:
+                joined = " ".join(para)
+                joined = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", joined)
+                joined = " ".join(joined.split()).strip()
+                joined = _scrub_placeholder_tokens(joined)
+                if len(joined) >= 12:
+                    return (joined[:217].rstrip() + "...") if len(joined) > 220 else joined
+
+    pkg_path = target / "package.json"
+    if pkg_path.is_file():
+        try:
+            pj = json.loads(_read_bounded_text(pkg_path, 32768))
+            if isinstance(pj, dict) and isinstance(pj.get("description"), str) and pj["description"].strip():
+                desc = _scrub_placeholder_tokens(" ".join(pj["description"].split()))
+                if desc:
+                    return desc[:220]
+        except json.JSONDecodeError:
+            pass
+
+    for toml_name in ("Cargo.toml", "pyproject.toml"):
+        tp = target / toml_name
+        if tp.is_file():
+            txt = _read_bounded_text(tp, 32768)
+            m = re.search(r'(?m)^\s*description\s*=\s*"([^"\r\n]+)"', txt)
+            if m and m.group(1).strip():
+                desc = _scrub_placeholder_tokens(" ".join(m.group(1).split()))
+                if desc:
+                    return desc[:220]
+
+    return fallback
+
+
+def _build_canonical_example_rows(target: Path) -> str:
+    all_files, _ = _discover_inspect_paths(target)
+    src_files = [
+        f
+        for f in all_files
+        if Path(f).suffix.lower() in INSPECT_SOURCE_EXTS
+        and not _is_governance_companion_path(f)
+    ]
+    if not src_files:
+        return "| Core Module | `src/` (populate as first module lands) |"
+
+    non_tests = [f for f in src_files if not _is_test_file(f)]
+    tests = [f for f in src_files if _is_test_file(f)]
+
+    def _rank_source(rel: str) -> tuple[int, int, str]:
+        parts = Path(rel).parts
+        preferred_top = 0 if (parts and parts[0] in ("src", "crates", "packages", "lib", "app", "pkg")) else 1
+        return (preferred_top, len(parts), rel)
+
+    non_tests.sort(key=_rank_source)
+    tests.sort(key=lambda r: (len(Path(r).parts), r))
+
+    rows: list[str] = []
+    if non_tests:
+        f0 = non_tests[0]
+        stem0 = Path(f0).stem.lower()
+        lbl0 = "Entrypoint" if stem0 in ("main", "lib", "mod", "index", "app", "cli") else "Core Module"
+        rows.append(f"| {lbl0} | `{f0}` |")
+    if tests:
+        rows.append(f"| Test Suite | `{tests[0]}` |")
+    elif len(non_tests) >= 2:
+        f1 = non_tests[1]
+        stem1 = _scrub_placeholder_tokens(Path(f1).stem.replace("_", " ").replace("-", " ").title()) or "Module"
+        rows.append(f"| {stem1} | `{f1}` |")
+
+    return "\n".join(rows) if rows else "| Core Module | `src/` (populate as first module lands) |"
+
+
+def _evaluate_init(
+    target: Path,
+    kit_root: Path,
+    *,
+    preset_override: str | None = None,
+    packs_override: list[str] | None = None,
+    domains_override: list[str] | None = None,
+    shims_override: list[str] | None = None,
+    posture_override: str | None = None,
+    single_agent: bool = False,
+    multi_agent_override: bool | None = None,
+    emit_commands: bool = False,
+    emit_agents: bool = False,
+    no_emit_agents: bool = False,
+    emit_glob_shims: bool = False,
+    stealth: bool = False,
+    save_defaults: bool = False,
+    defaults_path: Path | None = None,
+    dry_run: bool = False,
+    force: bool = False,
+    quiet: bool = False,
+) -> tuple[int, dict[str, Any]]:
+    target = target.resolve()
+    kit_root = kit_root.resolve()
+    manifest = _load_manifest(kit_root)
+
+    inspect_defaults: Path | None = None
+    if defaults_path is not None:
+        dp = defaults_path.expanduser().resolve()
+        if dp.is_file():
+            inspect_defaults = dp
+        elif not save_defaults:
+            raise SystemExit(f"Error: defaults file not found: {dp}")
+
+    ins = _evaluate_inspect(target, kit_root=kit_root, defaults_path=inspect_defaults)
+    vtpl = dict(ins["varsTemplate"])
+    placeholders = dict(vtpl["placeholders"])
+
+    valid_packs = [p["id"] for p in manifest.get("packs", [])]
+    valid_domains = [d["id"] for d in manifest.get("domains", [])]
+    valid_presets = manifest.get("presets", {})
+    valid_shims = [s["id"] for s in manifest.get("shims", [])]
+    pack_name_by_id = {p["id"]: p.get("name", p["id"]) for p in manifest.get("packs", [])}
+
+    preset_name = preset_override if preset_override is not None else vtpl.get("preset")
+    if preset_name:
+        if preset_name not in valid_presets:
+            hint = _did_you_mean(preset_name, valid_presets.keys())
+            raise SystemExit(f"Error: unknown preset '{preset_name}'{hint}")
+
+    if packs_override is not None:
+        for pid in packs_override:
+            if pid not in valid_packs:
+                hint = _did_you_mean(pid, valid_packs)
+                raise SystemExit(f"Error: unknown pack '{pid}' in manifest.json{hint}")
+        packs = _dedup(list(packs_override))
+        placeholders["TECH_STACK"] = (
+            ", ".join(pack_name_by_id.get(pid, pid) for pid in packs) if packs else "General / Polyglot"
+        )
+    else:
+        packs = list(vtpl.get("packs", []))
+
+    if domains_override is not None:
+        for did in domains_override:
+            if did not in valid_domains:
+                hint = _did_you_mean(did, valid_domains)
+                raise SystemExit(f"Error: unknown domain '{did}' in manifest.json{hint}")
+        domains = _dedup(list(domains_override))
+    else:
+        domains = list(vtpl.get("domains", []))
+
+    if preset_name:
+        domains = _dedup(list(valid_presets[preset_name].get("domains", [])) + domains)
+
+    if shims_override is not None:
+        for sid in shims_override:
+            if sid not in valid_shims:
+                hint = _did_you_mean(sid, valid_shims)
+                raise SystemExit(f"Error: unknown shim '{sid}' in manifest.json{hint}")
+        shims = _dedup(list(shims_override))
+    else:
+        shims = list(vtpl.get("shims", ["claude", "cursor", "copilot"]))
+
+    posture = (posture_override or vtpl.get("posture") or "standard").strip().lower()
+    if posture not in VALID_POSTURES:
+        raise SystemExit(f"Error: invalid posture '{posture}' (expected one of {', '.join(VALID_POSTURES)})")
+
+    if single_agent:
+        multi_agent = False
+    elif multi_agent_override is not None:
+        multi_agent = bool(multi_agent_override)
+    else:
+        multi_agent = bool(vtpl.get("multiAgentDefault", True))
+
+    eff_emit_commands = bool(emit_commands or vtpl.get("emitCommands", False))
+    if no_emit_agents:
+        eff_emit_agents = False
+    elif emit_agents:
+        eff_emit_agents = True
+    else:
+        eff_emit_agents = bool(vtpl.get("emitAgents", False))
+    eff_emit_glob = bool(emit_glob_shims or vtpl.get("emitGlobShims", False))
+    eff_stealth = bool(stealth or vtpl.get("stealth", False))
+
+    placeholders["PROJECT_NAME"] = _scrub_placeholder_tokens(str(placeholders.get("PROJECT_NAME") or target.name or "project"))
+    placeholders["PROJECT_SUMMARY"] = _extract_project_summary(target)
+    placeholders["CANONICAL_EXAMPLE_ROWS"] = _build_canonical_example_rows(target)
+
+    legacy_dirs = [d for d in ("legacy", "deprecated", "old", "archive") if (target / d).is_dir()]
+    if legacy_dirs:
+        placeholders["LEGACY_QUARANTINE"] = (
+            ", ".join(f"`{d}/`" for d in legacy_dirs) + " — legacy surface; do not imitate in new modules."
+        )
+    else:
+        placeholders["LEGACY_QUARANTINE"] = "None (greenfield / no quarantined legacy directories)."
+
+    landmines: list[str] = []
+    traits = ins.get("traits", {})
+    if traits.get("noStd"):
+        landmines.append("- Core crates enforce `#![no_std]`; avoid `std` imports in core paths.")
+    if traits.get("forbidUnsafe"):
+        landmines.append("- Production code enforces `#![forbid(unsafe_code)]`.")
+    if ins.get("topology") == "multi-repo-umbrella":
+        landmines.append("- `.github/` is a separate git repository; keep root commits outside `.github/`.")
+    landmines.append("- Keep `AGENTS.md` under 100 lines; register new rules and skills in `.agents/INDEX.md`.")
+    placeholders["KNOWN_LANDMINES"] = "\n".join(landmines)
+
+    for ph_k, ph_v in list(placeholders.items()):
+        placeholders[ph_k] = _scrub_placeholder_tokens(str(ph_v))
+
+    cfg: dict[str, Any] = {
+        "preset": preset_name,
+        "packs": packs,
+        "domains": domains,
+        "shims": shims,
+        "posture": posture,
+        "multiAgentDefault": multi_agent,
+        "emitCommands": eff_emit_commands,
+        "emitAgents": eff_emit_agents,
+        "emitGlobShims": eff_emit_glob,
+        "stealth": eff_stealth,
+        "placeholders": placeholders,
+    }
+
+    saved_defaults_str: str | None = None
+    if save_defaults:
+        save_p = (
+            defaults_path.expanduser().resolve()
+            if defaults_path is not None
+            else (Path.home() / ".interlinked.json")
+        )
+        existing_def: dict[str, Any] = {}
+        if save_p.is_file():
+            try:
+                loaded_d = json.loads(save_p.read_text(encoding="utf-8"))
+                if isinstance(loaded_d, dict):
+                    existing_def = loaded_d
+            except (OSError, json.JSONDecodeError):
+                pass
+        existing_def.update(
+            {
+                "shims": shims,
+                "posture": posture,
+                "multiAgentDefault": multi_agent,
+                "emitCommands": eff_emit_commands,
+                "emitAgents": eff_emit_agents,
+                "emitGlobShims": eff_emit_glob,
+                "defaultDomains": domains,
+            }
+        )
+        _write_text(save_p, json.dumps(existing_def, indent=2) + "\n", _detect_newline(target), dry_run=dry_run)
+        saved_defaults_str = str(save_p)
+        if not quiet:
+            print(f"{'WOULD WRITE' if dry_run else 'WRITE'}: {save_p}")
+
+    rc, apply_res = _apply_from_config(
+        kit_root,
+        target,
+        cfg,
+        posture_arg=posture,
+        stealth_arg=eff_stealth,
+        dry_run=dry_run,
+        emit_glob_arg=eff_emit_glob,
+        single_agent_arg=not multi_agent,
+        emit_commands_arg=eff_emit_commands,
+        emit_agents_arg=eff_emit_agents,
+        no_emit_agents_arg=not eff_emit_agents,
+        force_arg=force,
+        quiet=quiet,
+    )
+    summary_payload: dict[str, Any] = {
+        "ok": rc == 0,
+        "target": str(target),
+        "topology": ins["topology"],
+        "preset": preset_name,
+        "packs": packs,
+        "domains": domains,
+        "shims": shims,
+        "posture": posture,
+        "multiAgentDefault": multi_agent,
+        "emitCommands": eff_emit_commands,
+        "emitAgents": eff_emit_agents,
+        "emitGlobShims": eff_emit_glob,
+        "stealth": eff_stealth,
+        "dryRun": dry_run,
+        "savedDefaultsPath": saved_defaults_str,
+        "placeholders": placeholders,
+        "writtenFiles": apply_res.get("writtenFiles", []),
+    }
+    return rc, summary_payload
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    packs_ov = [x.strip() for x in args.packs.split(",") if x.strip()] if args.packs is not None else None
+    domains_ov = [x.strip() for x in args.domains.split(",") if x.strip()] if args.domains is not None else None
+    shims_ov = [x.strip() for x in args.shims.split(",") if x.strip()] if args.shims is not None else None
+    def_path = Path(args.defaults_path) if args.defaults_path else None
+    rc, payload = _evaluate_init(
+        Path(args.target),
+        Path(args.kit_root),
+        preset_override=args.preset,
+        packs_override=packs_ov,
+        domains_override=domains_ov,
+        shims_override=shims_ov,
+        posture_override=args.posture,
+        single_agent=bool(args.single_agent),
+        emit_commands=bool(args.emit_commands),
+        emit_agents=bool(args.emit_agents),
+        no_emit_agents=bool(args.no_emit_agents),
+        emit_glob_shims=bool(args.emit_glob_shims),
+        stealth=bool(args.stealth),
+        save_defaults=bool(args.save_defaults),
+        defaults_path=def_path,
+        dry_run=bool(args.dry_run),
+        force=bool(args.force),
+        quiet=bool(args.json),
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    return rc
+
+
+# ---------------------------------------------------------------------------
+# 9. Deterministic Multi-Agent Orchestrator (orchestrate plan | verify | status)
+# ---------------------------------------------------------------------------
+
+CONTRACT_EXTS = {".h", ".hpp", ".hh", ".proto", ".graphql", ".gql", ".avsc", ".fbs", ".capnp"}
+CONTRACT_STEMS = {
+    "types", "type", "schema", "schemas", "contract", "contracts",
+    "interface", "interfaces", "protocol", "protocols", "openapi",
+}
+
+
+def _is_contract_or_schema_file(rel_posix: str) -> bool:
+    rel = _posix(rel_posix)
+    name_low = Path(rel).name.lower()
+    if name_low.endswith(".d.ts"):
+        return True
+    p = Path(name_low)
+    if p.suffix in CONTRACT_EXTS:
+        return True
+    stem = p.stem
+    if stem in CONTRACT_STEMS:
+        return True
+    return stem.endswith(("_types", "_schema", "_schemas", "_contract", "_contracts", ".schema", ".types"))
+
+
+def _mine_cochange_couplings(
+    target: Path,
+    min_commits: int = 2,
+    min_confidence: float = 0.6,
+    max_commits: int = 200,
+) -> list[dict[str, Any]]:
+    chk = _git(target, "rev-parse", "--is-inside-work-tree")
+    if not chk or chk.returncode != 0:
+        return []
+    log_res = _git(
+        target,
+        "log",
+        "-n",
+        str(max_commits),
+        "--name-only",
+        "--pretty=format:---COMMIT---",
+        timeout=15,
+    )
+    if not log_res or log_res.returncode != 0:
+        return []
+
+    file_counts: dict[str, int] = {}
+    co_counts: dict[tuple[str, str], int] = {}
+    for block in log_res.stdout.split("---COMMIT---"):
+        files = sorted(set(_posix(ln.strip()) for ln in block.splitlines() if ln.strip()))
+        if not files or len(files) > 30:
+            continue
+        for f in files:
+            file_counts[f] = file_counts.get(f, 0) + 1
+        for i, a in enumerate(files):
+            for b in files[i + 1 :]:
+                co_counts[(a, b)] = co_counts.get((a, b), 0) + 1
+
+    couplings: list[dict[str, Any]] = []
+    for (a, b), co in sorted(co_counts.items()):
+        if co < min_commits:
+            continue
+        ca, cb = file_counts.get(a, 0), file_counts.get(b, 0)
+        if ca == 0 or cb == 0:
+            continue
+        conf_a = co / ca
+        conf_b = co / cb
+        max_conf = max(conf_a, conf_b)
+        if max_conf < min_confidence:
+            continue
+        if not (target / a).is_file() or not (target / b).is_file():
+            continue
+        if _is_governance_companion_path(a) or _is_governance_companion_path(b):
+            continue
+        couplings.append(
+            {
+                "fileA": a,
+                "fileB": b,
+                "coChanges": co,
+                "confidence": round(max_conf, 3),
+                "confidenceAtoB": round(conf_a, 3),
+                "confidenceBtoA": round(conf_b, 3),
+            }
+        )
+    couplings.sort(key=lambda c: (-c["confidence"], -c["coChanges"], c["fileA"], c["fileB"]))
+    return couplings
+
+
+def _parse_shards_spec(
+    target: Path, shards_spec: str
+) -> tuple[list[tuple[str, list[str]]], list[dict[str, Any]], str | None]:
+    entries = [seg.strip() for seg in shards_spec.split(";") if seg.strip()]
+    if not entries:
+        return [], [], "Empty --shards specification."
+
+    shards: list[tuple[str, list[str]]] = []
+    seen_ids: set[str] = set()
+    for idx, seg in enumerate(entries, start=1):
+        if ":" in seg:
+            raw_id, raw_globs = seg.split(":", 1)
+            wid = raw_id.strip()
+        else:
+            wid = f"worker-{idx}"
+            raw_globs = seg
+        if not wid:
+            return [], [], f"Empty worker ID in --shards segment {seg!r}."
+        if wid in seen_ids:
+            return [], [], f"Duplicate worker ID '{wid}' in --shards."
+        globs = _dedup([_posix(g.strip()) for g in raw_globs.split(",") if g.strip()])
+        if not globs:
+            return [], [], f"Worker '{wid}' in --shards has no file globs."
+        seen_ids.add(wid)
+        shards.append((wid, globs))
+
+    overlaps: list[dict[str, Any]] = []
+    for i in range(len(shards)):
+        w1, globs1 = shards[i]
+        for j in range(i + 1, len(shards)):
+            w2, globs2 = shards[j]
+            for g1 in globs1:
+                for g2 in globs2:
+                    if _globs_overlap(target, g1, g2):
+                        overlaps.append(
+                            {"workerA": w1, "globA": g1, "workerB": w2, "globB": g2}
+                        )
+    if overlaps:
+        ov0 = overlaps[0]
+        err = (
+            f"Overlapping shard globs rejected: {ov0['workerA']} ('{ov0['globA']}') overlaps "
+            f"{ov0['workerB']} ('{ov0['globB']}'). Worker file leases must be provably disjoint."
+        )
+        return shards, overlaps, err
+    return shards, [], None
+
+
+def _module_bucket_for_file(rel_posix: str) -> str:
+    parts = Path(_posix(rel_posix)).parts
+    if len(parts) >= 3 and parts[0] in ("crates", "packages", "apps", "services", "libs", "modules", "src", "pkg", "lib"):
+        return f"{parts[0]}/{parts[1]}"
+    if len(parts) >= 2:
+        return parts[0]
+    return _posix(rel_posix)
+
+
+def _auto_partition_shards(
+    target: Path,
+    candidate_files: list[str],
+    couplings: list[dict[str, Any]],
+    out_edges: dict[str, dict[str, float]],
+    workers: int,
+    all_repo_files: list[str],
+) -> list[tuple[str, list[str], list[str]]]:
+    cands = sorted({f for f in candidate_files if f and not _is_governance_companion_path(f)})
+    cand_set = set(cands)
+    # Pull in high-confidence co-change partners so coupled files are kept together in the same shard!
+    added_partners = True
+    while added_partners:
+        added_partners = False
+        for cp in couplings:
+            a, b = cp["fileA"], cp["fileB"]
+            if a in cand_set and b not in cand_set:
+                cand_set.add(b)
+                added_partners = True
+            elif b in cand_set and a not in cand_set:
+                cand_set.add(a)
+                added_partners = True
+    cands = sorted(cand_set)
+
+    if not cands:
+        default_glob = ["src/**"] if not (target / "lib").is_dir() else ["lib/**"]
+        return [("worker-1", default_glob, [])]
+
+    parent: dict[str, str] = {f: f for f in cands}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    # 1. Hard constraint: historically co-change coupled files (>= 0.6) MUST stay in the same shard.
+    for cp in couplings:
+        a, b = cp["fileA"], cp["fileB"]
+        if a in parent and b in parent:
+            union(a, b)
+
+    # 2. Keep dedicated unit tests with their corresponding source module when both are in scope.
+    non_tests = [f for f in cands if not _is_test_file(f)]
+    tests = [f for f in cands if _is_test_file(f)]
+    for sf in non_tests:
+        st = _extract_target_stem(sf)
+        if not st:
+            continue
+        for tf in tests:
+            if _test_matches_stem(tf, st):
+                union(sf, tf)
+
+    def current_groups() -> list[list[str]]:
+        buckets: dict[str, list[str]] = {}
+        for f in cands:
+            buckets.setdefault(find(f), []).append(f)
+        return [sorted(v) for _, v in sorted(buckets.items(), key=lambda kv: kv[0])]
+
+    groups = current_groups()
+
+    # 3. If more groups than requested workers, merge groups sharing module directory first, then balance sizes.
+    if len(groups) > workers:
+        by_mod: dict[str, list[str]] = {}
+        for g in groups:
+            mods = {_module_bucket_for_file(f) for f in g}
+            if len(mods) == 1:
+                mod = next(iter(mods))
+                by_mod.setdefault(mod, []).append(g[0])
+        for _, reps in sorted(by_mod.items()):
+            for r in reps[1:]:
+                if len(current_groups()) <= workers:
+                    break
+                union(reps[0], r)
+        groups = current_groups()
+
+    while len(groups) > workers:
+        groups.sort(key=lambda g: (len(g), g[0]))
+        smallest = groups[0]
+        best_idx = 1
+        best_affinity = -1.0
+        for idx in range(1, len(groups)):
+            other = groups[idx]
+            aff = 0.0
+            for u in smallest:
+                for v in other:
+                    aff += out_edges.get(u, {}).get(v, 0.0) + out_edges.get(v, {}).get(u, 0.0)
+            if _module_bucket_for_file(smallest[0]) == _module_bucket_for_file(other[0]):
+                aff += 5.0
+            # Prefer higher affinity, then smaller target group for balanced load
+            score = aff * 100.0 - len(other)
+            if idx == 1 or score > best_affinity:
+                best_affinity = score
+                best_idx = idx
+        union(smallest[0], groups[best_idx][0])
+        groups = current_groups()
+
+    # Order groups deterministically (largest / primary first)
+    groups.sort(key=lambda g: (-len(g), g[0]))
+
+    # 4. Compress each group's file list into compact, provably disjoint globs
+    non_gov_repo = [f for f in all_repo_files if not _is_governance_companion_path(f)]
+    assigned_union = set(cands)
+    unassigned_repo = [f for f in non_gov_repo if f not in assigned_union]
+
+    result_shards: list[tuple[str, list[str], list[str]]] = []
+    for idx, gfiles in enumerate(groups, start=1):
+        wid = f"worker-{idx}"
+        gset = set(gfiles)
+        other_assigned = assigned_union - gset
+
+        # Try clean directory prefixes owned exclusively by this worker
+        cand_dirs: set[str] = set()
+        for f in gfiles:
+            parts = Path(f).parts
+            for depth in range(1, len(parts)):
+                d_str = "/".join(parts[:depth])
+                cand_dirs.add(d_str)
+
+        chosen_dirs: list[str] = []
+        # Sort shallower directories first so `src/core/**` subsumes `src/core/sub/**`
+        for d_str in sorted(cand_dirs, key=lambda s: (s.count("/"), s)):
+            pfx = d_str + "/"
+            if any(d_str.startswith(prev + "/") for prev in chosen_dirs):
+                continue
+            if any(of.startswith(pfx) for of in other_assigned):
+                continue
+            if any(uf.startswith(pfx) for uf in unassigned_repo):
+                continue
+            owned_in_dir = [f for f in gfiles if f.startswith(pfx)]
+            if owned_in_dir:
+                chosen_dirs.append(d_str)
+
+        globs: list[str] = [f"{d}/**" for d in chosen_dirs]
+        for f in gfiles:
+            if not any(f.startswith(d + "/") for d in chosen_dirs):
+                globs.append(f)
+        result_shards.append((wid, _dedup(globs), gfiles))
+
+    # Final mathematical disjointness guard across all emitted worker globs
+    has_overlap = False
+    for i in range(len(result_shards)):
+        for j in range(i + 1, len(result_shards)):
+            for g1 in result_shards[i][1]:
+                for g2 in result_shards[j][1]:
+                    if _globs_overlap(target, g1, g2):
+                        has_overlap = True
+                        break
+    if has_overlap:
+        result_shards = [(wid, list(gfiles), gfiles) for wid, _, gfiles in result_shards]
+
+    return result_shards
+
+
+def _detect_default_test_cmd(target: Path) -> str:
+    if (target / "Cargo.toml").is_file():
+        return "cargo test"
+    if (target / "package.json").is_file():
+        return "npm test"
+    if (target / "go.mod").is_file():
+        return "go test ./..."
+    if (target / "pyproject.toml").is_file() or (target / "pytest.ini").is_file():
+        txt = _read_bounded_text(target / "pyproject.toml", 16384) if (target / "pyproject.toml").is_file() else ""
+        if "pytest" in txt.lower() or (target / "pytest.ini").is_file():
+            return "pytest -q"
+    return "python -m unittest discover -s tests -v"
+
+
+def _git_worktree_changed_files(target: Path) -> list[str]:
+    """Return sorted repo-relative uncommitted/staged/untracked files without HEAD~1 fallback."""
+    target = target.resolve()
+    chk = _git(target, "rev-parse", "--is-inside-work-tree")
+    if not chk or chk.returncode != 0:
+        return []
+    found: set[str] = set()
+    untracked = _git(target, "ls-files", "--others", "--exclude-standard")
+    if untracked and untracked.returncode == 0:
+        found.update(_posix(ln.strip()) for ln in untracked.stdout.splitlines() if ln.strip())
+    for gargs in (("diff", "--name-only"), ("diff", "--cached", "--name-only")):
+        res = _git(target, *gargs)
+        if res and res.returncode == 0:
+            found.update(_posix(ln.strip()) for ln in res.stdout.splitlines() if ln.strip())
+    return sorted(found)
+
+
+def _evaluate_orchestrate_plan(
+    target: Path,
+    goal: str,
+    files_override: list[str] | None = None,
+    shards_spec: str | None = None,
+    workers: int = 3,
+    write_tasks: bool = False,
+) -> dict[str, Any]:
+    target = target.resolve()
+    clean_goal = " ".join(str(goal or "").splitlines()).strip()
+    if not clean_goal:
+        return {"ok": False, "target": str(target), "error": "Orchestration --goal must be non-empty."}
+    if workers < 1 or workers > 8:
+        return {
+            "ok": False,
+            "target": str(target),
+            "error": f"--workers must be between 1 and 8 (got {workers}).",
+        }
+
+    all_repo_files, _ = _discover_inspect_paths(target)
+    source_pairs = _discover_source_files(target)
+    source_rels = [rel for rel, _ in source_pairs]
+    all_known_files = sorted(set(all_repo_files) | set(source_rels))
+    repo_module_files = sorted(
+        f
+        for f in all_known_files
+        if Path(f).suffix.lower() in INSPECT_SOURCE_EXTS and not _is_governance_companion_path(f)
+    )
+    nodes, _, out_edges = _build_repo_graph(target)
+    couplings = _mine_cochange_couplings(target, min_commits=2, min_confidence=0.6)
+
+    shards_data: list[tuple[str, list[str], list[str]]] = []
+    if shards_spec is not None and str(shards_spec).strip():
+        parsed_shards, overlaps, err_msg = _parse_shards_spec(target, str(shards_spec))
+        if err_msg is not None:
+            return {
+                "ok": False,
+                "target": str(target),
+                "goal": clean_goal,
+                "error": err_msg,
+                "overlaps": overlaps,
+            }
+        for wid, globs in parsed_shards:
+            matched = sorted(
+                f
+                for f in all_known_files
+                if not _is_governance_companion_path(f)
+                and any(_lease_matches_file(f, g, target) for g in globs)
+            )
+            shards_data.append((wid, globs, matched))
+    else:
+        cand_files: list[str] = []
+        if files_override:
+            for raw_f in files_override:
+                pat = _posix(raw_f.strip())
+                if not pat:
+                    continue
+                if _has_glob_meta(pat) or (target / pat).is_dir():
+                    norm_g = _norm_lease_glob(target, pat)
+                    hits = [f for f in all_known_files if _lease_matches_file(f, norm_g, target)]
+                    cand_files.extend(hits)
+                else:
+                    cand_files.append(pat)
+        else:
+            wt_chg = [
+                f for f in _git_worktree_changed_files(target) if not _is_governance_companion_path(f)
+            ]
+            cand_files = wt_chg if wt_chg else (repo_module_files or list(source_rels))
+
+        shards_data = _auto_partition_shards(
+            target,
+            cand_files,
+            couplings,
+            out_edges,
+            workers=workers,
+            all_repo_files=all_known_files,
+        )
+
+    # Map every matched file to its owning worker shard
+    file_to_owner: dict[str, str] = {}
+    for wid, globs, matched in shards_data:
+        for mf in matched:
+            file_to_owner[mf] = wid
+
+    def _owner_of(rel_f: str) -> str | None:
+        if rel_f in file_to_owner:
+            return file_to_owner[rel_f]
+        for wid, globs, _ in shards_data:
+            if any(_lease_matches_file(rel_f, g, target) for g in globs):
+                return wid
+        return None
+
+    # Co-change coupling warnings (e.g. when explicit --shards splits coupled files across workers)
+    coupling_warnings: list[dict[str, Any]] = []
+    for cp in couplings:
+        a, b = cp["fileA"], cp["fileB"]
+        oa, ob = _owner_of(a), _owner_of(b)
+        if oa is None and ob is None:
+            continue
+        if oa != ob:
+            pct = int(round(cp["confidence"] * 100))
+            coupling_warnings.append(
+                {
+                    "fileA": a,
+                    "ownerA": oa,
+                    "fileB": b,
+                    "ownerB": ob,
+                    "coChanges": cp["coChanges"],
+                    "confidence": cp["confidence"],
+                    "message": (
+                        f"Co-change coupling ({pct}%, {cp['coChanges']} commits): '{a}' ({oa or 'unleased'}) "
+                        f"and '{b}' ({ob or 'unleased'}) are not in the same worker shard."
+                    ),
+                }
+            )
+
+    # Detect shared boundary / Wave 0 contract candidates:
+    # (1) files imported by >= 2 distinct worker shards, OR (2) header/schema/types files in scope
+    importers_by_target: dict[str, set[str]] = {}
+    scoped_files: set[str] = set()
+    for wid, _, matched in shards_data:
+        for u in matched:
+            scoped_files.add(u)
+            for v in out_edges.get(u, {}):
+                scoped_files.add(v)
+                importers_by_target.setdefault(v, set()).add(wid)
+
+    wave0_set: set[str] = set()
+    for v, imp_workers in importers_by_target.items():
+        if len(imp_workers) >= 2:
+            wave0_set.add(v)
+    for f in scoped_files:
+        if _is_contract_or_schema_file(f):
+            wave0_set.add(f)
+    wave0_files = sorted(f for f in wave0_set if not _is_governance_companion_path(f))
+
+    # Build <25-line Worker Briefs & Fresh-Context Two-Stage Gatekeeper Verifier Brief
+    base_test_cmd = _detect_default_test_cmd(target)
+    worker_briefs: list[dict[str, Any]] = []
+    shards_summary_out: list[dict[str, Any]] = []
+
+    for idx, (wid, globs, matched) in enumerate(shards_data, start=1):
+        tid = f"O-W{idx}"
+        impact_res = _evaluate_impact(target, files_override=matched[:25]) if matched else {"affectedTests": []}
+        aff_tests = list(impact_res.get("affectedTests", []))
+        if aff_tests and "pytest" in base_test_cmd:
+            test_cmd = f"pytest -q {' '.join(aff_tests[:3])}"
+        elif aff_tests and "unittest" in base_test_cmd:
+            test_cmd = f"python -m unittest {' '.join(aff_tests[:3])}"
+        else:
+            test_cmd = base_test_cmd
+
+        sibling_globs = [
+            g for other_id, oglobs, _ in shards_data if other_id != wid for g in oglobs
+        ]
+        forb_parts = ["`AGENTS.md`", "`.agents/**`"] + [f"`{sg}`" for sg in sibling_globs[:6]]
+        if len(sibling_globs) > 6:
+            forb_parts.append(f"(+{len(sibling_globs) - 6} sibling globs)")
+        lease_fmt = ", ".join(f"`{g}`" for g in globs)
+        w0_note = (
+            f"- **Wave 0 Frozen Contracts (Read-Only):** {', '.join(f'`{w}`' for w in wave0_files[:4])}\n"
+            if wave0_files
+            else ""
+        )
+        wbrief = (
+            f"# Worker Brief: {wid} ({tid})\n\n"
+            f"- **Goal:** {clean_goal}\n"
+            f"- **Exclusive File Lease:** {lease_fmt}\n"
+            f"- **Forbidden Paths:** {', '.join(forb_parts)}\n"
+            f"{w0_note}\n"
+            "## Execution Steps\n"
+            "1. Read `AGENTS.md` and `.agents/INDEX.md`; edit strictly inside your Exclusive File Lease.\n"
+            "2. Implement your shard's slice against frozen contracts without weakening tests.\n"
+            f"3. Run targeted verification: `python .agents/interlinked.py run --target . -- {test_cmd}`\n"
+            f"4. Verify lease hygiene: `python .agents/interlinked.py guard --target . --staged --owner {wid}`\n"
+            f'5. Record completion: `python .agents/interlinked.py tasks --target . done --id {tid} --evidence "<cmd + pass>"`\n\n'
+            "## Return Summary\n"
+            "Report modified files, exact test command executed, observed pass/fail output, and any residual risks."
+        )
+        worker_briefs.append(
+            {
+                "workerId": wid,
+                "taskId": tid,
+                "files": globs,
+                "matchedFiles": matched,
+                "affectedTests": aff_tests,
+                "brief": wbrief,
+            }
+        )
+        shards_summary_out.append(
+            {
+                "workerId": wid,
+                "taskId": tid,
+                "files": globs,
+                "matchedFiles": matched,
+                "affectedTests": aff_tests,
+            }
+        )
+
+    shards_inline = "; ".join(f"{wb['workerId']} ({', '.join(wb['files'])})" for wb in worker_briefs)
+    verifier_brief = (
+        "# Fresh-Context Two-Stage Gatekeeper Brief (O-VERIFY)\n\n"
+        f"- **Goal Under Audit:** {clean_goal}\n"
+        "- **Role:** Read-only Fresh-Context Gatekeeper (NEVER edit source files; zero builder confirmation bias).\n"
+        f"- **Worker Shards:** {shards_inline}\n\n"
+        "## Stage 1 — Binary Spec Compliance (PASS / FAIL)\n"
+        "1. Inspect `git diff` and test assertions against every requirement of the Goal.\n"
+        "2. Grade each requirement strictly `PASS` or `FAIL` with `file:line` evidence; reject tautological tests.\n\n"
+        "## Stage 2 — Security, Architecture, Fitness & Test Oracle Quality\n"
+        "1. Execute deterministic fan-in gate: `python .agents/interlinked.py orchestrate verify --target .`\n"
+        "2. Audit trust boundaries, `.agents/fitness.json` invariants, co-change completeness, and negative/edge-case tests.\n\n"
+        "## Verdict Output\n"
+        "Return `VERIFIED_PASS` or `FAN_IN_BLOCKED` with Stage 1 table, Stage 2 findings, and worker-attributed remediations."
+    )
+
+    wave0_brief: str | None = None
+    if wave0_files:
+        w0_list = ", ".join(f"`{f}`" for f in wave0_files)
+        wave0_brief = (
+            "# Wave 0 Contract-Freeze Brief (O-0)\n\n"
+            f"- **Goal:** {clean_goal}\n"
+            f"- **Shared Contract Files:** {w0_list}\n"
+            "1. Freeze public types, traits, schemas, and error contracts before parallel Wave 1 workers start.\n"
+            "2. Land atomic contract definitions and close `O-0` via `python .agents/interlinked.py tasks --target . done --id O-0`."
+        )
+
+    tasks_written = False
+    seeded_task_ids: list[str] = []
+    if write_tasks:
+        tpath = _tasks_path(target, None)
+        try:
+            doc = _load_tasks_doc(tpath)
+        except (OSError, ValueError, json.JSONDecodeError):
+            doc = {"schemaVersion": "1.0.0", "tasks": []}
+        utc_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        preserved = [
+            t
+            for t in doc.get("tasks", [])
+            if isinstance(t, dict)
+            and str(t.get("id", "")) not in ("O-0", "O-VERIFY")
+            and not re.fullmatch(r"O-W\d+", str(t.get("id", "")))
+        ]
+        new_orch_tasks: list[dict[str, Any]] = []
+        if wave0_files:
+            new_orch_tasks.append(
+                {
+                    "id": "O-0",
+                    "title": f"Wave 0 (Contract Freeze): {clean_goal}",
+                    "status": "open",
+                    "priority": 1,
+                    "depends": [],
+                    "files": wave0_files,
+                    "role": "architect",
+                    "wave": 0,
+                    "owner": "architect",
+                    "spec": None,
+                    "evidence": None,
+                    "blockReason": None,
+                    "createdAt": utc_now,
+                    "updatedAt": utc_now,
+                    "completedAt": None,
+                }
+            )
+            seeded_task_ids.append("O-0")
+
+        worker_deps = ["O-0"] if wave0_files else []
+        worker_init_status = "open" if wave0_files else "in_progress"
+        worker_ids_list: list[str] = []
+        for wb in worker_briefs:
+            wtid = wb["taskId"]
+            worker_ids_list.append(wtid)
+            seeded_task_ids.append(wtid)
+            new_orch_tasks.append(
+                {
+                    "id": wtid,
+                    "title": f"Wave 1 ({wb['workerId']}): {clean_goal}",
+                    "status": worker_init_status,
+                    "priority": 1,
+                    "depends": list(worker_deps),
+                    "files": list(wb["files"]),
+                    "role": wb["workerId"],
+                    "wave": 1,
+                    "owner": wb["workerId"],
+                    "spec": None,
+                    "evidence": None,
+                    "blockReason": None,
+                    "createdAt": utc_now,
+                    "updatedAt": utc_now,
+                    "completedAt": None,
+                }
+            )
+
+        new_orch_tasks.append(
+            {
+                "id": "O-VERIFY",
+                "title": f"Wave 2 (Gatekeeper Verifier): {clean_goal}",
+                "status": "open",
+                "priority": 1,
+                "depends": worker_ids_list,
+                "files": [],
+                "role": "verifier",
+                "wave": 2,
+                "owner": "verifier",
+                "spec": None,
+                "evidence": None,
+                "blockReason": None,
+                "createdAt": utc_now,
+                "updatedAt": utc_now,
+                "completedAt": None,
+            }
+        )
+        seeded_task_ids.append("O-VERIFY")
+        doc["tasks"] = preserved + new_orch_tasks
+        _save_tasks_doc(tpath, doc, target)
+        tasks_written = True
+
+    return {
+        "ok": True,
+        "target": str(target),
+        "goal": clean_goal,
+        "workerCount": len(shards_summary_out),
+        "shards": shards_summary_out,
+        "wave0ContractFiles": wave0_files,
+        "couplingWarnings": coupling_warnings,
+        "tasksWritten": tasks_written,
+        "seededTaskIds": seeded_task_ids,
+        "briefs": {
+            "wave0Brief": wave0_brief,
+            "workerBriefs": worker_briefs,
+            "verifierBrief": verifier_brief,
+        },
+        "workerBriefs": worker_briefs,
+        "verifierBrief": verifier_brief,
+    }
+
+
+def _is_worker_task(t: dict[str, Any]) -> bool:
+    tid = str(t.get("id", ""))
+    role = str(t.get("role", ""))
+    if tid.startswith("O-W") or role.startswith("worker") or t.get("wave") == 1:
+        return True
+    files = t.get("files")
+    if isinstance(files, list) and files and role not in ("architect", "verifier") and tid not in ("O-0", "O-VERIFY"):
+        return True
+    return False
+
+
+def _evaluate_orchestrate_verify(
+    target: Path,
+    base: str | None = None,
+    strict: bool = False,
+) -> dict[str, Any]:
+    target = target.resolve()
+    tpath = _tasks_path(target, None)
+    tasks_list: list[dict[str, Any]] = []
+    task_dag_errors: list[str] = []
+    if tpath.is_file():
+        try:
+            doc = _load_tasks_doc(tpath)
+            tasks_list = [t for t in doc.get("tasks", []) if isinstance(t, dict)]
+            for cyc in _find_task_cycles(tasks_list):
+                task_dag_errors.append(f"Task DAG dependency cycle: {' -> '.join(cyc)}")
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            task_dag_errors.append(f"Invalid {TASKS_REL}: {exc}")
+
+    worker_tasks = [t for t in tasks_list if _is_worker_task(t)]
+    wave0_tasks = [t for t in tasks_list if str(t.get("id", "")) == "O-0" or t.get("wave") == 0 or t.get("role") == "architect"]
+
+    incomplete_workers: list[dict[str, Any]] = []
+    for wt in wave0_tasks + worker_tasks:
+        st = str(wt.get("status", "open"))
+        if st != "done":
+            incomplete_workers.append(
+                {
+                    "id": str(wt.get("id", "")),
+                    "owner": wt.get("owner") or wt.get("role") or "unassigned",
+                    "status": st,
+                    "files": list(wt.get("files") or []),
+                    "blockReason": wt.get("blockReason"),
+                }
+            )
+
+    active_or_done_leases: list[tuple[str, list[str]]] = []
+    all_worker_leases: list[tuple[str, list[str]]] = []
+    for t in tasks_list:
+        raw_fl = [str(g).strip() for g in (t.get("files") or []) if isinstance(g, str) and g.strip()]
+        if not raw_fl:
+            continue
+        who = str(t.get("owner") or t.get("role") or t.get("id") or "worker")
+        all_worker_leases.append((who, raw_fl))
+        if t.get("status") in ("in_progress", "done"):
+            active_or_done_leases.append((who, raw_fl))
+
+    changed_files = _git_changed_files(target, base=base)
+    constitution_edits: list[str] = []
+    lease_escapes: list[str] = []
+
+    has_any_leased_tasks = bool(all_worker_leases)
+    for cf in changed_files:
+        if cf == TASKS_REL or cf.startswith("docs/fragments/"):
+            continue
+        if _is_constitution_path(cf):
+            constitution_edits.append(cf)
+            continue
+        if has_any_leased_tasks:
+            covered = any(
+                _lease_matches_file(cf, g, target)
+                for _, globs in active_or_done_leases
+                for g in globs
+            )
+            if not covered:
+                lease_escapes.append(cf)
+
+    def attribute_worker(rel_f: str) -> str:
+        for who, globs in active_or_done_leases + all_worker_leases:
+            if any(_lease_matches_file(rel_f, g, target) for g in globs):
+                return who
+        return "coordinator"
+
+    verify_res = _evaluate_verify(target, changed=True, base=base)
+    cochange_res = _evaluate_cochange(target, base=base)
+    pr_res = _evaluate_pr_check(target, base=base)
+
+    remediations: list[dict[str, Any]] = []
+    for iw in incomplete_workers:
+        reason_sfx = f" ({iw['blockReason']})" if iw.get("blockReason") else ""
+        remediations.append(
+            {
+                "worker": str(iw["owner"]),
+                "severity": "BLOCKING",
+                "category": "incomplete-task",
+                "file": TASKS_REL,
+                "action": f"Complete task {iw['id']} (current status='{iw['status']}'{reason_sfx}) and record test evidence.",
+            }
+        )
+    for ce in constitution_edits:
+        remediations.append(
+            {
+                "worker": "coordinator",
+                "severity": "BLOCKING",
+                "category": "constitution-edit",
+                "file": ce,
+                "action": f"Unapproved constitution edit '{ce}' detected during worker fan-in; revert or isolate in an approved governance commit.",
+            }
+        )
+    for le in lease_escapes:
+        remediations.append(
+            {
+                "worker": attribute_worker(le),
+                "severity": "BLOCKING",
+                "category": "lease-escape",
+                "file": le,
+                "action": f"Modified file '{le}' falls outside active/completed worker file leases.",
+            }
+        )
+    for derr in task_dag_errors:
+        remediations.append(
+            {
+                "worker": "coordinator",
+                "severity": "BLOCKING",
+                "category": "task-dag",
+                "file": TASKS_REL,
+                "action": derr,
+            }
+        )
+    for verr in verify_res.get("errors", []):
+        remediations.append(
+            {
+                "worker": "coordinator",
+                "severity": "BLOCKING",
+                "category": "verify-error",
+                "file": "AGENTS.md",
+                "action": verr,
+            }
+        )
+    for fv in verify_res.get("fitnessViolations", []):
+        f_rel = str(fv.get("file", ""))
+        remediations.append(
+            {
+                "worker": attribute_worker(f_rel),
+                "severity": "BLOCKING",
+                "category": "fitness",
+                "file": f_rel,
+                "action": fv.get("message", "Fitness violation"),
+            }
+        )
+    for gv in pr_res.get("sensors", {}).get("guard", {}).get("blockingViolations", []):
+        g_rel = str(gv.get("file", ""))
+        remediations.append(
+            {
+                "worker": attribute_worker(g_rel),
+                "severity": "BLOCKING",
+                "category": "guard",
+                "file": g_rel,
+                "action": gv.get("message", "Guard violation"),
+            }
+        )
+    for cw in cochange_res.get("warnings", []):
+        cf_rel = str(cw.get("changedFile", ""))
+        pct = int(round(float(cw.get("confidence", 0.0)) * 100))
+        remediations.append(
+            {
+                "worker": attribute_worker(cf_rel),
+                "severity": "WARNING",
+                "category": "cochange",
+                "file": cf_rel,
+                "action": f"Missing historical co-change partner '{cw.get('partnerFile')}' for '{cf_rel}' ({pct}% confidence).",
+            }
+        )
+    for sw in pr_res.get("scopeWarnings", []):
+        s_files = sw.get("files") or []
+        f0 = str(s_files[0]) if s_files else ""
+        remediations.append(
+            {
+                "worker": attribute_worker(f0) if f0 else "coordinator",
+                "severity": "WARNING",
+                "category": f"pr-scope:{sw.get('kind', 'warning')}",
+                "file": f0,
+                "action": sw.get("message", "PR scope warning"),
+            }
+        )
+
+    has_blocking = bool(
+        incomplete_workers
+        or lease_escapes
+        or constitution_edits
+        or task_dag_errors
+        or not verify_res.get("ok", False)
+        or pr_res.get("status") == "Blocked"
+    )
+    has_warnings = bool(
+        cochange_res.get("warnings")
+        or pr_res.get("scopeWarnings")
+        or verify_res.get("warnings")
+    )
+
+    if has_blocking:
+        verdict = "FAN_IN_BLOCKED"
+    elif has_warnings:
+        verdict = "NEEDS_VERIFIER_REVIEW"
+    else:
+        verdict = "VERIFIED_PASS"
+
+    ok = (verdict == "VERIFIED_PASS") if strict else (verdict != "FAN_IN_BLOCKED")
+    return {
+        "ok": ok,
+        "target": str(target),
+        "base": base,
+        "strict": strict,
+        "verdict": verdict,
+        "changedFiles": changed_files,
+        "incompleteWorkers": incomplete_workers,
+        "leaseEscapes": lease_escapes,
+        "constitutionEdits": constitution_edits,
+        "remediations": remediations,
+        "sensors": {
+            "verify": verify_res,
+            "cochange": cochange_res,
+            "prCheck": pr_res,
+        },
+    }
+
+
+def _evaluate_orchestrate_status(target: Path) -> dict[str, Any]:
+    target = target.resolve()
+    lock_path = target / LOCK_REL
+    lock: dict[str, Any] = {}
+    if lock_path.is_file():
+        try:
+            loaded = json.loads(lock_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                lock = loaded
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    installed = (target / "AGENTS.md").is_file() or lock_path.is_file()
+    multi_agent = False if lock.get("multiAgentDefault") is False else True
+    posture = _load_posture(target)
+
+    tasks_info = _evaluate_tasks_read(target)
+    tasks_all = list(tasks_info.get("tasks", [])) if tasks_info.get("ok", False) or "tasks" in tasks_info else []
+
+    waves: dict[str, list[dict[str, Any]]] = {"wave0": [], "wave1": [], "wave2": [], "other": []}
+    active_leases: list[dict[str, Any]] = []
+    leases_by_owner: dict[str, list[str]] = {}
+
+    for t in tasks_all:
+        tid = str(t.get("id", ""))
+        role = str(t.get("role", ""))
+        w_num = t.get("wave")
+        if w_num == 0 or tid == "O-0" or role == "architect":
+            waves["wave0"].append(t)
+        elif w_num == 2 or tid == "O-VERIFY" or role == "verifier":
+            waves["wave2"].append(t)
+        elif _is_worker_task(t):
+            waves["wave1"].append(t)
+        else:
+            waves["other"].append(t)
+
+        t_files = [str(g).strip() for g in (t.get("files") or []) if isinstance(g, str) and g.strip()]
+        st = str(t.get("status", "open"))
+        if t_files and st in ("in_progress", "open"):
+            owner = str(t.get("owner") or role or tid)
+            active_leases.append({"taskId": tid, "owner": owner, "status": st, "files": t_files})
+            if st == "in_progress":
+                leases_by_owner[owner] = _dedup(leases_by_owner.get(owner, []) + t_files)
+
+    counts = tasks_info.get("counts", {st: 0 for st in VALID_TASK_STATUSES})
+    if not tasks_all:
+        readiness = "idle"
+    elif tasks_info.get("cycles") or counts.get("blocked", 0) > 0:
+        readiness = "blocked"
+    elif any(t.get("status") != "done" for t in waves["wave0"]):
+        readiness = "wave-0-contracts"
+    elif waves["wave1"] and any(t.get("status") != "done" for t in waves["wave1"]):
+        readiness = "wave-1-workers"
+    elif waves["wave2"] and any(t.get("status") != "done" for t in waves["wave2"]):
+        readiness = "ready-for-verifier"
+    elif all(t.get("status") == "done" for t in tasks_all):
+        readiness = "complete"
+    else:
+        readiness = "active"
+
+    return {
+        "ok": bool(tasks_info.get("ok", True)),
+        "target": str(target),
+        "installed": installed,
+        "multiAgentDefault": multi_agent,
+        "posture": posture,
+        "readiness": readiness,
+        "counts": counts,
+        "waves": {
+            k: [
+                {
+                    "id": t.get("id"),
+                    "title": t.get("title"),
+                    "status": t.get("status"),
+                    "owner": t.get("owner"),
+                    "role": t.get("role"),
+                    "files": t.get("files", []),
+                    "depends": t.get("depends", []),
+                    "evidence": t.get("evidence"),
+                }
+                for t in v
+            ]
+            for k, v in waves.items()
+        },
+        "activeLeases": active_leases,
+        "leasesByOwner": leases_by_owner,
+    }
+
+
+def cmd_orchestrate(args: argparse.Namespace) -> int:
+    target = Path(getattr(args, "target", ".") or ".").resolve()
+    action = args.action
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "plan":
+        files_ov = [f.strip() for f in args.files.split(",") if f.strip()] if getattr(args, "files", None) else None
+        payload = _evaluate_orchestrate_plan(
+            target,
+            goal=args.goal,
+            files_override=files_ov,
+            shards_spec=getattr(args, "shards", None),
+            workers=int(getattr(args, "workers", 3)),
+            write_tasks=bool(getattr(args, "write_tasks", False)),
+        )
+        if as_json:
+            print(json.dumps(payload, indent=2))
+        elif not payload["ok"]:
+            print(f"[ERR] {payload.get('error', 'orchestrate plan failed')}")
+        else:
+            print(
+                f"interlinked orchestrate plan: workers={payload['workerCount']}, "
+                f"wave0Contracts={len(payload['wave0ContractFiles'])}, "
+                f"couplingWarnings={len(payload['couplingWarnings'])}, "
+                f"tasksWritten={payload['tasksWritten']}"
+            )
+            if payload["wave0ContractFiles"]:
+                print(f"  [WAVE-0] Freeze contracts: {', '.join(payload['wave0ContractFiles'])}")
+            for sh in payload["shards"]:
+                print(f"  [SHARD] {sh['workerId']} ({sh['taskId']}): {', '.join(sh['files'])}")
+            for cw in payload["couplingWarnings"]:
+                print(f"  [COUPLING-WARN] {cw['message']}")
+        return 0 if payload["ok"] else 1
+
+    if action == "verify":
+        payload = _evaluate_orchestrate_verify(
+            target,
+            base=getattr(args, "base", None),
+            strict=bool(getattr(args, "strict", False)),
+        )
+        if as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(
+                f"interlinked orchestrate verify: verdict={payload['verdict']} "
+                f"(incompleteWorkers={len(payload['incompleteWorkers'])}, "
+                f"leaseEscapes={len(payload['leaseEscapes'])}, "
+                f"remediations={len(payload['remediations'])})"
+            )
+            for rem in payload["remediations"]:
+                print(f"  [{rem['severity']}:{rem['worker']}:{rem['category']}] {rem['action']}")
+        return 0 if payload["ok"] else 1
+
+    if action == "status":
+        payload = _evaluate_orchestrate_status(target)
+        if as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            c = payload["counts"]
+            print(
+                f"interlinked orchestrate status: multiAgentDefault={'ON' if payload['multiAgentDefault'] else 'OFF'}, "
+                f"posture={payload['posture']}, readiness={payload['readiness']}, "
+                f"tasks={c.get('total', 0)} (open={c.get('open', 0)}, in_progress={c.get('in_progress', 0)}, "
+                f"done={c.get('done', 0)}, blocked={c.get('blocked', 0)})"
+            )
+            for al in payload["activeLeases"]:
+                print(f"  [LEASE:{al['status']}] {al['owner']} ({al['taskId']}): {', '.join(al['files'])}")
+        return 0 if payload["ok"] else 1
+
+    raise SystemExit(f"Error: unknown orchestrate action '{action}'")
+
+
+# ---------------------------------------------------------------------------
+# 10. Zero-Argument Smart Contextual TUI Wizard (run_tui)
+# ---------------------------------------------------------------------------
+
+
+def _resolve_cli_version(kit_root: Path, target: Path) -> str:
+    lock_p = target / LOCK_REL
+    if lock_p.is_file():
+        try:
+            ld = json.loads(lock_p.read_text(encoding="utf-8"))
+            if isinstance(ld, dict) and isinstance(ld.get("interlinkedVersion"), str) and ld["interlinkedVersion"]:
+                return ld["interlinkedVersion"]
+        except (OSError, json.JSONDecodeError):
+            pass
+    mp = kit_root / "manifest.json"
+    if mp.is_file():
+        try:
+            md = json.loads(mp.read_text(encoding="utf-8"))
+            if isinstance(md, dict) and isinstance(md.get("version"), str) and md["version"]:
+                return md["version"]
+        except (OSError, json.JSONDecodeError):
+            pass
+    return CLI_FALLBACK_VERSION
+
+
+def _estimate_inspect_token_floor(kit_root: Path, inspect_res: dict[str, Any]) -> int:
+    mp = kit_root / "manifest.json"
+    if not mp.is_file():
+        return 1150
+    try:
+        manifest = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 1150
+    total_bytes = 0
+    agents_tpl = kit_root / "templates/core/AGENTS.md"
+    if agents_tpl.is_file():
+        total_bytes += agents_tpl.stat().st_size
+    shims_sel = set(inspect_res.get("shims", []))
+    for s in manifest.get("shims", []):
+        if s.get("id") in shims_sel:
+            sp = kit_root / s.get("source", "")
+            if sp.is_file():
+                total_bytes += sp.stat().st_size
+    # Estimate core + matched domain SKILL.md frontmatter tax (~135B per skill)
+    core_skills = sum(1 for c in manifest.get("core", []) if str(c.get("target", "")).endswith("/SKILL.md"))
+    dom_skills = len(inspect_res.get("domains", []))
+    total_bytes += (core_skills + dom_skills) * 135
+    return max(400, _estimate_tokens(total_bytes))
+
+
+def _tui_select_choice(
+    options: list[tuple[str, str]],
+    in_stream: TextIO,
+    out_stream: TextIO,
+) -> str | None:
+    is_tty = bool(
+        getattr(in_stream, "isatty", lambda: False)()
+        and in_stream is sys.stdin
+        and getattr(out_stream, "isatty", lambda: False)()
+    )
+    valid_keys = [k for k, _ in options]
+    key_hint = "/".join(valid_keys)
+
+    if not is_tty:
+        for k, label in options:
+            out_stream.write(f"  [{k}] {label}\n")
+        out_stream.write(f"Select [{key_hint}]: ")
+        out_stream.flush()
+        while True:
+            raw = in_stream.readline()
+            if raw == "":
+                return None
+            choice = raw.strip().lower()
+            if choice == "":
+                return valid_keys[0]
+            if choice in ("quit", "exit"):
+                choice = "q"
+            if choice in valid_keys:
+                return choice
+            out_stream.write(f"Invalid option {choice!r}. Choose [{key_hint}]: ")
+            out_stream.flush()
+
+    # Interactive TTY arrow-key / hotkey menu
+    idx = 0
+
+    def render_menu(first: bool = False) -> None:
+        if not first:
+            out_stream.write(f"\x1b[{len(options)}A")
+        for i, (k, label) in enumerate(options):
+            cursor = ">" if i == idx else " "
+            out_stream.write(f"\r\x1b[2K  {cursor} [{k}] {label}\n")
+        out_stream.flush()
+
+    render_menu(first=True)
+    try:
+        if os.name == "nt":
+            import msvcrt  # type: ignore[import-not-found]
+
+            while True:
+                ch = msvcrt.getwch()
+                if ch in ("\x00", "\xe0"):
+                    ch2 = msvcrt.getwch()
+                    if ch2 == "H":  # Up
+                        idx = (idx - 1) % len(options)
+                        render_menu()
+                    elif ch2 == "P":  # Down
+                        idx = (idx + 1) % len(options)
+                        render_menu()
+                elif ch in ("\r", "\n"):
+                    return options[idx][0]
+                elif ch == "\x03":
+                    return "q"
+                elif ch.lower() in ("k",):
+                    idx = (idx - 1) % len(options)
+                    render_menu()
+                elif ch.lower() in ("j",):
+                    idx = (idx + 1) % len(options)
+                    render_menu()
+                elif ch.lower() in valid_keys:
+                    return ch.lower()
+        else:
+            import termios
+            import tty
+
+            fd = in_stream.fileno()
+            old_settings = termios.tcgetattr(fd)
+            try:
+                tty.setraw(fd)
+                while True:
+                    ch = in_stream.read(1)
+                    if not ch:
+                        return None
+                    if ch == "\x1b":
+                        seq = in_stream.read(2)
+                        if seq == "[A":
+                            idx = (idx - 1) % len(options)
+                            render_menu()
+                        elif seq == "[B":
+                            idx = (idx + 1) % len(options)
+                            render_menu()
+                    elif ch in ("\r", "\n"):
+                        return options[idx][0]
+                    elif ch == "\x03":
+                        return "q"
+                    elif ch.lower() == "k":
+                        idx = (idx - 1) % len(options)
+                        render_menu()
+                    elif ch.lower() == "j":
+                        idx = (idx + 1) % len(options)
+                        render_menu()
+                    elif ch.lower() in valid_keys:
+                        return ch.lower()
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    except Exception:
+        raw_line = in_stream.readline()
+        if not raw_line:
+            return None
+        c = raw_line.strip().lower()
+        return c if c in valid_keys else valid_keys[0]
+
+
+def run_tui(
+    kit_root: Path,
+    target: Path,
+    in_stream: TextIO | None = None,
+    out_stream: TextIO | None = None,
+    defaults_path: Path | None = None,
+) -> int:
+    kit_root = kit_root.resolve()
+    target = target.resolve()
+    inp = in_stream if in_stream is not None else sys.stdin
+    out = out_stream if out_stream is not None else sys.stdout
+
+    if not (target / "AGENTS.md").is_file():
+        ins = _evaluate_inspect(target, kit_root=kit_root, defaults_path=defaults_path if (defaults_path and defaults_path.is_file()) else None)
+        ver = _resolve_cli_version(kit_root, target)
+        est_tok = _estimate_inspect_token_floor(kit_root, ins)
+        packs_s = ", ".join(ins["packs"]) if ins["packs"] else "polyglot / greenfield"
+        doms_s = ", ".join(ins["domains"][:4]) + (f" (+{len(ins['domains']) - 4} more)" if len(ins["domains"]) > 4 else "")
+        if not doms_s:
+            doms_s = "core baseline"
+
+        out.write(
+            f"interlinked v{ver} · Smart Bootstrap ({target.name})\n"
+            f"  Detected Stacks:  {packs_s} ({ins['topology']})\n"
+            f"  Matched Domains:  {doms_s}\n"
+            f"  Context Floor:    ~{est_tok} tok · Multi-Agent: ON\n"
+        )
+        choice = _tui_select_choice(
+            [
+                ("1", "Apply recommended setup (Multi-Agent ON)"),
+                ("2", "Apply in Stealth Mode (.git/info/exclude, zero git diff)"),
+                ("3", "Apply + save as my global default (~/.interlinked.json)"),
+                ("q", "Quit without changes"),
+            ],
+            inp,
+            out,
+        )
+        if choice in (None, "q"):
+            out.write("Exited without changes.\n")
+            out.flush()
+            return 0
+        rc, res = _evaluate_init(
+            target,
+            kit_root,
+            stealth=(choice == "2"),
+            save_defaults=(choice == "3"),
+            defaults_path=defaults_path,
+            quiet=True,
+        )
+        mode_lbl = "Stealth Mode" if choice == "2" else ("Saved Global Defaults" if choice == "3" else "Standard Mode")
+        out.write(
+            f"[{'PASS' if rc == 0 else 'FAIL'}] Bootstrapped {target.name} ({mode_lbl}, "
+            f"Multi-Agent={'ON' if res['multiAgentDefault'] else 'OFF'}, files={len(res['writtenFiles'])}).\n"
+        )
+        out.flush()
+        return rc
+
+    # Context 2: Target repository IS already bootstrapped
+    while True:
+        ver = _resolve_cli_version(kit_root, target)
+        ost = _evaluate_orchestrate_status(target)
+        posture = ost["posture"]
+        ma_str = "ON" if ost["multiAgentDefault"] else "OFF"
+        out.write(f"interlinked v{ver} · Posture: {posture} · Multi-Agent: {ma_str}\n")
+        choice = _tui_select_choice(
+            [
+                ("1", "Doctor Health Dashboard (doctor)"),
+                ("2", "Multi-Agent Orchestration Status (orchestrate status)"),
+                ("3", "Pre-PR Readiness Check (pr-check)"),
+                ("4", "Cycle Security Posture (standard -> raised -> locked)"),
+                ("5", "Check Upstream Updates (check-update)"),
+                ("q", "Quit"),
+            ],
+            inp,
+            out,
+        )
+        if choice in (None, "q"):
+            out.flush()
+            return 0
+        if choice == "1":
+            kp = kit_root if (kit_root / "manifest.json").is_file() else None
+            doc = _evaluate_doctor(target, kit_root=kp)
+            out.write(f"Doctor: Score {doc['score']}/100 (Grade {doc['grade']}) — {'PASS' if doc['ok'] else 'FAIL'}\n")
+            for rem in doc["remediations"][:5]:
+                out.write(f"  [P{rem['priority']}:{rem['category']}] {rem['action']}\n")
+        elif choice == "2":
+            st = _evaluate_orchestrate_status(target)
+            c = st["counts"]
+            out.write(
+                f"Orchestrate: Multi-Agent={'ON' if st['multiAgentDefault'] else 'OFF'}, "
+                f"readiness={st['readiness']}, tasks={c.get('total', 0)} "
+                f"(in_progress={c.get('in_progress', 0)}, done={c.get('done', 0)})\n"
+            )
+        elif choice == "3":
+            pr = _evaluate_pr_check(target)
+            out.write(
+                f"PR Check: status={pr['status']}, ease={pr['ease']}, "
+                f"logicLOC={pr['logicLocChanged']}/{pr['maxLoc']}\n"
+            )
+        elif choice == "4":
+            cycle_order = list(VALID_POSTURES)
+            cur_idx = cycle_order.index(posture) if posture in cycle_order else 0
+            nxt_p = cycle_order[(cur_idx + 1) % len(cycle_order)]
+            lock_path = target / LOCK_REL
+            lock_obj: dict[str, Any] = {}
+            if lock_path.is_file():
+                try:
+                    loaded_l = json.loads(lock_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded_l, dict):
+                        lock_obj = loaded_l
+                except (OSError, json.JSONDecodeError):
+                    pass
+            else:
+                lock_obj = {"interlinkedVersion": ver, "multiAgentDefault": True}
+            lock_obj["posture"] = nxt_p
+            _write_text(lock_path, json.dumps(lock_obj, indent=2) + "\n", _detect_newline(target), dry_run=False)
+            out.write(f"Posture cycled: {posture} -> {nxt_p}\n")
+        elif choice == "5":
+            kp = kit_root if (kit_root / "manifest.json").is_file() else None
+            cu = _evaluate_check_update(target, kit_root=kp)
+            out.write(
+                f"Check-Update: {cu['status']} (installed={cu.get('installedVersion')}, "
+                f"upstream={cu.get('upstreamVersion')})\n"
+            )
+        out.flush()
+
+
+# ---------------------------------------------------------------------------
+# 11. Local Zero-Dep Visual Control Center (interlinked.py ui)
+# ---------------------------------------------------------------------------
+
+
+def _is_loopback_host(host: str) -> bool:
+    return host.strip().lower() in ("127.0.0.1", "localhost", "::1", "[::1]")
+
+
+def _load_catalog_safe(kit_root: Path, lock: dict[str, Any]) -> dict[str, Any]:
+    mp = kit_root / "manifest.json"
+    if mp.is_file():
+        m = _load_manifest(kit_root)
+        return {
+            "version": m.get("version", CLI_FALLBACK_VERSION),
+            "packs": [{"id": p["id"], "name": p.get("name", p["id"]), "detectFiles": p.get("detectFiles", [])} for p in m.get("packs", [])],
+            "domains": [{"id": d["id"], "name": d.get("name", d["id"])} for d in m.get("domains", [])],
+            "presets": m.get("presets", {}),
+            "shims": [{"id": s["id"], "agent": s.get("agent", s["id"]), "target": s.get("target", "")} for s in m.get("shims", [])],
+        }
+    return {
+        "version": lock.get("interlinkedVersion", CLI_FALLBACK_VERSION),
+        "packs": [{"id": p, "name": p, "detectFiles": []} for p in lock.get("packs", [])],
+        "domains": [{"id": d, "name": d} for d in lock.get("domains", [])],
+        "presets": {},
+        "shims": [{"id": s, "agent": s, "target": ""} for s in lock.get("shims", [])],
+    }
+
+
+def _ui_update_packs_mode2(
+    kit_root: Path,
+    target: Path,
+    new_packs: list[str],
+    new_domains: list[str],
+) -> tuple[int, dict[str, Any]]:
+    lock_path = target / LOCK_REL
+    if not lock_path.is_file():
+        return 400, {"ok": False, "error": f"Lockfile not found at {LOCK_REL}; bootstrap repository first."}
+    if not (kit_root / "manifest.json").is_file():
+        return 400, {"ok": False, "error": f"Kit manifest.json not found in {kit_root}; pass --kit-root."}
+
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    overlay_root = _resolve_overlay_dir(None, lock.get("overlay"))
+    if overlay_root is not None and not (overlay_root / "manifest.json").is_file():
+        overlay_root = None
+    manifest = _merge_overlay_manifest(kit_root, _load_manifest(kit_root), overlay_root)
+
+    valid_packs = [p["id"] for p in manifest.get("packs", [])]
+    valid_domains = [d["id"] for d in manifest.get("domains", [])]
+    clean_packs = _dedup([str(p).strip() for p in new_packs if str(p).strip()])
+    clean_domains = _dedup([str(d).strip() for d in new_domains if str(d).strip()])
+    for pid in clean_packs:
+        if pid not in valid_packs:
+            return 400, {"ok": False, "error": f"Unknown pack '{pid}'{_did_you_mean(pid, valid_packs)}"}
+    for did in clean_domains:
+        if did not in valid_domains:
+            return 400, {"ok": False, "error": f"Unknown domain '{did}'{_did_you_mean(did, valid_domains)}"}
+
+    newline = _detect_newline(target)
+    skip_github = (target / ".github" / ".git").exists() and not (target / ".git").exists()
+    skip_patterns = list(lock.get("skipPaths", []))
+    shims = list(lock.get("shims", []))
+    emit_glob = bool(lock.get("emitGlobShims", False))
+    emit_commands = bool(lock.get("emitCommands", False))
+    emit_agents = bool(lock.get("emitAgents", False))
+    seed_fitness = bool(lock.get("seedFitness", True))
+
+    spokes, index_entries, _ = _collect_spokes(
+        kit_root,
+        manifest,
+        clean_packs,
+        clean_domains,
+        shims,
+        emit_glob,
+        skip_patterns,
+        skip_github,
+        seed_fitness=False,
+        emit_commands=emit_commands,
+        emit_agents=emit_agents,
+    )
+
+    managed: dict[str, dict[str, str]] = dict(lock.get("managedFiles", {}))
+    added: list[str] = []
+    removed: list[str] = []
+    skipped_customized: list[str] = []
+
+    # Remove deselected unmodified pack files cleanly while preserving customized files!
+    removed_rel_links: set[str] = set()
+    for old_rel, meta in list(managed.items()):
+        if old_rel == EMBED_CLI_REL or old_rel == FITNESS_REL or old_rel in spokes:
+            continue
+        dest_old = target / old_rel
+        if not dest_old.is_file():
+            managed.pop(old_rel, None)
+            if old_rel.startswith(".agents/"):
+                removed_rel_links.add("./" + old_rel[len(".agents/") :])
+            continue
+        cur_sha = _sha256(dest_old.read_bytes())
+        if cur_sha == meta.get("sha256"):
+            dest_old.unlink()
+            managed.pop(old_rel, None)
+            removed.append(old_rel)
+            if old_rel.startswith(".agents/"):
+                removed_rel_links.add("./" + old_rel[len(".agents/") :])
+        else:
+            skipped_customized.append(old_rel)
+
+    # Add newly selected pack files without overwriting customized files
+    for rel, (src_id, content) in sorted(spokes.items()):
+        if rel == FITNESS_REL:
+            continue
+        dest = target / rel
+        new_bytes = _encode(content, newline)
+        new_sha = _sha256(new_bytes)
+        if not dest.is_file():
+            _write_text(dest, content, newline, dry_run=False)
+            managed[rel] = {"source": src_id, "sha256": new_sha}
+            added.append(rel)
+        else:
+            cur_sha = _sha256(dest.read_bytes())
+            prev_meta = managed.get(rel)
+            if prev_meta is not None and cur_sha == prev_meta.get("sha256"):
+                if cur_sha != new_sha:
+                    _write_text(dest, content, newline, dry_run=False)
+                managed[rel] = {"source": src_id, "sha256": new_sha}
+            elif cur_sha == new_sha:
+                managed[rel] = {"source": src_id, "sha256": new_sha}
+            else:
+                skipped_customized.append(rel)
+
+    # Update .agents/INDEX.md (prune links to cleanly removed pack files, merge new indexEntries)
+    idx_path = target / INDEX_REL
+    if idx_path.is_file():
+        old_idx = idx_path.read_text(encoding="utf-8")
+        if removed_rel_links:
+            kept_lines = [
+                ln
+                for ln in old_idx.splitlines()
+                if not any(f"]({rl})" in ln for rl in removed_rel_links)
+            ]
+            pruned_idx = "\n".join(kept_lines) + "\n"
+        else:
+            pruned_idx = old_idx
+        updated_idx = _merge_index(pruned_idx, index_entries)
+        if updated_idx != old_idx:
+            _write_text(idx_path, updated_idx, newline, dry_run=False)
+
+    # Seed .agents/fitness.json non-destructively (preserving all existing rules)
+    fit_path = target / FITNESS_REL
+    if seed_fitness and fit_path.is_file():
+        pack_defs = [_load_pack(kit_root, manifest, "packs", p) for p in clean_packs] + [
+            _load_pack(kit_root, manifest, "domains", d) for d in clean_domains
+        ]
+        cur_fit = fit_path.read_text(encoding="utf-8")
+        seeded_fit = _seed_fitness_json(cur_fit, pack_defs)
+        if seeded_fit != cur_fit:
+            fit_data = _write_text(fit_path, seeded_fit, newline, dry_run=False)
+            if FITNESS_REL in managed:
+                managed[FITNESS_REL]["sha256"] = _sha256(fit_data)
+
+    lock["packs"] = clean_packs
+    lock["domains"] = clean_domains
+    lock["managedFiles"] = dict(sorted(managed.items()))
+    if lock.get("stealth"):
+        active = ["AGENTS.md"] + list(managed.keys())
+        for p in PROTECTED_FILES:
+            if (target / p).is_file():
+                active.append(p)
+        _update_stealth_exclude(target, _collect_stealth_entries(target, active), newline, dry_run=False)
+
+    _write_text(lock_path, json.dumps(lock, indent=2) + "\n", newline, dry_run=False)
+    return 200, {
+        "ok": True,
+        "packs": clean_packs,
+        "domains": clean_domains,
+        "added": added,
+        "removed": removed,
+        "skippedCustomized": sorted(set(skipped_customized)),
+    }
+
+
+def _ui_handle_api(
+    kit_root: Path,
+    target: Path,
+    method: str,
+    path: str,
+    payload: dict[str, Any],
+) -> tuple[int, dict[str, Any]]:
+    kit_root = kit_root.resolve()
+    target = target.resolve()
+    clean_path = path.split("?", 1)[0].rstrip("/") or "/"
+    method_up = method.strip().upper()
+
+    if method_up == "GET" and clean_path == "/api/state":
+        lock_path = target / LOCK_REL
+        lock: dict[str, Any] = {}
+        if lock_path.is_file():
+            try:
+                ld = json.loads(lock_path.read_text(encoding="utf-8"))
+                if isinstance(ld, dict):
+                    lock = ld
+            except (OSError, json.JSONDecodeError):
+                pass
+        installed = (target / "AGENTS.md").is_file() or lock_path.is_file()
+        catalog = _load_catalog_safe(kit_root, lock)
+        kp = kit_root if (kit_root / "manifest.json").is_file() else None
+        doctor_res = _evaluate_doctor(target, kit_root=kp) if installed else None
+        inspect_res = _evaluate_inspect(target, kit_root=kit_root) if (not installed and kp is not None) else None
+        budget_res = _evaluate_budget(target)
+        orch_res = _evaluate_orchestrate_status(target)
+        return 200, {
+            "ok": True,
+            "installed": installed,
+            "target": str(target),
+            "manifest": catalog,
+            "lock": {
+                "posture": _load_posture(target),
+                "multiAgentDefault": False if lock.get("multiAgentDefault") is False else True,
+                "emitCommands": bool(lock.get("emitCommands", False)),
+                "emitAgents": bool(lock.get("emitAgents", False)),
+                "emitGlobShims": bool(lock.get("emitGlobShims", False)),
+                "stealth": bool(lock.get("stealth", False)),
+                "preset": lock.get("preset"),
+                "packs": lock.get("packs", []),
+                "domains": lock.get("domains", []),
+                "shims": lock.get("shims", []),
+                "interlinkedVersion": lock.get("interlinkedVersion", catalog["version"]),
+            },
+            "doctor": doctor_res,
+            "inspect": inspect_res,
+            "budget": budget_res,
+            "orchestrate": orch_res,
+        }
+
+    if method_up == "POST" and clean_path == "/api/init":
+        if not (kit_root / "manifest.json").is_file():
+            return 400, {"ok": False, "error": f"Kit manifest.json not found in {kit_root}"}
+        try:
+            packs_arg = payload.get("packs") if isinstance(payload.get("packs"), list) else None
+            domains_arg = payload.get("domains") if isinstance(payload.get("domains"), list) else None
+            shims_arg = payload.get("shims") if isinstance(payload.get("shims"), list) else None
+            ma_raw = payload.get("multiAgentDefault")
+            ma_ov = bool(ma_raw) if isinstance(ma_raw, bool) else None
+            rc, res = _evaluate_init(
+                target,
+                kit_root,
+                preset_override=payload.get("preset"),
+                packs_override=[str(x) for x in packs_arg] if packs_arg is not None else None,
+                domains_override=[str(x) for x in domains_arg] if domains_arg is not None else None,
+                shims_override=[str(x) for x in shims_arg] if shims_arg is not None else None,
+                posture_override=payload.get("posture"),
+                multi_agent_override=ma_ov,
+                emit_commands=bool(payload.get("emitCommands", False)),
+                emit_agents=bool(payload.get("emitAgents", False)),
+                emit_glob_shims=bool(payload.get("emitGlobShims", False)),
+                stealth=bool(payload.get("stealth", False)),
+                force=bool(payload.get("force", False)),
+                quiet=True,
+            )
+            return (200 if rc == 0 else 400), res
+        except SystemExit as exc:
+            return 400, {"ok": False, "error": str(exc)}
+
+    if method_up == "POST" and clean_path == "/api/posture":
+        new_p = str(payload.get("posture", "")).strip().lower()
+        if new_p not in VALID_POSTURES:
+            return 400, {"ok": False, "error": f"Invalid posture {new_p!r} (expected {', '.join(VALID_POSTURES)})"}
+        lock_path = target / LOCK_REL
+        if not lock_path.is_file():
+            return 400, {"ok": False, "error": f"Lockfile not found at {LOCK_REL}; bootstrap repository first."}
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        prev = lock.get("posture", "standard")
+        lock["posture"] = new_p
+        _write_text(lock_path, json.dumps(lock, indent=2) + "\n", _detect_newline(target), dry_run=False)
+        return 200, {"ok": True, "previous": prev, "posture": new_p}
+
+    if method_up == "POST" and clean_path == "/api/multi-agent":
+        if "multiAgentDefault" not in payload or not isinstance(payload.get("multiAgentDefault"), bool):
+            return 400, {"ok": False, "error": "Field 'multiAgentDefault' (boolean) is required."}
+        lock_path = target / LOCK_REL
+        if not lock_path.is_file():
+            return 400, {"ok": False, "error": f"Lockfile not found at {LOCK_REL}; bootstrap repository first."}
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        val = bool(payload["multiAgentDefault"])
+        lock["multiAgentDefault"] = val
+        _write_text(lock_path, json.dumps(lock, indent=2) + "\n", _detect_newline(target), dry_run=False)
+        return 200, {"ok": True, "multiAgentDefault": val}
+
+    if method_up == "POST" and clean_path == "/api/packs":
+        lock_path = target / LOCK_REL
+        if not lock_path.is_file():
+            return 400, {"ok": False, "error": f"Lockfile not found at {LOCK_REL}; bootstrap repository first."}
+        cur_lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        raw_packs = payload.get("packs", cur_lock.get("packs", []))
+        raw_domains = payload.get("domains", cur_lock.get("domains", []))
+        if not isinstance(raw_packs, list) or not isinstance(raw_domains, list):
+            return 400, {"ok": False, "error": "Fields 'packs' and 'domains' must be lists."}
+        return _ui_update_packs_mode2(kit_root, target, [str(x) for x in raw_packs], [str(x) for x in raw_domains])
+
+    if method_up == "POST" and clean_path == "/api/hooks":
+        agent = str(payload.get("agent", "git")).strip().lower()
+        if agent not in ("git", "claude", "all"):
+            return 400, {"ok": False, "error": f"Invalid hook agent {agent!r} (expected git, claude, or all)."}
+        uninstall = bool(payload.get("uninstall", False))
+        script_path = kit_root / "interlinked.py"
+        if not script_path.is_file():
+            script_path = Path(__file__).resolve()
+        actions: list[str] = []
+        try:
+            if agent in ("git", "all"):
+                actions.extend(_install_git_hooks(target, script_path, dry_run=False, uninstall=uninstall))
+            if agent in ("claude", "all"):
+                actions.extend(_install_claude_hooks(target, script_path, dry_run=False, uninstall=uninstall))
+        except SystemExit as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        return 200, {"ok": True, "agent": agent, "uninstall": uninstall, "actions": actions}
+
+    if method_up == "POST" and clean_path == "/api/orchestrate":
+        comp_id = str(payload.get("completeTaskId", "") or "").strip()
+        if comp_id:
+            tpath = _tasks_path(target, None)
+            try:
+                doc = _load_tasks_doc(tpath)
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            by_id = {str(t.get("id")): t for t in doc.get("tasks", []) if isinstance(t, dict)}
+            task = by_id.get(comp_id)
+            if task is None:
+                return 404, {"ok": False, "error": f"Task not found: {comp_id}"}
+            utc_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            task["status"] = "done"
+            if payload.get("evidence") is not None:
+                task["evidence"] = str(payload["evidence"])
+            task["completedAt"] = utc_now
+            task["updatedAt"] = utc_now
+            _save_tasks_doc(tpath, doc, target)
+            return 200, {"ok": True, "action": "done", "task": task, "orchestrate": _evaluate_orchestrate_status(target)}
+
+        goal = str(payload.get("goal", "") or "").strip()
+        workers = int(payload.get("workers", 3))
+        write_tasks = bool(payload.get("writeTasks", True))
+        raw_files = payload.get("files")
+        files_ov: list[str] | None = None
+        if isinstance(raw_files, str):
+            files_ov = [f.strip() for f in raw_files.split(",") if f.strip()]
+        elif isinstance(raw_files, list):
+            files_ov = [str(f).strip() for f in raw_files if str(f).strip()]
+        plan_res = _evaluate_orchestrate_plan(
+            target,
+            goal=goal,
+            files_override=files_ov,
+            shards_spec=payload.get("shards"),
+            workers=workers,
+            write_tasks=write_tasks,
+        )
+        plan_res["status"] = _evaluate_orchestrate_status(target)
+        return (200 if plan_res.get("ok") else 400), plan_res
+
+    return 404, {"ok": False, "error": f"Unknown API endpoint: {method_up} {clean_path}"}
+
+
+def _render_ui_html(csrf_token: str) -> str:
+    tok_json = json.dumps(csrf_token)
+    return f"""<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>interlinked · Visual Control Center</title>
+<style>
+:root {{
+  --bg: #0b0f17; --panel: #131a26; --panel-2: #1b2434; --border: #28344a;
+  --text: #e6edf7; --muted: #93a3bc; --accent: #4f9cf9; --ok: #2dd4bf;
+  --warn: #fbbf24; --err: #f87171; --radius: 10px;
+}}
+html[data-theme="light"] {{
+  --bg: #f4f7fb; --panel: #ffffff; --panel-2: #edf2f9; --border: #d4deec;
+  --text: #111827; --muted: #52627a; --accent: #2563eb; --ok: #0d9488;
+  --warn: #d97706; --err: #dc2626;
+}}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--bg); color: var(--text); line-height: 1.45;
+}}
+header {{
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--border);
+}}
+.brand {{ display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }}
+.badge {{
+  font-size: 0.76rem; padding: 2px 8px; border-radius: 999px;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+}}
+main {{ max-width: 1240px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }}
+.grid-top {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }}
+.card {{
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px;
+}}
+.card h2 {{ margin: 0 0 12px; font-size: 0.96rem; letter-spacing: 0.01em; }}
+.gauge-wrap {{ display: flex; align-items: center; gap: 16px; }}
+.bar-track {{
+  height: 10px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin: 8px 0;
+}}
+.bar-fill {{ height: 100%; background: var(--accent); transition: width 0.25s ease; }}
+.seg {{ display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }}
+.seg button {{
+  border: 0; background: transparent; color: var(--muted); padding: 6px 12px; cursor: pointer; font-weight: 600;
+}}
+.seg button.active {{ background: var(--accent); color: #fff; }}
+button.btn {{
+  background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+  padding: 7px 13px; font-weight: 600; cursor: pointer;
+}}
+button.btn.secondary {{ background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }}
+button:focus-visible, input:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
+input[type="text"], input[type="number"] {{
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 7px; padding: 7px 10px;
+}}
+.packs-grid {{
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px; max-height: 260px; overflow-y: auto; margin-top: 10px;
+}}
+.pack-pill {{
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 7px; font-size: 0.85rem;
+}}
+.waves {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 12px; }}
+.task-item {{
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 9px 11px; margin-bottom: 8px; font-size: 0.85rem;
+}}
+pre.brief {{
+  white-space: pre-wrap; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 7px; padding: 10px; font-size: 0.78rem; max-height: 210px; overflow-y: auto;
+}}
+#toast {{ font-size: 0.84rem; color: var(--ok); min-height: 1.2em; }}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>interlinked Control Center</span>
+    <span class="badge" id="verBadge">v16.0.0</span>
+    <span class="badge" id="targetBadge">.</span>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <span id="toast" role="status" aria-live="polite"></span>
+    <button class="btn secondary" id="themeBtn" type="button" aria-label="Toggle color theme">Theme</button>
+  </div>
+</header>
+<main>
+  <section class="card" id="bootstrapBanner" hidden>
+    <h2>One-Click Zero-JSON Bootstrap</h2>
+    <p style="margin:0 0 10px;color:var(--muted);font-size:0.9rem;" id="inspectSummary"></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      <button class="btn" type="button" onclick="runInit(false)">Bootstrap Recommended (Multi-Agent ON)</button>
+      <button class="btn secondary" type="button" onclick="runInit(true)">Bootstrap Stealth (.git/info/exclude)</button>
+    </div>
+  </section>
+
+  <div class="grid-top">
+    <section class="card" aria-label="Harness Health Score">
+      <h2>Harness Health Gauge</h2>
+      <div class="gauge-wrap">
+        <svg width="88" height="88" viewBox="0 0 88 88" aria-hidden="true">
+          <circle cx="44" cy="44" r="36" fill="none" stroke="var(--panel-2)" stroke-width="8"/>
+          <circle id="gaugeArc" cx="44" cy="44" r="36" fill="none" stroke="var(--ok)" stroke-width="8"
+            stroke-linecap="round" transform="rotate(-90 44 44)" stroke-dasharray="0 226.2"/>
+          <text id="gaugeText" x="44" y="49" text-anchor="middle" fill="var(--text)" font-size="18" font-weight="700">--</text>
+        </svg>
+        <div>
+          <div id="gradeLabel" style="font-weight:700;font-size:1.05rem;">Not Installed</div>
+          <div id="remSummary" style="color:var(--muted);font-size:0.84rem;margin-top:4px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Context Token Rent">
+      <h2>Always-Loaded Token Rent</h2>
+      <div style="display:flex;justify-content:space-between;font-size:0.86rem;">
+        <span id="tokFloor">0 tok</span>
+        <span style="color:var(--muted);">Budget &le; 2,500 tok</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="tokBar" style="width:0%"></div></div>
+      <div id="tokBreakdown" style="color:var(--muted);font-size:0.82rem;"></div>
+    </section>
+
+    <section class="card" aria-label="Posture, Multi-Agent, and Hooks">
+      <h2>Posture, Multi-Agent &amp; Hooks</h2>
+      <div style="margin-bottom:10px;">
+        <div style="font-size:0.8rem;color:var(--muted);margin-bottom:4px;">Security Posture</div>
+        <div class="seg" role="group" aria-label="Security Posture">
+          <button type="button" data-posture="standard" onclick="setPosture('standard')">standard</button>
+          <button type="button" data-posture="raised" onclick="setPosture('raised')">raised</button>
+          <button type="button" data-posture="locked" onclick="setPosture('locked')">locked</button>
+        </div>
+      </div>
+      <div style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;">
+        <span style="font-size:0.84rem;">Default Multi-Agent</span>
+        <div class="seg" role="group" aria-label="Multi-Agent Default">
+          <button type="button" id="maOn" onclick="setMultiAgent(true)">ON</button>
+          <button type="button" id="maOff" onclick="setMultiAgent(false)">OFF</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn secondary" type="button" onclick="setHooks('git', false)">Install Git Hooks</button>
+        <button class="btn secondary" type="button" onclick="setHooks('claude', false)">Install Claude Hooks</button>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-label="Multi-Agent Orchestration Board">
+    <h2>Multi-Agent Orchestration Wave &amp; Task DAG</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <input type="text" id="goalInput" placeholder="Goal (e.g. Implement OAuth token refresh + tests)" style="flex:1;min-width:240px;" aria-label="Orchestration Goal">
+      <input type="number" id="workersInput" min="1" max="8" value="3" style="width:74px;" aria-label="Worker Count">
+      <button class="btn" type="button" onclick="planOrchestration()">Plan &amp; Seed Disjoint Shards</button>
+    </div>
+    <div class="waves" id="wavesBoard"></div>
+    <div id="briefsBox" style="margin-top:10px;"></div>
+  </section>
+
+  <section class="card" aria-label="Stack and Domain Packs">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <h2 style="margin:0;">Stack &amp; Domain Packs (Live Mode 2 Sync)</h2>
+      <div style="display:flex;gap:8px;">
+        <input type="text" id="packFilter" placeholder="Filter 40 packs..." oninput="renderPacks()" aria-label="Filter packs">
+        <button class="btn" type="button" onclick="savePacks()">Apply Packs</button>
+      </div>
+    </div>
+    <div class="packs-grid" id="packsGrid"></div>
+  </section>
+</main>
+<script>
+const CSRF_TOKEN = {tok_json};
+let APP_STATE = null;
+let SELECTED_PACKS = new Set();
+let SELECTED_DOMAINS = new Set();
+
+async function api(method, path, body) {{
+  const opts = {{ method, headers: {{ "X-Interlinked-Token": CSRF_TOKEN }} }};
+  if (body !== undefined) {{
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }}
+  const res = await fetch(path, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}}
+
+function toast(msg) {{
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+}}
+
+function renderPacks() {{
+  if (!APP_STATE) return;
+  const q = (document.getElementById("packFilter").value || "").toLowerCase();
+  const grid = document.getElementById("packsGrid");
+  grid.innerHTML = "";
+  const items = [
+    ...(APP_STATE.manifest.packs || []).map(p => ({{ ...p, group: "pack" }})),
+    ...(APP_STATE.manifest.domains || []).map(d => ({{ ...d, group: "domain" }}))
+  ].filter(it => !q || it.id.toLowerCase().includes(q) || (it.name || "").toLowerCase().includes(q));
+  for (const it of items) {{
+    const lbl = document.createElement("label");
+    lbl.className = "pack-pill";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = it.group === "pack" ? SELECTED_PACKS.has(it.id) : SELECTED_DOMAINS.has(it.id);
+    cb.onchange = () => {{
+      const set = it.group === "pack" ? SELECTED_PACKS : SELECTED_DOMAINS;
+      if (cb.checked) set.add(it.id); else set.delete(it.id);
+    }};
+    const txt = document.createElement("span");
+    txt.textContent = (it.group === "pack" ? "[stack] " : "[domain] ") + it.id;
+    lbl.append(cb, txt);
+    grid.appendChild(lbl);
+  }}
+}}
+
+function renderWaves(orch) {{
+  const board = document.getElementById("wavesBoard");
+  board.innerHTML = "";
+  if (!orch) return;
+  const cols = [
+    ["Wave 0 · Contracts", orch.waves.wave0 || []],
+    ["Wave 1 · Parallel Workers", orch.waves.wave1 || []],
+    ["Wave 2 · Blind Verifier", orch.waves.wave2 || []]
+  ];
+  for (const [title, list] of cols) {{
+    const col = document.createElement("div");
+    const h = document.createElement("div");
+    h.style.cssText = "font-weight:700;font-size:0.84rem;margin-bottom:8px;color:var(--muted);";
+    h.textContent = title + " (" + list.length + ")";
+    col.appendChild(h);
+    for (const t of list) {{
+      const card = document.createElement("div");
+      card.className = "task-item";
+      const top = document.createElement("div");
+      top.textContent = "[" + t.status + "] " + t.id + (t.owner ? " @" + t.owner : "");
+      top.style.fontWeight = "600";
+      const sub = document.createElement("div");
+      sub.style.color = "var(--muted)";
+      sub.textContent = (t.files && t.files.length) ? ("Lease: " + t.files.join(", ")) : t.title;
+      card.append(top, sub);
+      if (t.status !== "done") {{
+        const b = document.createElement("button");
+        b.className = "btn secondary";
+        b.style.marginTop = "6px";
+        b.textContent = "Mark Done";
+        b.onclick = () => completeTask(t.id);
+        card.appendChild(b);
+      }}
+      col.appendChild(card);
+    }}
+    board.appendChild(col);
+  }}
+}}
+
+async function refresh() {{
+  const st = await api("GET", "/api/state");
+  APP_STATE = st;
+  document.getElementById("verBadge").textContent = "v" + (st.lock.interlinkedVersion || st.manifest.version);
+  document.getElementById("targetBadge").textContent = st.target;
+  document.getElementById("bootstrapBanner").hidden = st.installed;
+  if (!st.installed && st.inspect) {{
+    document.getElementById("inspectSummary").textContent =
+      "Detected stacks: " + (st.inspect.packs.join(", ") || "greenfield") +
+      " | Domains: " + (st.inspect.domains.join(", ") || "core");
+  }}
+  SELECTED_PACKS = new Set(st.installed ? st.lock.packs : (st.inspect ? st.inspect.packs : []));
+  SELECTED_DOMAINS = new Set(st.installed ? st.lock.domains : (st.inspect ? st.inspect.domains : []));
+
+  const circ = 226.2;
+  const score = st.doctor ? st.doctor.score : 0;
+  document.getElementById("gaugeArc").setAttribute("stroke-dasharray", ((score / 100) * circ).toFixed(1) + " " + circ);
+  document.getElementById("gaugeText").textContent = st.doctor ? String(score) : "--";
+  document.getElementById("gradeLabel").textContent = st.doctor ? ("Grade " + st.doctor.grade + " (" + score + "/100)") : "Unbootstrapped";
+  document.getElementById("remSummary").textContent = st.doctor
+    ? (st.doctor.remediations.length ? st.doctor.remediations[0].action : "Zero remediations — 100% healthy.")
+    : "Bootstrap to activate deterministic sensors.";
+
+  const floor = st.budget.summary.alwaysLoadedFloor.estimatedTokens;
+  document.getElementById("tokFloor").textContent = "~" + floor + " tok";
+  document.getElementById("tokBar").style.width = Math.min(100, (floor / 2500) * 100).toFixed(1) + "%";
+  document.getElementById("tokBreakdown").textContent =
+    "Conditional: ~" + st.budget.summary.conditionalAndSharded.estimatedTokens + " tok · " +
+    "Rules: ~" + st.budget.summary.onDemandRules.estimatedTokens + " tok · " +
+    "Skills: ~" + st.budget.summary.onDemandSkillBodies.estimatedTokens + " tok";
+
+  document.querySelectorAll("[data-posture]").forEach(b => {{
+    b.classList.toggle("active", b.dataset.posture === st.lock.posture);
+  }});
+  document.getElementById("maOn").classList.toggle("active", !!st.lock.multiAgentDefault);
+  document.getElementById("maOff").classList.toggle("active", !st.lock.multiAgentDefault);
+  renderPacks();
+  renderWaves(st.orchestrate);
+}}
+
+async function runInit(stealth) {{
+  await api("POST", "/api/init", {{ stealth, multiAgentDefault: true }});
+  toast("Bootstrapped repository");
+  await refresh();
+}}
+async function setPosture(posture) {{
+  await api("POST", "/api/posture", {{ posture }});
+  toast("Posture -> " + posture);
+  await refresh();
+}}
+async function setMultiAgent(val) {{
+  await api("POST", "/api/multi-agent", {{ multiAgentDefault: val }});
+  toast("Multi-Agent -> " + (val ? "ON" : "OFF"));
+  await refresh();
+}}
+async function savePacks() {{
+  const r = await api("POST", "/api/packs", {{ packs: [...SELECTED_PACKS], domains: [...SELECTED_DOMAINS] }});
+  toast("Synced packs (+" + r.added.length + "/-" + r.removed.length + ")");
+  await refresh();
+}}
+async function setHooks(agent, uninstall) {{
+  await api("POST", "/api/hooks", {{ agent, uninstall }});
+  toast("Installed " + agent + " hooks");
+}}
+async function planOrchestration() {{
+  const goal = document.getElementById("goalInput").value.trim();
+  const workers = parseInt(document.getElementById("workersInput").value || "3", 10);
+  if (!goal) {{ toast("Enter a goal first"); return; }}
+  const res = await api("POST", "/api/orchestrate", {{ goal, workers, writeTasks: true }});
+  const box = document.getElementById("briefsBox");
+  box.innerHTML = "";
+  for (const wb of (res.workerBriefs || [])) {{
+    const pre = document.createElement("pre");
+    pre.className = "brief";
+    pre.textContent = wb.brief;
+    box.appendChild(pre);
+  }}
+  if (res.verifierBrief) {{
+    const vpre = document.createElement("pre");
+    vpre.className = "brief";
+    vpre.textContent = res.verifierBrief;
+    box.appendChild(vpre);
+  }}
+  toast("Seeded " + res.workerCount + " disjoint worker shards");
+  await refresh();
+}}
+async function completeTask(id) {{
+  await api("POST", "/api/orchestrate", {{ completeTaskId: id, evidence: "Completed via Control Center" }});
+  toast("Marked " + id + " done");
+  await refresh();
+}}
+document.getElementById("themeBtn").onclick = () => {{
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+}};
+refresh().catch(e => toast(e.message));
+</script>
+</body>
+</html>
+"""
+
+
+def _create_ui_server(
+    kit_root: Path,
+    target: Path,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    allow_remote: bool = False,
+    csrf_token: str | None = None,
+) -> tuple[http.server.ThreadingHTTPServer, str]:
+    if not _is_loopback_host(host) and not allow_remote:
+        raise ValueError(
+            f"Refusing to bind non-loopback host {host!r} without --allow-remote."
+        )
+    kit_root_res = kit_root.resolve()
+    target_res = target.resolve()
+    token = csrf_token or secrets.token_urlsafe(24)
+    html_bytes = _render_ui_html(token).encode("utf-8")
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
+            return
+
+        def _send_bytes(self, code: int, content_type: str, body: bytes) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_json(self, code: int, obj: dict[str, Any]) -> None:
+            self._send_bytes(code, "application/json; charset=utf-8", json.dumps(obj).encode("utf-8"))
+
+        def do_GET(self) -> None:  # noqa: N802
+            clean_p = self.path.split("?", 1)[0]
+            if clean_p in ("/", "/index.html"):
+                self._send_bytes(200, "text/html; charset=utf-8", html_bytes)
+                return
+            if clean_p.startswith("/api/"):
+                code, res = _ui_handle_api(kit_root_res, target_res, "GET", clean_p, {})
+                self._send_json(code, res)
+                return
+            self._send_json(404, {"ok": False, "error": "Not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            clean_p = self.path.split("?", 1)[0]
+            if not clean_p.startswith("/api/"):
+                self._send_json(404, {"ok": False, "error": "Not found"})
+                return
+            provided = self.headers.get("X-Interlinked-Token", "")
+            if not provided or not secrets.compare_digest(provided, token):
+                self._send_json(
+                    403,
+                    {"ok": False, "error": "Forbidden: missing or invalid X-Interlinked-Token CSRF header."},
+                )
+                return
+            raw_len = self.headers.get("Content-Length", "0")
+            try:
+                length = int(raw_len)
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+                return
+            if length < 0 or length > 1_048_576:
+                self._send_json(413, {"ok": False, "error": "Request payload too large"})
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body.strip() else {}
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"Invalid JSON body: {exc}"})
+                return
+            if not isinstance(payload, dict):
+                self._send_json(400, {"ok": False, "error": "JSON payload must be an object"})
+                return
+            code, res = _ui_handle_api(kit_root_res, target_res, "POST", clean_p, payload)
+            self._send_json(code, res)
+
+    bind_host = "::1" if host.strip() in ("::1", "[::1]") else host.strip()
+    if ":" in bind_host:
+        class _V6Server(http.server.ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        srv: http.server.ThreadingHTTPServer = _V6Server((bind_host, int(port)), _Handler)
+    else:
+        srv = http.server.ThreadingHTTPServer((bind_host, int(port)), _Handler)
+    return srv, token
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    host = str(args.host).strip()
+    if not _is_loopback_host(host) and not args.allow_remote:
+        print(f"[ERR] Refusing to bind non-loopback host '{host}' without --allow-remote.")
+        return 1
+    srv, _ = _create_ui_server(
+        Path(args.kit_root),
+        Path(args.target),
+        host=host,
+        port=int(args.port),
+        allow_remote=bool(args.allow_remote),
+    )
+    actual_port = srv.server_address[1]
+    disp_host = f"[{host}]" if (":" in host and not host.startswith("[")) else host
+    url = f"http://{disp_host}:{actual_port}"
+    print(f"interlinked Visual Control Center listening at {url} (Ctrl+C to stop)")
+    if not args.no_open:
+        try:
+            threading.Timer(0.15, lambda: webbrowser.open(url)).start()
+        except Exception:
+            pass
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     default_kit = str(Path(__file__).resolve().parent)
     p = argparse.ArgumentParser(
         prog="interlinked",
         description=(
-            "interlinked bootstrap, inspect, check, check-update, verify, budget, guard, pr-check, "
-            "fragment, posture, install-hooks, cochange, impact, validate-pack, run, scan-skills, "
-            "map, tasks, doctor, emit-ci, upgrade, and 15-tool read-only MCP CLI"
+            "interlinked zero-arg TUI wizard, init, apply, inspect, orchestrate, ui, check, check-update, "
+            "verify, budget, guard, pr-check, fragment, posture, install-hooks, cochange, impact, "
+            "validate-pack, run, scan-skills, map, tasks, doctor, emit-ci, upgrade, and 16-tool read-only MCP CLI"
         ),
     )
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command", required=False)
+
+    pinit = sub.add_parser("init", help="Zero-JSON one-command repository bootstrap with automatic discovery")
+    pinit.add_argument("--target", default=".")
+    pinit.add_argument("--kit-root", default=default_kit)
+    pinit.add_argument("-y", "--yes", action="store_true", help="Non-interactive confirmation flag")
+    pinit.add_argument("--preset", default=None, help="Optional domain preset ID override")
+    pinit.add_argument("--packs", default=None, help="Optional comma-separated stack pack IDs override")
+    pinit.add_argument("--domains", default=None, help="Optional comma-separated domain pack IDs override")
+    pinit.add_argument("--shims", default=None, help="Optional comma-separated agent shim IDs override")
+    pinit.add_argument("--posture", choices=VALID_POSTURES, default=None, help="Security posture tier: standard, raised, or locked")
+    pinit.add_argument("--single-agent", action="store_true", help="Set multiAgentDefault=false in lockfile")
+    pinit.add_argument("--emit-commands", action="store_true", help="Emit / slash-command shims for Claude, Windsurf, and Copilot")
+    pinit.add_argument("--emit-agents", action="store_true", help="Emit native subagent role shims (.claude/agents/*.md)")
+    pinit.add_argument("--no-emit-agents", action="store_true", help="Disable emitting native subagent role shims")
+    pinit.add_argument("--emit-glob-shims", action="store_true", help="Emit path-scoped glob rule shims")
+    pinit.add_argument("--stealth", action="store_true", help="Mode 4 Stealth: exclude managed paths via .git/info/exclude")
+    pinit.add_argument("--save-defaults", action="store_true", help="Save flags as personal global defaults (~/.interlinked.json)")
+    pinit.add_argument("--defaults-path", default=None, help="Custom personal defaults file path (default: ~/.interlinked.json)")
+    pinit.add_argument("--dry-run", action="store_true")
+    pinit.add_argument("--force", action="store_true")
+    pinit.add_argument("--json", action="store_true")
+    pinit.set_defaults(func=cmd_init)
 
     pa = sub.add_parser("apply", help="Apply core templates, shims, packs, overlays, and lockfile")
     pa.add_argument("--vars", required=True)
@@ -7193,11 +10123,50 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("--posture", choices=VALID_POSTURES, default=None, help="Security posture tier: standard, raised, or locked")
     pa.add_argument("--stealth", action="store_true", help="Mode 4 Stealth: exclude managed paths via .git/info/exclude without touching .gitignore")
     pa.add_argument("--dry-run", action="store_true")
+    pa.add_argument("--single-agent", action="store_true", help="Set multiAgentDefault=false in lockfile")
+    pa.add_argument("--emit-commands", action="store_true", help="Emit / slash-command shims for Claude, Windsurf, and Copilot")
+    pa.add_argument("--emit-agents", action="store_true", help="Emit native subagent role shims (.claude/agents/*.md)")
+    pa.add_argument("--no-emit-agents", action="store_true", help="Disable emitting native subagent role shims")
     pa.add_argument("--emit-glob-shims", action="store_true")
     pa.add_argument("--no-embed-cli", action="store_true", help="Do not vendor interlinked.py into .agents/interlinked.py")
     pa.add_argument("--no-seed-fitness", action="store_true", help="Do not seed pack fitnessDefaults into .agents/fitness.json")
     pa.add_argument("--force", action="store_true")
     pa.set_defaults(func=cmd_apply)
+
+    porch = sub.add_parser("orchestrate", help="Deterministic multi-agent sharding, brief generator, and fan-in gatekeeper")
+    porch.add_argument("--target", default=".")
+    osub = porch.add_subparsers(dest="action", required=True)
+
+    def _add_orch_common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--target", default=argparse.SUPPRESS)
+        sp.add_argument("--json", action="store_true")
+
+    po_plan = osub.add_parser("plan", help="Partition work into provably disjoint worker shards + Wave 0/1/2 briefs")
+    _add_orch_common(po_plan)
+    po_plan.add_argument("--goal", required=True, help="Engineering goal to partition across parallel workers")
+    po_plan.add_argument("--files", default=None, help="Optional comma-separated repo-relative files or globs to shard")
+    po_plan.add_argument("--shards", default=None, help="Optional explicit disjoint shard spec (e.g. 'worker-1:src/core/**;worker-2:src/api/**')")
+    po_plan.add_argument("--workers", type=int, default=3, help="Maximum parallel worker shards (1-8, default: 3)")
+    po_plan.add_argument("--write-tasks", action="store_true", help="Write/merge Wave 0/1/2 tasks and leases into .agents/tasks.json")
+
+    po_verify = osub.add_parser("verify", help="Post-worker deterministic fan-in gatekeeper (leases, tasks, verify, cochange, pr-check)")
+    _add_orch_common(po_verify)
+    po_verify.add_argument("--base", default=None, help="Optional git base ref to diff against")
+    po_verify.add_argument("--strict", action="store_true", help="Exit 1 unless verdict is VERIFIED_PASS")
+
+    po_status = osub.add_parser("status", help="Summarize multiAgentDefault, active waves, file leases, and readiness")
+    _add_orch_common(po_status)
+
+    porch.set_defaults(func=cmd_orchestrate)
+
+    pui = sub.add_parser("ui", help="Launch local zero-dependency Visual Control Center dashboard")
+    pui.add_argument("--target", default=".")
+    pui.add_argument("--kit-root", default=default_kit)
+    pui.add_argument("--host", default="127.0.0.1", help="Bind address (loopback-only unless --allow-remote)")
+    pui.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765; 0 for ephemeral)")
+    pui.add_argument("--no-open", action="store_true", help="Do not automatically open the URL in a browser")
+    pui.add_argument("--allow-remote", action="store_true", help="Explicitly permit binding a non-loopback host")
+    pui.set_defaults(func=cmd_ui)
 
     pins = sub.add_parser("inspect", help="Deterministically auto-inspect a repository and emit a ready-to-edit vars.json template")
     pins.add_argument("--target", required=True)
@@ -7246,7 +10215,7 @@ def main(argv: list[str] | None = None) -> int:
     pg.set_defaults(func=cmd_guard)
 
     ppr = sub.add_parser("pr-check", help="Deterministic PR scope-isolation, non-lockfile LOC budget, and readiness gate")
-    ppr.add_argument("--target", required=True)
+    ppr.add_argument("--target", default=".")
     ppr.add_argument("--base", default=None, help="Git base ref to diff against (auto-resolves origin/main, origin/master, main, master, HEAD~1, HEAD)")
     ppr.add_argument("--max-loc", type=int, default=400, help="Maximum non-lockfile logic LOC changed before flagging oversized-pr (default: 400)")
     ppr.add_argument("--strict", action="store_true", help="Exit 1 unless status is Ready-For-Draft-PR")
@@ -7395,7 +10364,7 @@ def main(argv: list[str] | None = None) -> int:
     ptasks.set_defaults(func=cmd_tasks)
 
     pdoc = sub.add_parser("doctor", help="Unified harness health dashboard with 0-100 score and remediation plan")
-    pdoc.add_argument("--target", required=True)
+    pdoc.add_argument("--target", default=".")
     pdoc.add_argument("--config", default=FITNESS_REL, help="Path to fitness.json (default: .agents/fitness.json)")
     pdoc.add_argument("--check-update", action="store_true")
     pdoc.add_argument("--kit-root", default=None)
@@ -7418,7 +10387,7 @@ def main(argv: list[str] | None = None) -> int:
     pmcp.set_defaults(func=cmd_mcp)
 
     pu = sub.add_parser("upgrade", help="Non-destructively upgrade managed spoke files from kit")
-    pu.add_argument("--target", required=True)
+    pu.add_argument("--target", default=".")
     pu.add_argument("--kit-root", default=default_kit)
     pu.add_argument("--overlay", default=None)
     pu.add_argument("--dry-run", action="store_true")
@@ -7433,7 +10402,21 @@ def main(argv: list[str] | None = None) -> int:
     pcu.add_argument("--json", action="store_true")
     pcu.set_defaults(func=cmd_check_update)
 
-    ns = p.parse_args(argv)
+    eff_argv = list(sys.argv[1:] if argv is None else argv)
+    known_cmds = set(sub.choices.keys())
+    if eff_argv and not eff_argv[0].startswith("-"):
+        first_cmd = eff_argv[0]
+        if first_cmd in SUBCOMMAND_ALIASES:
+            eff_argv[0] = SUBCOMMAND_ALIASES[first_cmd]
+        elif first_cmd not in known_cmds:
+            hint = _did_you_mean(first_cmd, sorted(known_cmds | set(SUBCOMMAND_ALIASES.keys())))
+            msg = f"Error: unknown subcommand '{first_cmd}'{hint}"
+            print(msg)
+            raise SystemExit(msg)
+
+    ns = p.parse_args(eff_argv)
+    if ns.command is None:
+        return run_tui(Path(default_kit), Path.cwd(), in_stream=sys.stdin, out_stream=sys.stdout)
     return int(ns.func(ns))
 
 

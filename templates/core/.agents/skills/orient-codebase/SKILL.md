@@ -9,10 +9,10 @@ Build an accurate mental model quickly—especially on large codebases—without
 
 ## Steps
 
-1. **Check active handoff, task queue & defensive security posture first:**
+1. **Check active handoff, orchestration queue & defensive security posture first:**
    - If `.agents/handoff.md` exists, read it immediately to pick up verified facts, ruled-out hypotheses, and the exact next command.
-   - If `.agents/tasks.json` exists, run `python .agents/interlinked.py tasks ready --target .` to inspect the exact unblocked task queue before picking work.
-   - If `.agents/interlinked.lock.json` exists, note its `posture` field (`standard`, `raised`, or `locked`):
+   - If `.agents/tasks.json` exists, run `python .agents/interlinked.py orchestrate status --target .` (or `python .agents/interlinked.py tasks ready --target .`) to inspect active worker leases, shard progress, and the exact unblocked task queue before picking work.
+   - If `.agents/interlinked.lock.json` exists, note `multiAgentDefault` (default `true` — Tier 2/3 tasks route through `agent-orchestration` Conductor → parallel disjoint Workers → Two-Stage Verifier whenever subagents are supported) alongside its `posture` field (`standard`, `raised`, or `locked`):
      - **`standard`:** Normal `AGENTS.md` Boundaries apply.
      - **`raised`:** High-assurance mode—ask before adding dependencies, modifying auth/crypto/build/CI/persistence boundaries, or making external network calls; require a fresh-context Verifier on Tier 2+.
      - **`locked`:** Read-only audit / untrusted PR triage mode—**zero file writes, zero commits, zero mutating shell commands, and zero outbound network calls**; inspect and report only.
