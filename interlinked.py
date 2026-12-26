@@ -1540,6 +1540,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
 def _exists_exact_case(base_dir: Path, rel_str: str, cache: dict[Path, set[str]]) -> tuple[bool, bool]:
     cur = base_dir.resolve()
+    exact_so_far = True
     for part in Path(rel_str).parts:
         if part in ("", "."):
             continue
@@ -1551,13 +1552,16 @@ def _exists_exact_case(base_dir: Path, rel_str: str, cache: dict[Path, set[str]]
                 cache[cur] = set(os.listdir(cur))
             except OSError:
                 cache[cur] = set()
-        nxt = cur / part
-        if not nxt.exists():
-            return False, False
-        if part not in cache[cur]:
-            return True, False
-        cur = nxt
-    return True, True
+        if part in cache[cur]:
+            cur = cur / part
+            continue
+        lower_matches = [name for name in cache[cur] if name.lower() == part.lower()]
+        if lower_matches:
+            exact_so_far = False
+            cur = cur / lower_matches[0]
+            continue
+        return False, False
+    return True, exact_so_far
 
 
 def _check_ledger_staleness(target: Path) -> list[str]:
