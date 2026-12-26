@@ -3864,6 +3864,374 @@ class TestInterlinked(unittest.TestCase):
             self.assertEqual(body_s["autonomy"]["level"], 3)
             self.assertEqual(body_s["receipt"]["status"], "ACTIVE")
 
+    def test_v18_all_nine_native_lifecycle_hooks_install_dispatch_and_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "v18_hooks_repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], capture_output=True, check=True)
+            (repo / "app.py").write_text("def run(): return 1\n", encoding="utf-8")
+
+            rc_in, out_in = _run_cli("init", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc_in, 0, out_in)
+
+            # 1. Seed pre-existing custom user hooks across 5 agent hook configs
+            custom_files: dict[str, dict[str, object]] = {
+                ".claude/settings.json": {
+                    "permissions": {"allow": ["Read"]},
+                    "hooks": {
+                        "PreToolUse": [
+                            {"matcher": "WebFetch", "hooks": [{"type": "command", "command": "echo custom-claude"}]}
+                        ]
+                    },
+                },
+                ".cursor/hooks.json": {
+                    "version": 1,
+                    "hooks": {
+                        "beforeShellExecution": [{"command": "echo custom-cursor"}]
+                    },
+                },
+                ".gemini/settings.json": {
+                    "theme": "Default",
+                    "hooks": {
+                        "BeforeTool": [
+                            {
+                                "matcher": "read_file",
+                                "hooks": [{"name": "custom-gemini", "type": "command", "command": "echo custom-gemini"}],
+                            }
+                        ]
+                    },
+                },
+                ".codex/hooks.json": {
+                    "hooks": {
+                        "PreToolUse": [
+                            {"matcher": "Read", "hooks": [{"type": "command", "command": "echo custom-codex"}]}
+                        ]
+                    },
+                },
+                ".windsurf/hooks.json": {
+                    "hooks": {
+                        "pre_run_command": [
+                            {"name": "custom-windsurf", "command": "echo custom-windsurf", "enabled": True}
+                        ]
+                    },
+                },
+            }
+            for rel_path, doc in custom_files.items():
+                p = repo / rel_path
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+            # 2. Install all 9 native hook configs (twice to verify idempotency)
+            for _ in range(2):
+                rc_inst, out_inst = _run_cli("install-hooks", "--target", str(repo), "--agent", "all")
+                self.assertEqual(rc_inst, 0, out_inst)
+
+            expected_files = [
+                ".agents/hooks.json",
+                ".claude/settings.json",
+                ".cursor/hooks.json",
+                ".opencode/plugins/interlinked/index.js",
+                ".gemini/settings.json",
+                ".codex/hooks.json",
+                ".github/hooks/interlinked.json",
+                ".windsurf/hooks.json",
+                ".git/hooks/pre-commit",
+                ".git/hooks/commit-msg",
+            ]
+            for rel_path in expected_files:
+                self.assertTrue((repo / rel_path).is_file(), f"Missing installed hook file: {rel_path}")
+
+            # Verify autonomy show --json reports hooksInstalled True for all 9 runtimes
+            rc_show, out_show = _run_cli("autonomy", "show", "--target", str(repo), "--json")
+            self.assertEqual(rc_show, 0, out_show)
+            hooks_installed = json.loads(out_show)["hooksInstalled"]
+            all_nine = ("antigravity", "claude", "cursor", "opencode", "gemini", "codex", "copilot", "windsurf", "git")
+            for rt in all_nine:
+                self.assertTrue(hooks_installed.get(rt), f"Expected hooksInstalled[{rt}] == True, got {hooks_installed}")
+
+            # Verify pre-existing custom user hooks are preserved alongside installed interlinked hooks
+            claude_cfg = json.loads((repo / ".claude/settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(claude_cfg["permissions"], {"allow": ["Read"]})
+            self.assertEqual(len(claude_cfg["hooks"]["PreToolUse"]), 2)
+            self.assertEqual(claude_cfg["hooks"]["PreToolUse"][0]["matcher"], "WebFetch")
+            for ev in ("SessionStart", "PreToolUse", "PostToolUse", "Stop"):
+                self.assertIn(ev, claude_cfg["hooks"])
+
+            cursor_cfg = json.loads((repo / ".cursor/hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(cursor_cfg["hooks"]["beforeShellExecution"]), 2)
+            self.assertEqual(cursor_cfg["hooks"]["beforeShellExecution"][0]["command"], "echo custom-cursor")
+
+            gemini_cfg = json.loads((repo / ".gemini/settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(gemini_cfg["theme"], "Default")
+            self.assertEqual(len(gemini_cfg["hooks"]["BeforeTool"]), 2)
+            self.assertEqual(gemini_cfg["hooks"]["BeforeTool"][0]["matcher"], "read_file")
+
+            codex_cfg = json.loads((repo / ".codex/hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(codex_cfg["hooks"]["PreToolUse"]), 2)
+            self.assertEqual(codex_cfg["hooks"]["PreToolUse"][0]["matcher"], "Read")
+
+            windsurf_cfg = json.loads((repo / ".windsurf/hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(windsurf_cfg["hooks"]["pre_run_command"]), 2)
+            self.assertEqual(windsurf_cfg["hooks"]["pre_run_command"][0]["name"], "custom-windsurf")
+
+            # Verify OpenCode plugin exports both v1 (InterlinkedPlugin) and v2 (export default with setup)
+            opencode_js = (repo / ".opencode/plugins/interlinked/index.js").read_text(encoding="utf-8")
+            self.assertIn("export const InterlinkedPlugin", opencode_js)
+            self.assertIn("export default", opencode_js)
+            self.assertIn("async setup(", opencode_js)
+
+            # Verify Copilot hook config has both bash and powershell keys
+            copilot_cfg = json.loads((repo / ".github/hooks/interlinked.json").read_text(encoding="utf-8"))
+            for ev in ("sessionStart", "preToolUse", "postToolUse", "sessionEnd"):
+                self.assertIn(ev, copilot_cfg["hooks"])
+                entry = copilot_cfg["hooks"][ev][0]
+                self.assertIn("bash", entry)
+                self.assertIn("powershell", entry)
+
+            # 3. Wire-protocol dispatch tests across ALL 8 agent runtimes via _dispatch_runtime_hook
+            # 3a. antigravity
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "antigravity", "session-start", json.dumps({"conversationId": "c1"})
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("injectSteps", body)
+            self.assertIn("interlinked v", body["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "antigravity",
+                "pre-tool",
+                json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["decision"], "allow")
+            self.assertIn("command(git status)", body["permissionOverrides"])
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "antigravity",
+                "pre-tool",
+                json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git commit --no-verify -m x"}}}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["decision"], "deny")
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "antigravity", "stop", json.dumps({"terminationReason": "NO_TOOL_CALL", "continuationActive": True})
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body, {})
+
+            # 3b. claude
+            rc, body, err = interlinked._dispatch_runtime_hook(repo, "claude", "session-start", json.dumps({}))
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["hookSpecificOutput"]["hookEventName"], "SessionStart")
+            self.assertIn("interlinked v", body["hookSpecificOutput"]["additionalContext"])
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "claude", "pre-tool", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["hookSpecificOutput"]["permissionDecision"], "allow")
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "claude",
+                "pre-tool",
+                json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}}),
+            )
+            self.assertEqual(rc, 2)
+            self.assertTrue(err.strip())
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "claude", "stop", json.dumps({"stop_hook_active": True})
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body, {})
+
+            # 3c. cursor (Windows UTF-8 BOM prefix on beforeShellExecution stdin JSON)
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "cursor",
+                "pre-tool",
+                "\ufeff" + json.dumps({"hook_event_name": "beforeShellExecution", "command": "git status"}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["permission"], "allow")
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "cursor",
+                "pre-tool",
+                "\ufeff" + json.dumps({"hook_event_name": "beforeShellExecution", "command": "git reset --hard HEAD~1"}),
+            )
+            self.assertEqual(rc, 2)
+            self.assertEqual(body["permission"], "deny")
+            self.assertTrue(err.strip())
+
+            # 3d. opencode
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "opencode", "pre-tool", json.dumps({"tool": "bash", "args": {"command": "git status"}})
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["decision"], "allow")
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "opencode",
+                "pre-tool",
+                json.dumps({"tool": "bash", "args": {"command": "git commit --no-verify -m x"}}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["decision"], "deny")
+
+            # 3e. gemini
+            rc, body, err = interlinked._dispatch_runtime_hook(repo, "gemini", "session-start", json.dumps({}))
+            self.assertEqual(rc, 0)
+            self.assertIn("interlinked v", body["systemMessage"])
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "gemini",
+                "pre-tool",
+                json.dumps({"tool_name": "run_shell_command", "tool_input": {"command": "git status"}}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["decision"], "allow")
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "gemini",
+                "pre-tool",
+                json.dumps({"tool_name": "run_shell_command", "tool_input": {"command": "git push --force origin main"}}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["decision"], "deny")
+
+            # 3f. codex
+            rc, body, err = interlinked._dispatch_runtime_hook(repo, "codex", "session-start", json.dumps({}))
+            self.assertEqual(rc, 0)
+            self.assertIn("interlinked v", body["additionalContext"])
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "codex", "pre-tool", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["decision"], "allow")
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "codex",
+                "pre-tool",
+                json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit --no-verify -m x"}}),
+            )
+            self.assertEqual(rc, 2)
+            self.assertTrue(err.strip())
+
+            # 3g. copilot (JSON-encoded string toolArgs; ALWAYS exit 0 for fail-closed safety)
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "copilot",
+                "pre-tool",
+                json.dumps({"toolName": "bash", "toolArgs": json.dumps({"command": "git status"})}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["permissionDecision"], "allow")
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "copilot",
+                "pre-tool",
+                json.dumps({"toolName": "bash", "toolArgs": json.dumps({"command": "git push --force origin main"})}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(body["permissionDecision"], "deny")
+
+            # 3h. windsurf (tool_info.command_line and tool_info.file_path at posture=locked)
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "windsurf", "pre-tool", json.dumps({"tool_info": {"command_line": "git status"}})
+            )
+            self.assertEqual(rc, 0)
+
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo,
+                "windsurf",
+                "pre-tool",
+                json.dumps({"tool_info": {"command_line": "git commit --no-verify -m x"}}),
+            )
+            self.assertEqual(rc, 2)
+            self.assertTrue(err.strip())
+
+            rc_lock, out_lock = _run_cli("posture", "--target", str(repo), "--set", "locked", "--json")
+            self.assertEqual(rc_lock, 0, out_lock)
+            rc, body, err = interlinked._dispatch_runtime_hook(
+                repo, "windsurf", "pre-tool", json.dumps({"tool_info": {"file_path": str(repo / "app.py")}})
+            )
+            self.assertEqual(rc, 2)
+            self.assertTrue(err.strip())
+            rc_std, out_std = _run_cli("posture", "--target", str(repo), "--set", "standard", "--json")
+            self.assertEqual(rc_std, 0, out_std)
+
+            # 4. Uninstall all 9 hooks cleanly while preserving every pre-existing custom user hook
+            rc_un, out_un = _run_cli("install-hooks", "--target", str(repo), "--agent", "all", "--uninstall")
+            self.assertEqual(rc_un, 0, out_un)
+
+            rc_show_after, out_show_after = _run_cli("autonomy", "show", "--target", str(repo), "--json")
+            self.assertEqual(rc_show_after, 0, out_show_after)
+            hooks_after = json.loads(out_show_after)["hooksInstalled"]
+            for rt in all_nine:
+                self.assertFalse(hooks_after.get(rt), f"Expected hooksInstalled[{rt}] == False after uninstall")
+
+            for removed_rel in (
+                ".agents/hooks.json",
+                ".opencode/plugins/interlinked/index.js",
+                ".github/hooks/interlinked.json",
+                ".git/hooks/pre-commit",
+                ".git/hooks/commit-msg",
+            ):
+                self.assertFalse((repo / removed_rel).exists(), f"Expected removed file: {removed_rel}")
+
+            claude_after = json.loads((repo / ".claude/settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(claude_after["permissions"], {"allow": ["Read"]})
+            self.assertEqual(list(claude_after["hooks"].keys()), ["PreToolUse"])
+            self.assertEqual(len(claude_after["hooks"]["PreToolUse"]), 1)
+            self.assertEqual(claude_after["hooks"]["PreToolUse"][0]["matcher"], "WebFetch")
+
+            cursor_after = json.loads((repo / ".cursor/hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(list(cursor_after["hooks"].keys()), ["beforeShellExecution"])
+            self.assertEqual(cursor_after["hooks"]["beforeShellExecution"], [{"command": "echo custom-cursor"}])
+
+            gemini_after = json.loads((repo / ".gemini/settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(gemini_after["theme"], "Default")
+            self.assertEqual(list(gemini_after["hooks"].keys()), ["BeforeTool"])
+            self.assertEqual(len(gemini_after["hooks"]["BeforeTool"]), 1)
+            self.assertEqual(gemini_after["hooks"]["BeforeTool"][0]["matcher"], "read_file")
+
+            codex_after = json.loads((repo / ".codex/hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(list(codex_after["hooks"].keys()), ["PreToolUse"])
+            self.assertEqual(len(codex_after["hooks"]["PreToolUse"]), 1)
+            self.assertEqual(codex_after["hooks"]["PreToolUse"][0]["matcher"], "Read")
+
+            windsurf_after = json.loads((repo / ".windsurf/hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(list(windsurf_after["hooks"].keys()), ["pre_run_command"])
+            self.assertEqual(len(windsurf_after["hooks"]["pre_run_command"]), 1)
+            self.assertEqual(windsurf_after["hooks"]["pre_run_command"][0]["name"], "custom-windsurf")
+
+            # 5. UI POST /api/hooks with {"agent": "agents"} succeeds (200) and installs all 8 agent hooks
+            code_h, body_h = interlinked._ui_handle_api(KIT_ROOT, repo, "POST", "/api/hooks", {"agent": "agents"})
+            self.assertEqual(code_h, 200, body_h)
+            self.assertTrue(body_h["ok"])
+            self.assertEqual(body_h["agent"], "agents")
+            rc_show_ui, out_show_ui = _run_cli("autonomy", "show", "--target", str(repo), "--json")
+            self.assertEqual(rc_show_ui, 0, out_show_ui)
+            hooks_ui = json.loads(out_show_ui)["hooksInstalled"]
+            for rt in interlinked.HOOK_RUNTIMES:
+                self.assertTrue(hooks_ui.get(rt), f"Expected hooksInstalled[{rt}] == True after POST /api/hooks agents")
+            self.assertFalse(hooks_ui.get("git"))
+
 
 if __name__ == "__main__":
     unittest.main()

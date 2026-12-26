@@ -50,6 +50,36 @@ python .agents/interlinked.py ui                 # Local 127.0.0.1 Visual Contro
 
 ---
 
+## Native Lifecycle Hooks, Autonomy & Proof-of-Use Telemetry
+
+Install deterministic lifecycle hooks non-destructively across **9 runtimes** (`python .agents/interlinked.py install-hooks --target . --agent <name|agents|all>`):
+
+| Runtime (`--agent`) | Installed Hook Target | Events / Enforcement |
+| :--- | :--- | :--- |
+| **`antigravity`** | `.agents/hooks.json` | `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop` (`--runtime antigravity`) |
+| **`claude`** | `.claude/settings.json` | Native Claude Code lifecycle hooks (`--runtime claude`) |
+| **`cursor`** | `.cursor/hooks.json` | Native Cursor lifecycle hooks (`--runtime cursor`) |
+| **`opencode`** | `.opencode/plugins/interlinked/index.js` | Native OpenCode plugin hooks (`--runtime opencode`) |
+| **`gemini`** | `.gemini/settings.json` | Native Gemini CLI lifecycle hooks (`--runtime gemini`) |
+| **`codex`** | `.codex/hooks.json` | Native Codex CLI lifecycle hooks (`--runtime codex`) |
+| **`copilot`** | `.github/hooks/interlinked.json` | Native GitHub Copilot hooks (`--runtime copilot`) |
+| **`windsurf`** | `.windsurf/hooks.json` | Native Windsurf lifecycle hooks (`--runtime windsurf`) |
+| **`git`** | `.git/hooks/{pre-commit,commit-msg}` | Managed Git commit/diff gates (`agents` installs all 8 CLIs; `all` installs all 9) |
+
+### Per-Repo Autonomy (`L0`–`L4`) & `.agents/.receipt.json` Telemetry
+
+Configure per-repo command-family policy in `.agents/autonomy.json` (`L0` `supervised`, `L1` `readonly-verify`, `L2` `standard`, `L3` `branch-autonomous`, `L4` `full-autonomous`) and inspect tamper-evident Proof-of-Use receipts in `.agents/.receipt.json`:
+
+```bash
+python .agents/interlinked.py install-hooks --target . --agent all       # Install all 9 runtime hooks (or --agent agents / CSV / --uninstall)
+python .agents/interlinked.py autonomy show --target .                   # Inspect active L0-L4 level, allow/deny families & hook status
+python .agents/interlinked.py autonomy set 3 --stop-gate enforce         # Set repo autonomy (0-4 or profile name) and Stop gate mode
+python .agents/interlinked.py autonomy allow "git pull"                  # Allow a command family (also: deny, remove, test "<cmd>", export --write)
+python .agents/interlinked.py receipt --target .                         # Inspect Proof-of-Use telemetry (.agents/.receipt.json; --reset to clear)
+```
+
+---
+
 ## Engineering Wiki & Core Theories
 
 Every rule and skill in this toolkit is grounded in empirical research and production systems engineering. Explore the full [**Engineering Wiki**](./wiki/Home.md):
@@ -71,7 +101,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v17.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v18.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
