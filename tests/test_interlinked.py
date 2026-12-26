@@ -816,7 +816,7 @@ class TestInterlinked(unittest.TestCase):
         # Verify initialize
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "interlinked")
 
-        # Verify tools/list: all 16 tools with strictly read-only hints
+        # Verify tools/list: all 18 tools with strictly read-only hints
         tools = responses[1]["result"]["tools"]
         self.assertEqual(
             [t["name"] for t in tools],
@@ -837,6 +837,8 @@ class TestInterlinked(unittest.TestCase):
                 "analyze_impact",
                 "check_pr_scope",
                 "plan_orchestration",
+                "autonomy_policy",
+                "session_receipt",
             ],
         )
         for tool in tools:
@@ -3718,6 +3720,149 @@ class TestInterlinked(unittest.TestCase):
                 self.assertLess(len(wb["brief"].splitlines()), 25)
                 self.assertIn("continuously without pausing", wb["brief"])
                 self.assertIn("[ASSUMPTION]", wb["brief"])
+
+    def test_v17_autonomy_command_families_hooks_receipt_mcp_and_ui(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "auto_repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], capture_output=True, check=True)
+            (repo / "app.py").write_text("def run(): return 1\n", encoding="utf-8")
+
+            # 1. init seeds .agents/autonomy.json (L2 standard), .agents/hooks.json, and gitignores .agents/.receipt.json
+            rc_in, out_in = _run_cli("init", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc_in, 0, out_in)
+            self.assertTrue((repo / ".agents/autonomy.json").is_file())
+            self.assertTrue((repo / ".agents/hooks.json").is_file())
+            self.assertIn(".agents/.receipt.json", (repo / ".gitignore").read_text(encoding="utf-8"))
+
+            # 2. Command-family normalization & L0-L4 evaluation + smuggling/hard-deny defenses
+            rc_t1, out_t1 = _run_cli("autonomy", "test", "git -C some/dir pull --rebase origin main", "--target", str(repo), "--json")
+            self.assertEqual(rc_t1, 0, out_t1)
+            t1 = json.loads(out_t1)
+            self.assertEqual(t1["decision"], "allow")
+            self.assertEqual(t1["families"], ["git pull"])
+            self.assertIn("command(git pull)", t1["permissionOverrides"])
+
+            # At L2 standard, git merge prompts ('ask') until added via `autonomy allow` or L3
+            rc_t2, out_t2 = _run_cli("autonomy", "test", "git merge feat/foo", "--target", str(repo), "--json")
+            self.assertEqual(rc_t2, 0, out_t2)
+            self.assertEqual(json.loads(out_t2)["decision"], "ask")
+
+            rc_al, out_al = _run_cli("autonomy", "allow", "git merge feat/any-branch", "--target", str(repo), "--json")
+            self.assertEqual(rc_al, 0, out_al)
+            self.assertEqual(json.loads(out_al)["family"], "git merge")
+
+            rc_t3, out_t3 = _run_cli("autonomy", "test", "git merge feat/another-branch", "--target", str(repo), "--json")
+            self.assertEqual(rc_t3, 0, out_t3)
+            self.assertEqual(json.loads(out_t3)["decision"], "allow")
+
+            # Chaining smuggling & hard denies MUST NEVER be auto-allowed even at L4
+            _run_cli("autonomy", "set", "4", "--target", str(repo), "--json")
+            rc_d1, out_d1 = _run_cli("autonomy", "test", "git pull && git push --force origin main", "--target", str(repo), "--json")
+            self.assertEqual(rc_d1, 1, out_d1)
+            self.assertEqual(json.loads(out_d1)["decision"], "deny")
+
+            rc_s1, out_s1 = _run_cli("autonomy", "test", "git pull && echo $(whoami)", "--target", str(repo), "--json")
+            self.assertEqual(rc_s1, 0, out_s1)
+            self.assertEqual(json.loads(out_s1)["decision"], "ask")
+
+            # Custom deny overrides L4
+            _run_cli("autonomy", "deny", "git push", "--target", str(repo), "--json")
+            rc_d2, out_d2 = _run_cli("autonomy", "test", "git push origin feat/x", "--target", str(repo), "--json")
+            self.assertEqual(rc_d2, 1, out_d2)
+            self.assertEqual(json.loads(out_d2)["decision"], "deny")
+
+            # Export to Claude settings.json + Antigravity rules
+            _run_cli("autonomy", "set", "2", "--target", str(repo), "--json")
+            rc_ex, out_ex = _run_cli("autonomy", "export", "--target", str(repo), "--agent", "all", "--write", "--json")
+            self.assertEqual(rc_ex, 0, out_ex)
+            ex = json.loads(out_ex)
+            self.assertIn(".claude/settings.json", ex["written"])
+            csettings = json.loads((repo / ".claude/settings.json").read_text(encoding="utf-8"))
+            self.assertIn("Bash(git merge:*)", csettings["permissions"]["allow"])
+
+            # 3. Antigravity lifecycle hooks (strict camelCase protojson contracts)
+            ss = interlinked._handle_antigravity_hook(repo, "session-start", json.dumps({"conversationId": "c1"}))
+            self.assertIn("injectSteps", ss)
+            self.assertIn("interlinked v", ss["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            pt_allow = interlinked._handle_antigravity_hook(
+                repo,
+                "pre-tool",
+                json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git merge feat/bar"}}}),
+            )
+            self.assertEqual(pt_allow["decision"], "allow")
+            self.assertIn("command(git merge)", pt_allow["permissionOverrides"])
+
+            pt_deny = interlinked._handle_antigravity_hook(
+                repo,
+                "pre-tool",
+                json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git commit --no-verify -m x"}}}),
+            )
+            self.assertEqual(pt_deny["decision"], "deny")
+
+            # L0 supervised asks before file edits
+            _run_cli("autonomy", "set", "0", "--target", str(repo), "--json")
+            pt_edit_l0 = interlinked._handle_antigravity_hook(
+                repo,
+                "pre-tool",
+                json.dumps({"toolCall": {"name": "edit_file", "args": {"Path": str(repo / "app.py")}}}),
+            )
+            self.assertEqual(pt_edit_l0["decision"], "ask")
+            _run_cli("autonomy", "set", "2", "--target", str(repo), "--json")
+
+            # Stop hook guards against infinite loops via continuationActive=True
+            st_loop = interlinked._handle_antigravity_hook(
+                repo, "stop", json.dumps({"terminationReason": "NO_TOOL_CALL", "continuationActive": True})
+            )
+            self.assertEqual(st_loop, {})
+
+            # 4. Proof-of-Use telemetry receipt + blocked from git staging + emit-mcp + 17th/18th MCP tools + UI API
+            rc_rec, out_rec = _run_cli("receipt", "--target", str(repo), "--json")
+            self.assertEqual(rc_rec, 0, out_rec)
+            rec = json.loads(out_rec)
+            self.assertEqual(rec["status"], "ACTIVE")
+            self.assertGreaterEqual(rec["totalInvocations"], 2)
+            self.assertIn("autonomy=L2(standard)", rec["footer"])
+
+            # Guard blocks staging .agents/.receipt.json
+            subprocess.run(["git", "-C", str(repo), "add", "-f", ".agents/.receipt.json"], capture_output=True, check=True)
+            rc_grd, out_grd = _run_cli("guard", "--target", str(repo), "--staged", "--allow-main", "--json")
+            self.assertEqual(rc_grd, 1, out_grd)
+            self.assertTrue(any(".receipt.json" in v["message"] for v in json.loads(out_grd)["violations"]))
+            subprocess.run(["git", "-C", str(repo), "rm", "--cached", "-f", ".agents/.receipt.json"], capture_output=True, check=True)
+
+            # emit-mcp creates .mcp.json cleanly
+            rc_mcp, out_mcp = _run_cli("emit-mcp", "--target", str(repo), "--json")
+            self.assertEqual(rc_mcp, 0, out_mcp)
+            mcp_doc = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))
+            self.assertIn("interlinked", mcp_doc["mcpServers"])
+
+            # MCP 17th & 18th tools (autonomy_policy, session_receipt)
+            mcp_reqs = [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "autonomy_policy", "arguments": {"command": "git merge main"}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "session_receipt", "arguments": {}}},
+            ]
+            in_b = io.BytesIO(("\n".join(json.dumps(r) for r in mcp_reqs) + "\n").encode("utf-8"))
+            out_b = io.BytesIO()
+            self.assertEqual(interlinked.run_mcp_server(KIT_ROOT, repo, in_stream=in_b, out_stream=out_b), 0)
+            resps = [json.loads(ln) for ln in out_b.getvalue().decode("utf-8").splitlines() if ln.strip()]
+            self.assertEqual(json.loads(resps[0]["result"]["content"][0]["text"])["decision"], "allow")
+            self.assertEqual(json.loads(resps[1]["result"]["content"][0]["text"])["status"], "ACTIVE")
+
+            # UI POST /api/autonomy and GET /api/state
+            code_a, body_a = interlinked._ui_handle_api(KIT_ROOT, repo, "POST", "/api/autonomy", {"level": 3, "allowCommand": "cargo clippy"})
+            self.assertEqual(code_a, 200, body_a)
+            self.assertEqual(body_a["level"], 3)
+            self.assertIn("cargo clippy", body_a["customAllow"])
+
+            code_s, body_s = interlinked._ui_handle_api(KIT_ROOT, repo, "GET", "/api/state", {})
+            self.assertEqual(code_s, 200)
+            self.assertEqual(body_s["autonomy"]["level"], 3)
+            self.assertEqual(body_s["receipt"]["status"], "ACTIVE")
 
 
 if __name__ == "__main__":
