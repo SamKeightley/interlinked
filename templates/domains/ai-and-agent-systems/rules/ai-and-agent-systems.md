@@ -1,10 +1,12 @@
 ---
-description: Universal AI pipeline, model inference, and agentic tool standards covering eval-driven development, safe tensor loading, quantization drift, VRAM/token budgets, structured outputs, Lethal Trifecta security, confined MCP sandboxing, and progressive-disclosure Meta-MCP gateways.
+description: Universal AI pipeline, model inference, and agentic tool standards covering eval-driven development, beyond-pass-rate harness evals, two-tier compaction and bounded process lifecycles, safe tensor loading, quantization drift, VRAM/token budgets, structured outputs, Lethal Trifecta security, confined MCP sandboxing, and progressive-disclosure Meta-MCP gateways.
 ---
 
 # AI Pipelines, Inference & Agent Tool Standards
 
 - **Eval-Driven Development & golden ratchets:** Maintain versioned golden evaluation datasets and deterministic scoring harnesses in-repo. Never ship prompt, retrieval/chunking, reranker, or model changes without recording Before vs. After eval deltas and enforcing non-regression thresholds.
+- **Beyond-pass-rate harness evals:** Grade agent harnesses not only on pass rate, but also on artifact reproducibility (clean verifiable files vs. ephemeral shell one-liners), tool-call failure and silent-retry rates, turn count and parallel tool batching (blocking vs. polling loops), and honest **cost per pass** (`total cost including failures / solved tasks`, never mislabeled as median).
+- **Two-tier context compaction & bounded process lifecycles:** Apply zero-LLM **soft compaction** (trimming stale tool outputs while preserving conversation messages) before falling back to LLM summarization. Enforce global hard foreground command timeouts, smart auto-backgrounding (interactive prompts or long commands, excluding plain `sleep`), subagent non-escalation, and a fault-injection test matrix covering interrupted sync, lost receipts, reconnect dedupe, and late superseded output.
 - **Safe model & tensor ingestion:** Pin every external model weight, tokenizer, and adapter artifact by **SHA-256 digest**. Load weights exclusively from safe, non-executable formats (**`safetensors`** or structurally validated **`GGUF`** headers)—forbid raw Python `pickle`, `joblib`, and unverified `torch.load(..., weights_only=False)`.
 - **Quantization drift verification:** Gate every quantized checkpoint (`FP16`, `BF16`, `INT8`, `Q4`/`Q5`) against an `FP32` reference baseline on representative inputs with explicit drift ceilings (WER, SNR, cosine similarity, perplexity, or task accuracy).
 - **Hard inference resource & latency budgets:** Enforce pre-allocated VRAM and KV-cache ceilings, max context/output token caps, batch-size limits, and wall-clock timeouts so adversarial or long inputs cannot OOM or starve inference workers.

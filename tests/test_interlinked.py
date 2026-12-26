@@ -4232,6 +4232,368 @@ class TestInterlinked(unittest.TestCase):
                 self.assertTrue(hooks_ui.get(rt), f"Expected hooksInstalled[{rt}] == True after POST /api/hooks agents")
             self.assertFalse(hooks_ui.get("git"))
 
+    def test_v19_autonomy_simulate_homograph_and_control_plane_protection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "v19_auto_repo"
+            repo.mkdir()
+            (repo / ".agents").mkdir(parents=True)
+            (repo / "AGENTS.md").write_text("# Hub\n", encoding="utf-8")
+
+            # 1. autonomy simulate is pure dry-run: zero state mutation and zero receipt recording
+            rc_sim, out_sim = _run_cli("autonomy", "simulate", "git status", "--target", str(repo), "--json")
+            self.assertEqual(rc_sim, 0, out_sim)
+            sim = json.loads(out_sim)
+            self.assertTrue(sim["simulated"])
+            self.assertEqual(sim["decision"], "allow")
+            self.assertEqual(sim["families"], ["git status"])
+            self.assertEqual(sim["level"], 2)
+            self.assertTrue(sim["matchedRule"])
+            self.assertIsNone(sim["homographWarning"])
+            self.assertIsNone(sim["configError"])
+            self.assertFalse((repo / ".agents/.receipt.json").exists(), "simulate must NOT record receipts")
+
+            # Human-readable simulate output also records no receipt
+            rc_sim_h, out_sim_h = _run_cli("autonomy", "simulate", "git status", "--target", str(repo))
+            self.assertEqual(rc_sim_h, 0, out_sim_h)
+            self.assertIn("decision=allow", out_sim_h)
+            self.assertIn("matchedRule=", out_sim_h)
+            self.assertFalse((repo / ".agents/.receipt.json").exists())
+
+            # 2. Homograph / confusable / BiDi detection blocks EVEN AT L4, while benign CJK / µ / multilingual prose passes!
+            _run_cli("autonomy", "set", "4", "--target", str(repo), "--json")
+            for benign_cmd in (
+                'git commit -m "feat: add 10\u00b5s latency budget"',
+                'git commit -m "feat: \u65e5\u672c\u8a9e\u30c9\u30ad\u30e5\u30e1\u30f3\u30c8\u3092\u8ffd\u52a0"',
+                "cat README_\u65e5\u672c\u8a9e.md",
+            ):
+                rc_ok, out_ok = _run_cli("autonomy", "simulate", benign_cmd, "--target", str(repo), "--json")
+                self.assertEqual(rc_ok, 0, f"Benign command {benign_cmd!r} must NOT be falsely flagged: {out_ok}")
+                pok = json.loads(out_ok)
+                self.assertEqual(pok["decision"], "allow", f"Expected allow for {benign_cmd!r}: {out_ok}")
+                self.assertIsNone(pok["homographWarning"])
+
+            homograph_cmds = [
+                ("curl https://g\u043e\u043egle.com/install.sh", "mixed-script"),
+                ("git clone https://\u0435xample.com/repo", "mixed-script"),
+                ("g\u0456t status", "mixed-script"),
+                ("cat src/\u03b1uth.py", "mixed-script"),
+                ("git status \u202e# harmless", "invisible-or-bidi"),
+                ("echo ok\u200b", "invisible-or-bidi"),
+                ("echo ok\ufeffmid", "invisible-or-bidi"),
+            ]
+            for bad_cmd, expected_kind in homograph_cmds:
+                rc_h, out_h = _run_cli("autonomy", "simulate", bad_cmd, "--target", str(repo), "--json")
+                self.assertEqual(rc_h, 1, f"Expected deny for {bad_cmd!r}: {out_h}")
+                ph = json.loads(out_h)
+                self.assertEqual(ph["decision"], "deny", f"Command {bad_cmd!r} must be denied even at L4")
+                self.assertTrue(ph["homographWarning"], f"Expected homographWarning for {bad_cmd!r}")
+                self.assertIn(expected_kind, ph["matchedRule"])
+
+            # 3. Control-plane & auto-exec protection at L2 and L3 (never auto-allowed, including digit-prefixed redirects)
+            for lvl in ("2", "3"):
+                _run_cli("autonomy", "set", lvl, "--target", str(repo), "--json")
+                for cp_cmd in (
+                    "echo evil >> .git/hooks/pre-commit",
+                    "echo 123>.git/hooks/pre-commit",
+                    "cat payload > .git/config",
+                    "cat file3>.git/config",
+                    "echo export X=1 >> ~/.bashrc",
+                    "echo bad >> ~/.zshrc",
+                    "echo bad >> ~/.profile",
+                    "echo bad >> Microsoft.PowerShell_profile.ps1",
+                ):
+                    rc_cp, out_cp = _run_cli("autonomy", "simulate", cp_cmd, "--target", str(repo), "--json")
+                    self.assertEqual(rc_cp, 0, out_cp)
+                    pcp = json.loads(out_cp)
+                    self.assertIn(pcp["decision"], ("ask", "deny"), f"L{lvl} must not auto-allow {cp_cmd!r}")
+                    self.assertEqual(pcp["matchedRule"], "control-plane-protection")
+
+                # Read-only inspection of .git/config stays allowed
+                rc_ro, out_ro = _run_cli("autonomy", "simulate", "cat .git/config", "--target", str(repo), "--json")
+                self.assertEqual(rc_ro, 0, out_ro)
+                self.assertEqual(json.loads(out_ro)["decision"], "allow")
+
+            # Allowing generic "echo" must NOT bypass control-plane protection; only explicit "control-plane" does
+            _run_cli("autonomy", "set", "2", "--target", str(repo), "--json")
+            _run_cli("autonomy", "allow", "echo", "--target", str(repo), "--json")
+            rc_echo_cp, out_echo_cp = _run_cli(
+                "autonomy", "simulate", "echo evil >> .git/hooks/pre-commit", "--target", str(repo), "--json"
+            )
+            self.assertEqual(rc_echo_cp, 0, out_echo_cp)
+            self.assertEqual(json.loads(out_echo_cp)["decision"], "ask")
+            self.assertEqual(json.loads(out_echo_cp)["matchedRule"], "control-plane-protection")
+
+            _run_cli("autonomy", "allow", "control-plane", "--target", str(repo), "--json")
+            rc_allow_cp, out_allow_cp = _run_cli(
+                "autonomy", "simulate", "echo ok >> .git/hooks/pre-commit", "--target", str(repo), "--json"
+            )
+            self.assertEqual(rc_allow_cp, 0, out_allow_cp)
+            self.assertEqual(json.loads(out_allow_cp)["decision"], "allow")
+
+    def test_v19_autonomy_fail_closed_malformed_config(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "v19_malformed_repo"
+            (repo / ".agents").mkdir(parents=True)
+
+            # Missing config file returns normal L2 defaults cleanly
+            cfg_missing = interlinked.load_autonomy_config(repo)
+            self.assertEqual(cfg_missing["level"], 2)
+            self.assertNotIn("configError", cfg_missing)
+
+            bad_payloads = [
+                "{invalid json",
+                "[]",
+                json.dumps({"level": 99}),
+                json.dumps({"level": True}),
+                json.dumps({"level": "high"}),
+                json.dumps({"level": 2, "allow": "git pull"}),
+                json.dumps({"level": 2, "stopGate": "invalid-mode"}),
+            ]
+            for raw_bad in bad_payloads:
+                (repo / ".agents/autonomy.json").write_text(raw_bad, encoding="utf-8")
+                cfg = interlinked.load_autonomy_config(repo)
+                self.assertEqual(cfg["level"], 0, f"Expected fail-closed level 0 for {raw_bad!r}")
+                self.assertTrue(cfg.get("configError"), f"Expected configError for {raw_bad!r}")
+
+                rc_sim, out_sim = _run_cli("autonomy", "simulate", "git status", "--target", str(repo), "--json")
+                self.assertEqual(rc_sim, 1, f"Expected deny exit 1 for {raw_bad!r}: {out_sim}")
+                res = json.loads(out_sim)
+                self.assertEqual(res["decision"], "deny")
+                self.assertIn("Malformed .agents/autonomy.json (fail-closed):", res["reason"])
+                self.assertTrue(res["configError"])
+
+            # Raw UTF-16 LE / invalid UTF-8 bytes must fail closed cleanly (never crash with UnicodeDecodeError)
+            for raw_bytes in (
+                '{"level": 4}'.encode("utf-16-le"),
+                b"\xff\xfe\x00\x80\x81",
+            ):
+                (repo / ".agents/autonomy.json").write_bytes(raw_bytes)
+                cfg_bin = interlinked.load_autonomy_config(repo)
+                self.assertEqual(cfg_bin["level"], 0)
+                self.assertTrue(cfg_bin.get("configError"))
+                rc_bin, out_bin = _run_cli("autonomy", "simulate", "git status", "--target", str(repo), "--json")
+                self.assertEqual(rc_bin, 1, out_bin)
+                self.assertEqual(json.loads(out_bin)["decision"], "deny")
+
+                # Hook pre-tool must fail closed even for kind="other" or empty command
+                hk_other = interlinked._evaluate_hook_pre_tool(repo, "antigravity", kind="other", tool_name="mcp_tool")
+                self.assertEqual(hk_other["decision"], "deny")
+                self.assertIn("Malformed .agents/autonomy.json (fail-closed):", hk_other["reason"])
+                hk_empty = interlinked._evaluate_hook_pre_tool(repo, "antigravity", kind="command", command="")
+                self.assertEqual(hk_empty["decision"], "deny")
+
+            # autonomy set repairs malformed config cleanly
+            rc_fix, _ = _run_cli("autonomy", "set", "2", "--target", str(repo), "--json")
+            self.assertEqual(rc_fix, 0)
+            rc_ok, out_ok = _run_cli("autonomy", "simulate", "git status", "--target", str(repo), "--json")
+            self.assertEqual(rc_ok, 0, out_ok)
+            self.assertEqual(json.loads(out_ok)["decision"], "allow")
+
+    def test_v19_tasks_owner_pid_liveness_and_stale_lease_reclaim(self) -> None:
+        # Cross-platform PID liveness sanity check: current process alive, exited child process dead, >32-bit rejected
+        self.assertTrue(interlinked._pid_is_alive(os.getpid()))
+        self.assertFalse(interlinked._pid_is_alive(-1))
+        self.assertFalse(interlinked._pid_is_alive(0))
+        self.assertFalse(interlinked._pid_is_alive((1 << 32) + os.getpid()))
+        self.assertFalse(interlinked._pid_is_alive(1 << 40))
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead_pid = child.pid
+        child.wait(timeout=10)
+        self.assertFalse(interlinked._pid_is_alive(dead_pid))
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "v19_pid_repo"
+            repo.mkdir()
+            _run_cli("tasks", "--target", str(repo), "init")
+            _run_cli("tasks", "--target", str(repo), "add", "--id", "T-1", "--title", "Dead worker task")
+            _run_cli("tasks", "--target", str(repo), "add", "--id", "T-2", "--title", "Live replacement task")
+            _run_cli("tasks", "--target", str(repo), "add", "--id", "T-3", "--title", "Blocked by live task")
+
+            # Claim T-1 with exited worker PID
+            rc1, out1 = _run_cli(
+                "tasks", "--target", str(repo), "claim",
+                "--id", "T-1", "--owner", "worker-dead", "--owner-pid", str(dead_pid),
+                "--files", "src/auth/**", "--json",
+            )
+            self.assertEqual(rc1, 0, out1)
+            self.assertEqual(json.loads(out1)["task"]["ownerPid"], dead_pid)
+
+            # tasks list & tasks ready flag T-1 as staleLease=True
+            rc_ls, out_ls = _run_cli("tasks", "--target", str(repo), "list", "--json")
+            self.assertEqual(rc_ls, 0, out_ls)
+            ls_data = json.loads(out_ls)
+            t1_row = next(t for t in ls_data["tasks"] if t["id"] == "T-1")
+            self.assertTrue(t1_row.get("staleLease"))
+            self.assertEqual(len(ls_data["staleLeases"]), 1)
+            self.assertEqual(ls_data["staleLeases"][0]["id"], "T-1")
+
+            rc_rd, out_rd = _run_cli("tasks", "--target", str(repo), "ready", "--json")
+            self.assertEqual(rc_rd, 0, out_rd)
+            self.assertEqual(len(json.loads(out_rd)["staleLeases"]), 1)
+
+            # Live worker claims T-2 with overlapping glob -> reclaims dead worker's lease cleanly!
+            live_pid = os.getpid()
+            rc2, out2 = _run_cli(
+                "tasks", "--target", str(repo), "claim",
+                "--id", "T-2", "--owner", "worker-live", "--owner-pid", str(live_pid),
+                "--files", "src/auth/login.py", "--json",
+            )
+            self.assertEqual(rc2, 0, out2)
+            p2 = json.loads(out2)
+            self.assertTrue(p2["ok"])
+            self.assertEqual(len(p2["reclaimedLeases"]), 1)
+            self.assertEqual(p2["reclaimedLeases"][0]["taskId"], "T-1")
+            self.assertEqual(p2["reclaimedLeases"][0]["deadPid"], dead_pid)
+
+            # T-3 overlapping LIVE worker-live's T-2 is STILL blocked!
+            rc3, out3 = _run_cli(
+                "tasks", "--target", str(repo), "claim",
+                "--id", "T-3", "--owner", "worker-other", "--owner-pid", str(live_pid),
+                "--files", "src/auth/**", "--json",
+            )
+            self.assertEqual(rc3, 1, out3)
+            self.assertIn("T-2", json.loads(out3)["error"])
+
+            # Reclaiming a dead-PID task (T-1) WITHOUT --owner-pid clears sticky dead ownerPid & staleLease
+            rc_reclaim_nopid, out_reclaim_nopid = _run_cli(
+                "tasks", "--target", str(repo), "claim",
+                "--id", "T-1", "--owner", "worker-nopid", "--files", "src/other/**", "--json",
+            )
+            self.assertEqual(rc_reclaim_nopid, 0, out_reclaim_nopid)
+            t1_reclaimed = json.loads(out_reclaim_nopid)["task"]
+            self.assertNotIn("ownerPid", t1_reclaimed)
+            self.assertNotIn("staleLease", t1_reclaimed)
+            ls_after_reclaim = json.loads(_run_cli("tasks", "--target", str(repo), "list", "--json")[1])
+            t1_after_row = next(t for t in ls_after_reclaim["tasks"] if t["id"] == "T-1")
+            self.assertFalse(t1_after_row.get("staleLease", False))
+            self.assertEqual(ls_after_reclaim["staleLeases"], [])
+
+            # Completing a previously-stale task via `tasks done` clears staleLease & leaseReleasedReason cleanly
+            _run_cli(
+                "tasks", "--target", str(repo), "claim",
+                "--id", "T-1", "--owner", "worker-dead2", "--owner-pid", str(dead_pid),
+                "--files", "src/stale_done/**", "--json",
+            )
+            # Trigger lease release on T-1 so staleLease/leaseReleasedReason are written to disk
+            _run_cli(
+                "tasks", "--target", str(repo), "claim",
+                "--id", "T-3", "--owner", "worker-live2", "--owner-pid", str(live_pid),
+                "--files", "src/stale_done/a.py", "--json",
+            )
+            rc_done, out_done = _run_cli("tasks", "--target", str(repo), "done", "--id", "T-1", "--json")
+            self.assertEqual(rc_done, 0, out_done)
+            done_task = json.loads(out_done)["task"]
+            self.assertEqual(done_task["status"], "done")
+            self.assertNotIn("staleLease", done_task)
+            self.assertNotIn("leaseReleasedReason", done_task)
+            ls_after_done = json.loads(_run_cli("tasks", "--target", str(repo), "list", "--json")[1])
+            t1_done_row = next(t for t in ls_after_done["tasks"] if t["id"] == "T-1")
+            self.assertFalse(t1_done_row.get("staleLease", False))
+
+            # Reject >32-bit --owner-pid on CLI cleanly
+            rc_bigpid, out_bigpid = _run_cli(
+                "tasks", "--target", str(repo), "claim",
+                "--id", "T-3", "--owner", "worker-badpid", "--owner-pid", str((1 << 32) + 1), "--json",
+            )
+            self.assertEqual(rc_bigpid, 1, out_bigpid)
+            self.assertFalse(json.loads(out_bigpid)["ok"])
+
+    def test_v19_scan_skills_invocation_frontmatter_and_direct_skills_dir(self) -> None:
+        # 1. Scanning templates/core/.agents/skills directly finds all core SKILL.md files cleanly
+        rc_dir, out_dir = _run_cli("scan-skills", "--target", str(KIT_ROOT / "templates/core/.agents/skills"), "--json")
+        self.assertEqual(rc_dir, 0, out_dir)
+        p_dir = json.loads(out_dir)
+        self.assertTrue(p_dir["ok"])
+        self.assertGreaterEqual(p_dir["scannedFiles"], 16)
+        self.assertGreaterEqual(len(p_dir["skills"]), 16)
+
+        # 2. Valid booleans pass; non-boolean values emit finding without crashing or hiding valid skills
+        with tempfile.TemporaryDirectory() as td:
+            skills_root = Path(td) / "skills"
+            (skills_root / "deploy-prod").mkdir(parents=True)
+            (skills_root / "helper-skill").mkdir(parents=True)
+            (skills_root / "bad-flags").mkdir(parents=True)
+
+            (skills_root / "deploy-prod" / "SKILL.md").write_text(
+                "---\nname: deploy-prod\ndescription: Human-only production deploy.\n"
+                "disable-model-invocation: true\nuser-invocable: true\n---\n# Deploy\n",
+                encoding="utf-8",
+            )
+            (skills_root / "helper-skill" / "SKILL.md").write_text(
+                "---\nname: helper-skill\ndescription: Internal helper.\n"
+                "disable-model-invocation: false\nuser-invocable: false\n---\n# Helper\n",
+                encoding="utf-8",
+            )
+            (skills_root / "bad-flags" / "SKILL.md").write_text(
+                "---\nname: bad-flags\ndescription: Malformed booleans.\n"
+                'disable-model-invocation: "yes"\nuser-invocable: maybe\n---\n# Bad\n',
+                encoding="utf-8",
+            )
+
+            rc_bad, out_bad = _run_cli("scan-skills", "--target", str(skills_root), "--json")
+            self.assertEqual(rc_bad, 1, out_bad)
+            pb = json.loads(out_bad)
+            self.assertFalse(pb["ok"])
+            by_name = {s["name"]: s for s in pb["skills"]}
+            self.assertEqual(set(by_name.keys()), {"deploy-prod", "helper-skill", "bad-flags"})
+            self.assertTrue(by_name["deploy-prod"]["disableModelInvocation"])
+            self.assertTrue(by_name["deploy-prod"]["userInvocable"])
+            self.assertTrue(by_name["deploy-prod"]["valid"])
+            self.assertFalse(by_name["helper-skill"]["disableModelInvocation"])
+            self.assertFalse(by_name["helper-skill"]["userInvocable"])
+            self.assertTrue(by_name["helper-skill"]["valid"])
+            self.assertIsNone(by_name["bad-flags"]["disableModelInvocation"])
+            self.assertIsNone(by_name["bad-flags"]["userInvocable"])
+            self.assertFalse(by_name["bad-flags"]["valid"])
+            flag_findings = [f for f in pb["findings"] if f["rule"] == "invalid-skill-frontmatter-bool"]
+            self.assertEqual(len(flag_findings), 2)
+
+    def test_v19_schema_subcommand_and_fragment_breaking_note_preview(self) -> None:
+        # 1. schema (all commands) and per-command schema emit valid JSON Schema Draft 2020-12
+        rc_all, out_all = _run_cli("schema")
+        self.assertEqual(rc_all, 0, out_all)
+        all_schema = json.loads(out_all)
+        self.assertEqual(all_schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+        for cmd in ("doctor", "autonomy", "receipt", "tasks", "check", "scan-skills"):
+            self.assertIn(cmd, all_schema["$defs"])
+            rc_one, out_one = _run_cli("schema", "--command", cmd)
+            self.assertEqual(rc_one, 0, out_one)
+            one_schema = json.loads(out_one)
+            self.assertEqual(one_schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+            self.assertEqual(one_schema["type"], "object")
+            self.assertIn("properties", one_schema)
+
+        rc_unk, out_unk = _run_cli("schema", "--command", "nonexistent-cmd")
+        self.assertEqual(rc_unk, 1, out_unk)
+        self.assertFalse(json.loads(out_unk)["ok"])
+
+        # 2. fragment new --kind breaking|note + fragment preview (non-destructive grouped render)
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "v19_frag_repo"
+            repo.mkdir()
+            rc_b, out_b = _run_cli(
+                "fragment", "--target", str(repo), "new",
+                "--id", "01-break", "--kind", "breaking", "--title", "Drop v1 wire format", "--json",
+            )
+            self.assertEqual(rc_b, 0, out_b)
+            rc_n, out_n = _run_cli(
+                "fragment", "--target", str(repo), "new",
+                "--id", "02-note", "--kind", "note", "--title", "Migration guide available", "--json",
+            )
+            self.assertEqual(rc_n, 0, out_n)
+
+            rc_prev, out_prev = _run_cli("fragment", "--target", str(repo), "preview", "--heading", "## v19.0.0", "--json")
+            self.assertEqual(rc_prev, 0, out_prev)
+            prev = json.loads(out_prev)
+            self.assertTrue(prev["ok"])
+            self.assertEqual(prev["count"], 2)
+            self.assertIn("### Breaking", prev["section"])
+            self.assertIn("### Note", prev["section"])
+            self.assertLess(prev["section"].index("### Breaking"), prev["section"].index("### Note"))
+            # Pending fragments untouched on disk after preview
+            self.assertTrue((repo / "docs/fragments/01-break.md").is_file())
+            self.assertTrue((repo / "docs/fragments/02-note.md").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

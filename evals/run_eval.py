@@ -36,7 +36,19 @@ REQUIRED_TASK_FIELDS = {
     "expectedSkills",
     "metrics",
 }
-VALID_METRICS = {"solve_rate", "tokens", "tool_calls", "mutation_kill_rate", "precision", "recall", "f1"}
+VALID_METRICS = {
+    "solve_rate",
+    "tokens",
+    "tool_calls",
+    "mutation_kill_rate",
+    "precision",
+    "recall",
+    "f1",
+    "cost_per_pass",
+    "avg_turns",
+    "tool_failure_rate",
+    "reproducible_artifact_rate",
+}
 
 STACK_COMMAND_DEFAULTS: dict[str, dict[str, str]] = {
     "python": {
@@ -268,6 +280,67 @@ def _fmt_opt(val: float | None, suffix: str = "") -> str:
     return "—" if val is None else f"{val:.1f}{suffix}"
 
 
+def compute_beyond_pass_rate_metrics(aruns: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute Beyond-Pass-Rate eval metrics for an arm's run records.
+
+    costPerPass is explicitly total cost across ALL runs (including failed runs)
+    divided by solvedTasks when solvedTasks > 0 — never the median run cost.
+    """
+    solved_cnt = sum(1 for r in aruns if r.get("solved"))
+
+    costs: list[float] = []
+    for r in aruns:
+        raw_cost = r.get("cost_usd") if r.get("cost_usd") is not None else r.get("cost")
+        if raw_cost is not None:
+            costs.append(float(raw_cost))
+    total_cost = round(sum(costs), 4) if costs else None
+    cost_per_pass = round(sum(costs) / solved_cnt, 4) if (costs and solved_cnt > 0) else None
+
+    turns = [float(r["turns"]) for r in aruns if r.get("turns") is not None]
+    avg_turns = round(sum(turns) / len(turns), 2) if turns else None
+
+    total_tool_failures = 0
+    total_tool_calls = 0
+    has_failure_counts = False
+    direct_rates: list[float] = []
+    for r in aruns:
+        raw_fail = r.get("tool_failures") if r.get("tool_failures") is not None else r.get("failed_tool_calls")
+        if raw_fail is not None and r.get("tool_calls") is not None:
+            has_failure_counts = True
+            total_tool_failures += int(raw_fail)
+            total_tool_calls += int(r["tool_calls"])
+        elif r.get("tool_failure_rate") is not None:
+            direct_rates.append(float(r["tool_failure_rate"]))
+    if has_failure_counts and total_tool_calls > 0:
+        tool_failure_rate: float | None = round(total_tool_failures / total_tool_calls, 4)
+    elif direct_rates:
+        tool_failure_rate = round(sum(direct_rates) / len(direct_rates), 4)
+    else:
+        tool_failure_rate = None
+
+    repro_vals: list[bool] = []
+    for r in aruns:
+        raw_repro = (
+            r.get("reproducible_artifact")
+            if r.get("reproducible_artifact") is not None
+            else r.get("reproducible")
+        )
+        if raw_repro is not None:
+            repro_vals.append(bool(raw_repro))
+    reproducible_artifact_rate = (
+        round(sum(1 for v in repro_vals if v) / len(repro_vals), 4) if repro_vals else None
+    )
+
+    return {
+        "totalCost": total_cost,
+        "costPerPass": cost_per_pass,
+        "costPerPassNote": "total cost including failures divided by solved tasks (not median)",
+        "avgTurns": avg_turns,
+        "toolFailureRate": tool_failure_rate,
+        "reproducibleArtifactRate": reproducible_artifact_rate,
+    }
+
+
 def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt: str) -> str:
     if not isinstance(runs, list) or not runs:
         raise SystemExit("Error: results file must contain a non-empty list of run objects")
@@ -307,6 +380,7 @@ def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt:
         med_tokens = round(statistics.median(tokens), 1) if tokens else None
         total_tokens = sum(tokens)
         tok_per_solved = round(total_tokens / solved_cnt, 1) if (tokens and solved_cnt > 0) else None
+        beyond = compute_beyond_pass_rate_metrics(aruns)
         summary[arm] = {
             "runs": len(aruns),
             "solved": solved_cnt,
@@ -318,6 +392,7 @@ def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt:
             "auditPrecisionPct": prec,
             "auditRecallPct": rec,
             "auditF1Pct": f1,
+            **beyond,
         }
 
     base_init = summary.get("init-auto", {}).get("medianTokens")
@@ -348,6 +423,31 @@ def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt:
             f"| `{arm}` | {row['runs']} | {_fmt_opt(row['solveRatePct'], '%')} | {mt} | {db} | {di} "
             f"| {_fmt_opt(row['medianToolCalls'])} | {_fmt_opt(row['medianMutationKillPct'], '%')} | {audit_str} |"
         )
+
+    has_beyond = any(
+        row.get(k) is not None
+        for row in summary.values()
+        for k in ("costPerPass", "totalCost", "avgTurns", "toolFailureRate", "reproducibleArtifactRate")
+    )
+    if has_beyond:
+        lines.extend(
+            [
+                "",
+                "## Beyond-Pass-Rate Metrics",
+                "",
+                "_Note: `Cost / Pass` = total cost across ALL runs (including failures) divided by solved tasks — not median cost._",
+                "",
+                "| Arm | Total Cost | Cost / Pass | Avg Turns | Tool Failure Rate | Reproducible Artifact Rate |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for arm, row in summary.items():
+            tc = "—" if row["totalCost"] is None else f"${row['totalCost']:.4f}"
+            cpp = "—" if row["costPerPass"] is None else f"${row['costPerPass']:.4f}"
+            at = "—" if row["avgTurns"] is None else f"{row['avgTurns']:.2f}"
+            tfr = "—" if row["toolFailureRate"] is None else f"{row['toolFailureRate'] * 100.0:.1f}%"
+            rar = "—" if row["reproducibleArtifactRate"] is None else f"{row['reproducibleArtifactRate'] * 100.0:.1f}%"
+            lines.append(f"| `{arm}` | {tc} | {cpp} | {at} | {tfr} | {rar} |")
     return "\n".join(lines)
 
 
@@ -798,7 +898,21 @@ def _extract_trial_metrics(
     tokens_raw = parsed.get("tokens")
     tokens_val = est_tokens if tokens_raw is None else int(round(float(tokens_raw)))
 
-    return {
+    def opt_bool(key: str) -> bool | None:
+        val = parsed.get(key)
+        return None if val is None else bool(val)
+
+    cost_val = opt_float("cost_usd")
+    if cost_val is None:
+        cost_val = opt_float("cost")
+    tool_fail_val = opt_int("tool_failures")
+    if tool_fail_val is None:
+        tool_fail_val = opt_int("failed_tool_calls")
+    repro_val = opt_bool("reproducible_artifact")
+    if repro_val is None:
+        repro_val = opt_bool("reproducible")
+
+    out_metrics: dict[str, Any] = {
         "tokens": tokens_val,
         "tool_calls": opt_int("tool_calls", default=1),
         "mutation_kill_rate": opt_float("mutation_kill_rate"),
@@ -806,6 +920,16 @@ def _extract_trial_metrics(
         "false_positives": opt_int("false_positives"),
         "false_negatives": opt_int("false_negatives"),
     }
+    if cost_val is not None:
+        out_metrics["cost_usd"] = cost_val
+    turns_val = opt_int("turns")
+    if turns_val is not None:
+        out_metrics["turns"] = turns_val
+    if tool_fail_val is not None:
+        out_metrics["tool_failures"] = tool_fail_val
+    if repro_val is not None:
+        out_metrics["reproducible_artifact"] = repro_val
+    return out_metrics
 
 
 def cmd_execute(

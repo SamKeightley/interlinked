@@ -1,12 +1,15 @@
 ---
-description: Production web engineering standards covering progressive enhancement, rendering modes, HTTP security headers (CSP, HSTS, CORS, SRI), caching and asset budgets, technical SEO, and network resilience.
+description: Production web engineering standards covering progressive enhancement, modern editorial CSS, agent-native dual-format publishing, HTML/CSS-as-source social cards, rendering modes, HTTP security headers (CSP, HSTS, CORS, SRI), caching and asset budgets, technical SEO, and network resilience.
 ---
 
 # Web Platform Engineering Standards
 
 - **Use the platform first (Progressive Enhancement):** Prefer native HTML forms, URLs/history, `<dialog>`, Popover API, CSS Grid/Container Queries, and native validation before reaching for heavy client-side JS libraries.
+- **Modern editorial CSS & zero-JS progressive enhancement:** Use native `light-dark()`, `color-mix(in oklab, ...)`, `text-wrap: balance`, `text-decoration-thickness: from-font`, a pre-hydration inline theme script to prevent FOUC, `@media (hover: hover) and (prefers-reduced-motion: no-preference)`, and `:has()` progressive-enhancement fallbacks (`<details>`) for hydrated islands.
 - **Match rendering mode to page intent:** Use **SSG / SSR / Islands** for content, marketing, and documentation pages; reserve client-heavy **SPAs** strictly for rich stateful apps, and enforce explicit JS bundle budgets and route-level code splitting.
 - **Browser defense-in-depth headers:** Enforce strict **CSP** (with nonces/hashes; avoid `unsafe-inline`/`unsafe-eval`), **HSTS**, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `HttpOnly` + `Secure` + `SameSite` cookies, CSRF protection, explicit **CORS allowlists** (never `*` with credentials), and **SRI** (`integrity=`) for third-party scripts.
 - **Caching, compression & asset engineering:** Serve content-hashed static assets with `Cache-Control: public, max-age=31536000, immutable`; use `ETag`/`stale-while-revalidate` for dynamic data; enable Brotli/zstd; serve `AVIF`/`WebP` with `srcset`, `fetchpriority="high"` on the LCP hero, `loading="lazy"` below the fold, and subsetted fonts with `font-display: swap`.
 - **Technical SEO & honest HTTP semantics:** Provide canonical URLs (`<link rel="canonical">`), accurate `<title>`/meta descriptions, Open Graph tags, **JSON-LD** structured data, `robots.txt`/XML sitemaps, and true HTTP status codes (`301`/`308`/`404`/`410`—never soft-404s).
+- **Agent-native dual-format publishing:** For docs and knowledge sites, serve every page as clean UTF-8 Markdown at `<url>.md` (`Content-Type: text/markdown; charset=utf-8`) plus `/llms.txt` and `/llms-full.txt`, gated by build tests asserting zero raw directives, zero broken links/anchors, and matching search-index page counts.
+- **HTML/CSS-as-source social cards & asset verification:** Version-control `1200x630` OG/social cards as HTML+CSS templates sharing the site's real fonts and design tokens (rendered headlessly to PNG), and assert generated PNG header dimensions match `og:image:width`/`height` in CI tests.
 - **Network resilience:** Set explicit request timeouts, use idempotent retries with exponential backoff + jitter, handle offline/slow-network states cleanly, and roll back failed optimistic updates.

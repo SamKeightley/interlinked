@@ -19,6 +19,11 @@ Every task in [`tasks.json`](./tasks.json) is executed from the exact same base 
 3. **Median Tool-Call Count** — Median agent tool invocations per run (checks whether Tier 1 tasks stay fast with zero ceremony tax).
 4. **Mutation Kill Rate (%)** — Fraction of non-equivalent mutants killed by agent-authored tests on TDD, feature, refactor, and parser tasks (`cargo-mutants` / `mutmut` / `Stryker`).
 5. **Audit Precision, Recall & F1** — Scored on seeded audit tasks containing known true-positive vulnerabilities AND known false-positive traps to verify convergent-audit retraction discipline.
+6. **Beyond-Pass-Rate Metrics** — Evaluates real production economics and operational stability alongside pass rate:
+   - **`costPerPass`** — `totalCost / solvedTasks` when `solvedTasks > 0` (**total cost across ALL runs including failures divided by solved tasks—never median cost**), so retry-heavy arms cannot hide wasted spend.
+   - **`avgTurns`** — Mean agent turn count per run.
+   - **`toolFailureRate`** — Fraction of tool calls returning errors (`totalToolFailures / totalToolCalls`).
+   - **`reproducibleArtifactRate`** — Fraction of runs producing deterministic, reproducible build/test artifacts.
 
 ## Protocol Rules
 
@@ -79,6 +84,10 @@ Provide a JSON list (or `{"runs": [...]}`) where each run entry contains:
   "mutation_kill_rate": null,
   "true_positives": 2,
   "false_positives": 0,
-  "false_negatives": 0
+  "false_negatives": 0,
+  "cost_usd": 0.42,
+  "turns": 6,
+  "tool_failures": 1,
+  "reproducible_artifact": true
 }
 ```

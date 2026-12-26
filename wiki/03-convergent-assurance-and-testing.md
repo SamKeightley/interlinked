@@ -32,7 +32,19 @@ This kit replaces open-ended audits with a **5-Pillar Bounded Assurance Contract
 | **Mutation Testing** | Tests *kill* deliberate faults (`<`→`<=`, `&&`→`\|\|`, dropped returns) injected into production code. | `cargo-mutants`, `Stryker`, `mutmut`, `gremlins`, `Mull` |
 | **Property-Based & Oracle Testing** | Universal invariants hold across thousands of generated edge inputs or match a simple reference oracle. | `proptest`, `fast-check`, `Hypothesis`, `go test -fuzz` |
 | **Adversarial Attack Suites** | Dedicated `*_attack_tests` fail to break auth, conservation, or trust invariants. | Repo-native test suites + hostile-input corpora |
-| **Deterministic Boundary Fakes** | Real behavior passes across real contracts with injected clocks/RNG and zero `sleep()` flakiness. | In-memory fakes / ephemeral test containers |
+| **Deterministic Boundary Fakes & Parity** | Real behavior passes across real contracts with injected clocks/RNG and zero `sleep()` flakiness; **fake-vs-real contract parity tests** run the identical contract suite against both the in-memory fake and real dependency so fakes never silently diverge. | Shared contract test suites + ephemeral containers |
+| **Manual Mutation Spot-Check** | When automated mutation runners are unavailable, manually inject 3–5 targeted faults (`<`→`<=`, inverted guard, dropped persist) on modified logic and confirm tests fail before reverting. | Repo-native single-test runner (`CMD_TEST_SINGLE`) |
+| **Two-Layer Visual Regression** | Combine **Layer 1 structural/DOM + accessibility assertions** (`axe-core`, layout/bounding-box invariants) with **Layer 2 perceptual screenshot diffs** on masked, deterministic viewports to catch visual breakage without font-antialiasing flake. | Playwright/Storybook snapshots + `axe-core` |
+| **Foreground Hardware Counters** | Measure latency/memory regressions on critical hot paths with **foreground hardware performance counters** (instructions retired, cache misses, branch mispredictions, allocations) rather than noisy wall-clock microbenchmarks alone. | `perf stat`, `dhat`/`valgrind`, `cargo bench` |
+
+### Beyond-Pass-Rate Empirical Evals (`evals/run_eval.py`)
+
+Raw pass rate alone hides runaway retry spend, brittle tool loops, and non-reproducible builds. The `evals/` harness tracks four **Beyond-Pass-Rate Metrics** alongside solve rate and mutation kill rate:
+
+- **`costPerPass`** — `totalCost / solvedTasks` when `solvedTasks > 0`: **total cost across all runs including failures divided by solved tasks (never median cost)**, exposing hidden retry economics.
+- **`avgTurns`** — Mean agent turn count per task to catch verbose or thrashing reasoning loops.
+- **`toolFailureRate`** — Fraction of tool invocations that errored (`totalToolFailures / totalToolCalls`), surfacing bad command ergonomics or flaky harness tooling.
+- **`reproducibleArtifactRate`** — Fraction of runs yielding deterministic, reproducible build and verification artifacts.
 
 ---
 

@@ -342,6 +342,124 @@ class TestEvalsHarness(unittest.TestCase):
                 agent_cmd,
             )
 
+    def test_beyond_pass_rate_metrics_cost_per_pass_and_reporting(self) -> None:
+        # 2 failed runs ($1.20 each) + 1 solved run ($0.60) => totalCost = $3.00, solved = 1 => costPerPass = $3.00 (NOT median $1.20!)
+        sample_runs = {
+            "runs": [
+                {
+                    "task_id": "t1-localized-bugfix",
+                    "arm": "bare",
+                    "trial": 1,
+                    "solved": False,
+                    "tokens": 1500,
+                    "tool_calls": 5,
+                    "tool_failures": 2,
+                    "turns": 8,
+                    "cost_usd": 1.20,
+                    "reproducible_artifact": False,
+                },
+                {
+                    "task_id": "t1-localized-bugfix",
+                    "arm": "bare",
+                    "trial": 2,
+                    "solved": False,
+                    "tokens": 1600,
+                    "tool_calls": 5,
+                    "tool_failures": 3,
+                    "turns": 10,
+                    "cost_usd": 1.20,
+                    "reproducible_artifact": False,
+                },
+                {
+                    "task_id": "t1-localized-bugfix",
+                    "arm": "bare",
+                    "trial": 3,
+                    "solved": True,
+                    "tokens": 1400,
+                    "tool_calls": 10,
+                    "tool_failures": 0,
+                    "turns": 6,
+                    "cost_usd": 0.60,
+                    "reproducible_artifact": True,
+                },
+                {
+                    "task_id": "t1-localized-bugfix",
+                    "arm": "init-auto",
+                    "trial": 1,
+                    "solved": False,
+                    "tokens": 2500,
+                    "tool_calls": 8,
+                    "tool_failures": 4,
+                    "turns": 9,
+                    "cost_usd": 2.00,
+                    "reproducible_artifact": False,
+                },
+                {
+                    "task_id": "t1-localized-bugfix",
+                    "arm": "interlinked",
+                    "trial": 1,
+                    "solved": True,
+                    "tokens": 1200,
+                    "tool_calls": 4,
+                    "tool_failures": 0,
+                    "turns": 4,
+                    "cost_usd": 0.50,
+                    "reproducible_artifact": True,
+                },
+                {
+                    "task_id": "t1-localized-bugfix",
+                    "arm": "interlinked",
+                    "trial": 2,
+                    "solved": True,
+                    "tokens": 1300,
+                    "tool_calls": 6,
+                    "tool_failures": 1,
+                    "turns": 6,
+                    "cost_usd": 0.70,
+                    "reproducible_artifact": True,
+                },
+            ]
+        }
+
+        direct = run_eval.compute_beyond_pass_rate_metrics(
+            [r for r in sample_runs["runs"] if r["arm"] == "bare"]
+        )
+        self.assertEqual(direct["totalCost"], 3.0)
+        self.assertEqual(direct["costPerPass"], 3.0)
+        self.assertEqual(direct["avgTurns"], 8.0)
+        self.assertEqual(direct["toolFailureRate"], 0.25)  # 5 failures / 20 tool calls
+        self.assertEqual(direct["reproducibleArtifactRate"], 0.3333)
+
+        with tempfile.TemporaryDirectory() as td:
+            res_file = Path(td) / "beyond_results.json"
+            res_file.write_text(json.dumps(sample_runs), encoding="utf-8")
+
+            rc_js, out_js, err_js = _run_eval_cli("--score", str(res_file), "--format", "json")
+            self.assertEqual(rc_js, 0, err_js)
+            rep = json.loads(out_js)
+
+            # bare: costPerPass includes failed runs ($3.00 / 1 = $3.00)
+            self.assertEqual(rep["arms"]["bare"]["costPerPass"], 3.0)
+            self.assertEqual(rep["arms"]["bare"]["avgTurns"], 8.0)
+            self.assertEqual(rep["arms"]["bare"]["toolFailureRate"], 0.25)
+
+            # init-auto: 0 solved => costPerPass is None (no div-by-zero)
+            self.assertIsNone(rep["arms"]["init-auto"]["costPerPass"])
+            self.assertEqual(rep["arms"]["init-auto"]["totalCost"], 2.0)
+
+            # interlinked: $1.20 / 2 = $0.60, 1/10 = 0.1 toolFailureRate, 1.0 reproducibleArtifactRate
+            self.assertEqual(rep["arms"]["interlinked"]["costPerPass"], 0.6)
+            self.assertEqual(rep["arms"]["interlinked"]["avgTurns"], 5.0)
+            self.assertEqual(rep["arms"]["interlinked"]["toolFailureRate"], 0.1)
+            self.assertEqual(rep["arms"]["interlinked"]["reproducibleArtifactRate"], 1.0)
+
+            rc_md, out_md, err_md = _run_eval_cli("--score", str(res_file), "--format", "markdown")
+            self.assertEqual(rc_md, 0, err_md)
+            self.assertIn("## Beyond-Pass-Rate Metrics", out_md)
+            self.assertIn("total cost across ALL runs (including failures) divided by solved tasks", out_md)
+            self.assertIn("$3.0000", out_md)
+            self.assertIn("$0.6000", out_md)
+
 
 if __name__ == "__main__":
     unittest.main()

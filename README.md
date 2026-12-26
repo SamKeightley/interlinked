@@ -4,7 +4,7 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** with **Default-On Multi-Agent Orchestration** and **Zero-Typing HCI** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), a vendored zero-dependency Day-2 runtime (`.agents/interlinked.py`: 0-arg Arrow-Key TUI, `init`, `ui` Browser Control Center, `orchestrate`, `apply`, `inspect`, `check`, `check-update`, `verify --changed`, `budget`, `guard --owner`, `pr-check`, `fragment`, `posture`, `install-hooks`, `run`, `scan-skills`, `map --changed`, `impact`, `tasks`, `emit-ci`, `doctor`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, 16-tool read-only `mcp`), modular rules, ultra-compact `<=160`-char frontmatter Super-Agent skills, `/` slash-command & subagent role shims, and 10 Windows-safe cross-agent shims.
+A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** with **Default-On Multi-Agent Orchestration** and **Zero-Typing HCI** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), a vendored zero-dependency Day-2 runtime (`.agents/interlinked.py`: 0-arg Arrow-Key TUI, `init`, `ui` Browser Control Center, `orchestrate`, `autonomy simulate` + Unicode homograph/control-plane guard + fail-closed config, `schema` JSON-Schema Draft 2020-12 emitter, `apply`, `inspect`, `check`, `check-update`, `verify --changed`, `budget`, `guard --owner`, `pr-check`, `fragment new/preview/rollup`, `posture`, `install-hooks`, `run`, `scan-skills` with invocation-flag validation, `map --changed`, `impact`, `tasks` with `--owner-pid` lease liveness, `emit-ci`, `doctor`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, 18-tool read-only `mcp`), modular rules, ultra-compact `<=160`-char frontmatter Super-Agent skills, `/` slash-command & subagent role shims, and 10 Windows-safe cross-agent shims.
 
 ---
 
@@ -66,15 +66,18 @@ Install deterministic lifecycle hooks non-destructively across **9 runtimes** (`
 | **`windsurf`** | `.windsurf/hooks.json` | Native Windsurf lifecycle hooks (`--runtime windsurf`) |
 | **`git`** | `.git/hooks/{pre-commit,commit-msg}` | Managed Git commit/diff gates (`agents` installs all 8 CLIs; `all` installs all 9) |
 
-### Per-Repo Autonomy (`L0`–`L4`) & `.agents/.receipt.json` Telemetry
+### Per-Repo Autonomy (`L0`–`L4`), Hardened Guards & `.agents/.receipt.json` Telemetry
 
-Configure per-repo command-family policy in `.agents/autonomy.json` (`L0` `supervised`, `L1` `readonly-verify`, `L2` `standard`, `L3` `branch-autonomous`, `L4` `full-autonomous`) and inspect tamper-evident Proof-of-Use receipts in `.agents/.receipt.json`:
+Configure per-repo command-family policy in `.agents/autonomy.json` (`L0` `supervised`, `L1` `readonly-verify`, `L2` `standard`, `L3` `branch-autonomous`, `L4` `full-autonomous`) with **fail-closed malformed-config denial**, **Unicode homograph/BiDi blocking even at `L4`**, **control-plane mutation protection** (`.git/hooks`, `.git/config`, shell RC/profile files at `L0`–`L3`), and inspect tamper-evident Proof-of-Use receipts in `.agents/.receipt.json`:
 
 ```bash
 python .agents/interlinked.py install-hooks --target . --agent all       # Install all 9 runtime hooks (or --agent agents / CSV / --uninstall)
 python .agents/interlinked.py autonomy show --target .                   # Inspect active L0-L4 level, allow/deny families & hook status
 python .agents/interlinked.py autonomy set 3 --stop-gate enforce         # Set repo autonomy (0-4 or profile name) and Stop gate mode
+python .agents/interlinked.py autonomy simulate "git pull" --json        # Pure dry-run policy evaluation (zero state mutation or receipts)
 python .agents/interlinked.py autonomy allow "git pull"                  # Allow a command family (also: deny, remove, test "<cmd>", export --write)
+python .agents/interlinked.py schema --command doctor                    # Emit JSON Schema Draft 2020-12 for structured CLI --json outputs
+python .agents/interlinked.py tasks claim --id T-1 --owner w1 --owner-pid 12345 --files "src/**"  # Liveness-coupled lease auto-reclaimed on dead PID
 python .agents/interlinked.py receipt --target .                         # Inspect Proof-of-Use telemetry (.agents/.receipt.json; --reset to clear)
 ```
 
@@ -101,7 +104,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v18.0.2`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v19.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
@@ -150,12 +153,12 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── README.md                       # Quickstart, wiki map, & 3-Ring pack catalog
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Mode 1 Bootstrap (inspect --emit-vars), Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
-├── interlinked.py                  # Zero-dep Python stdlib engine (0-arg TUI, init, ui web dashboard, orchestrate, 21 CLI commands + 16-tool MCP)
-├── manifest.json                   # Authoritative catalog (30 core, 10 shims, 14 stacks, 26 domains, 12 presets)
+├── interlinked.py                  # Zero-dep Python stdlib engine (0-arg TUI, init, ui web dashboard, orchestrate, autonomy simulate, schema, 30 CLI commands + 18-tool MCP)
+├── manifest.json                   # Authoritative catalog (32 core, 10 shims, 14 stacks, 26 domains, 12 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io + fitnessDefaults Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
-├── tests/                          # 47 unit tests across test_interlinked.py (41) and test_evals.py (6)
-├── evals/                          # Automated 3-arm git-worktree benchmark harness (--execute, --validate, --export-matrix, --score)
+├── tests/                          # Comprehensive stdlib unittest suite across test_interlinked.py and test_evals.py
+├── evals/                          # Automated 3-arm git-worktree benchmark harness with beyond-pass-rate metrics (--execute, --validate, --export-matrix, --score)
 ├── assets/                         # Brand artwork (interlinked-header.jpg & interlinked-logo.jpg)
 ├── wiki/                           # 8-page Diátaxis engineering wiki (incl. 12 First-Principles Laws) + vector SVG diagrams
 └── templates/
