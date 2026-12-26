@@ -23,7 +23,7 @@
 | Policy | Scope |
 | :--- | :--- |
 | **Do freely** | Read code, trace callers/graphs, run local tests/linters/builds, make focused edits on a feature branch. |
-| **Ask first** | Add/upgrade dependencies, alter public APIs or DB schemas, rename/delete shared modules, change CI/infra, merge PRs, or do broad refactors. |
+| **Ask first** | Add/upgrade dependencies, alter public APIs or DB schemas, rename/delete shared modules, change CI/infra, edit `AGENTS.md` or `.agents/`, merge PRs, or do broad refactors. |
 | **Never do** | Push directly to `main`, pass `--no-verify`, force-push shared branches, commit secrets/env files, run unapproved destructive resets (`reset --hard`, `DROP`), weaken checks/characterization tests, imitate quarantined legacy code, or guess past 2 failed bug hypotheses. |
 
 ## Task-Tier Routing

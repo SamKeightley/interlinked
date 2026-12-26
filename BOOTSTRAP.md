@@ -84,7 +84,7 @@ Once approved, write the planned files into the **target repository**:
   3. Add any approved sharded local `AGENTS.md` files (10–25 lines) and `.cursorignore`, then prune any irrelevant rows in root `AGENTS.md`.
 - **Fallback Pure-Agent Path (if Python 3 is unavailable):** Follow steps 1–8 below manually:
 
-1. **Apply the Non-Discoverable Filter:** Every line in root `AGENTS.md` must pass this test: *Could an agent infer this in 2 seconds from manifests or listing directories?* If yes, leave it out. Never write generic coding sermons, style rules already enforced by linters, or exhaustive file trees.
+1. **Apply the Non-Discoverable Filter:** Every line in root and sharded `AGENTS.md` files must pass this test: *Could an agent infer this in 2 seconds from manifests or listing directories?* If yes, leave it out. Never write generic coding sermons, style rules already enforced by linters, exhaustive file trees, or volatile counts (file counts, LOC totals, or mutable module line ranges—which cause constant churn).
 2. **Copy & render core files** from `templates/core/` to their `target` paths in `manifest.json` (including `.agents/INDEX.md`).
 3. **Copy selected shims** from `templates/shims/` to their `target` paths (pointer files as-is—never OS symlinks, which break on Windows without symlink privileges).
 4. **Apply selected stack & domain packs:**

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "14.0.0",
+  "version": "14.0.1",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
   "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: deterministic interlinked.py engine (apply, check, check-update, verify, budget, guard, posture, install-hooks, run backpressure + stuck-loop breaker, scan-skills supply-chain scanner, PageRank repo map, dependency-aware tasks DAG, doctor 0-100 health dashboard, upgrade Mode 3, --stealth Mode 4, declarative .agents/fitness.json, temporal cochange radar, agentskills.io validate-pack, extends org overlays, and 12-tool read-only MCP stdio server), 30 core items, 10 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, Ring 2 pack.schema.json, and empirical evals/ benchmark harness.",

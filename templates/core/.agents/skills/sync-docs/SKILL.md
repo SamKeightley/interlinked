@@ -16,7 +16,7 @@ Keep documentation and visual diagrams strictly synchronized with live code and 
 1. **Detect Public Surface Changes:**
    - Inspect `git diff --stat` and `git diff` (or the target module) for any change to public APIs/endpoints, CLI commands/flags, config schemas, `.env.example`, exported types, benchmarks, error messages, or user-visible workflows.
 2. **Map Affected Docs & Diátaxis Lanes:**
-   - Identify every affected doc (`README.md`, Wiki, Reference, How-To, Tutorial, `docs/architecture.md`, `AGENTS.md`).
+   - Identify every affected doc (`README.md`, Wiki, Reference, How-To, Tutorial, `docs/architecture.md`). Treat `AGENTS.md` (root and sharded) and `.agents/` as human-declared constitution—never edit them silently in routine feature/bugfix PRs; instead report stale commands or landmines as a proposed 1-line diff for explicit user approval.
    - Confirm each doc stays in one **Diátaxis** lane (do not inject architecture essays into Quickstarts or step-by-step commands into Explanations).
    - If a feature or flag was removed, **delete** its corresponding documentation and stale visuals rather than leaving rotting notes.
 3. **Author With Typographic & Visual Craft:**

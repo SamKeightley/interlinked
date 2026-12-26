@@ -23,7 +23,7 @@ Treat repository agent instructions like production code: test them for drift, b
    - Confirm every installed rule and skill under `.agents/` is registered in `.agents/INDEX.md` (and none are listed inline in root `AGENTS.md`).
    - Confirm every file in the **Canonical Examples** table still exists and still reflects current best practice.
 4. **Bloat, Expiry & Memory Metabolism Audit:**
-   - Flag generic engineering advice that adds no repo-specific signal.
+   - Flag generic engineering advice that adds no repo-specific signal, and strip volatile discoverable metrics (file counts, LOC totals, mutable module line counts) from root and sharded `AGENTS.md` files so routine code edits never trigger constitution churn.
    - Flag prose rules that are already enforced by linters, formatters, or typecheckers (candidates to delete), and recurring prose rules that *should* graduate into `.agents/fitness.json` or `interlinked.py guard`.
    - Flag expired or satisfied `[retire-when: ...]` landmines/tombstones (surfaced as `[EXPIRED]` by `interlinked.py check`) and contradictory rules across `AGENTS.md`, `.agents/rules/`, `docs/decisions/TOMBSTONES.md`, and sharded subdirectory `AGENTS.md` files (enforcing Declared-over-Observed precedence).
 5. **Ephemeral Hygiene:**

@@ -1720,6 +1720,92 @@ class TestInterlinked(unittest.TestCase):
             self.assertEqual(p_doc2["remediations"][0]["category"], "security")
             self.assertEqual(p_doc2["remediations"][0]["priority"], 1)
 
+    def test_guard_constitution_protection_and_raised_claude_hook(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "const_repo"
+            repo.mkdir()
+
+            def git(*args: str) -> str:
+                res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+                return res.stdout
+
+            git("init", "-b", "main")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test User")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+            (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-m", "chore: init")
+            git("checkout", "-b", "feat/work")
+
+            (repo / "crates/core").mkdir(parents=True)
+            (repo / "crates/core/AGENTS.md").write_text("# Local Guide\n", encoding="utf-8")
+            (repo / "crates/core/lib.rs").write_text("pub fn x() {}\n", encoding="utf-8")
+
+            # 1. Mixed staging (sharded AGENTS.md + app code) -> blocked
+            git("add", "crates/core/AGENTS.md", "crates/core/lib.rs")
+            rc_mix, out_mix = _run_cli("guard", "--target", str(repo), "--staged", "--json")
+            self.assertEqual(rc_mix, 1, out_mix)
+            self.assertTrue(
+                any(v["kind"] == "constitution-mixed-edit" for v in json.loads(out_mix)["violations"]),
+                out_mix,
+            )
+
+            # 2. Explicit override --allow-constitution-edit -> PASS
+            rc_ovr, out_ovr = _run_cli(
+                "guard", "--target", str(repo), "--staged", "--allow-constitution-edit", "--json"
+            )
+            self.assertEqual(rc_ovr, 0, out_ovr)
+
+            # 3. Constitution-only staging -> PASS without override
+            git("reset", "HEAD", "crates/core/lib.rs")
+            rc_only, out_only = _run_cli("guard", "--target", str(repo), "--staged", "--json")
+            self.assertEqual(rc_only, 0, out_only)
+
+            # 4. Claude hook in 'raised' posture blocks Edit on AGENTS.md / .agents/rules/*, allows app code
+            (repo / ".agents").mkdir(exist_ok=True)
+            (repo / ".agents/interlinked.lock.json").write_text(
+                json.dumps({"interlinkedVersion": "14.0.1", "posture": "raised"}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            c_sharded, m_sharded = interlinked._handle_claude_hook(
+                repo,
+                json.dumps(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "crates/core/AGENTS.md")},
+                    }
+                ),
+            )
+            self.assertEqual(c_sharded, 2)
+            self.assertIn("constitution file", m_sharded)
+
+            c_rule, _ = interlinked._handle_claude_hook(
+                repo,
+                json.dumps(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "tool_name": "Write",
+                        "tool_input": {"file_path": ".agents/rules/security.md"},
+                    }
+                ),
+            )
+            self.assertEqual(c_rule, 2)
+
+            c_app, _ = interlinked._handle_claude_hook(
+                repo,
+                json.dumps(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "crates/core/lib.rs")},
+                    }
+                ),
+            )
+            self.assertEqual(c_app, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

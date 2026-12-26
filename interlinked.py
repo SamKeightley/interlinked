@@ -2523,6 +2523,26 @@ def _is_blocked_staged_path(rel_posix: str, stealth_entries: list[str]) -> str |
     return None
 
 
+def _is_constitution_path(rel_posix: str) -> bool:
+    rel = _posix(rel_posix)
+    return (
+        rel == "AGENTS.md"
+        or rel.endswith("/AGENTS.md")
+        or rel == INDEX_REL
+        or rel.startswith(".agents/rules/")
+        or rel.startswith(".agents/skills/")
+    )
+
+
+def _is_governance_companion_path(rel_posix: str) -> bool:
+    rel = _posix(rel_posix)
+    if _is_constitution_path(rel):
+        return True
+    if rel in THIN_ROOT_SHIMS or rel in (".gitignore", ".cursorignore", ".github/pull_request_template.md"):
+        return True
+    return rel.startswith((".agents/", "docs/", ".cursor/", ".claude/", ".windsurf/", ".github/instructions/"))
+
+
 def _evaluate_guard(
     target: Path,
     staged: bool = True,
@@ -2530,6 +2550,7 @@ def _evaluate_guard(
     scan_paths: list[str] | None = None,
     allow_main: bool = False,
     allow_ai_trailers: bool = False,
+    allow_constitution_edit: bool = False,
 ) -> dict[str, Any]:
     target = target.resolve()
     posture = _load_posture(target)
@@ -2590,6 +2611,21 @@ def _evaluate_guard(
                             "file": rel,
                             "line": hit["line"],
                             "message": f"Possible {hit['kind']} in staged {rel}:{hit['line']} ({hit['preview']})",
+                        }
+                    )
+            if not allow_constitution_edit and staged_files:
+                const_staged = [f for f in staged_files if _is_constitution_path(f)]
+                app_staged = [f for f in staged_files if not _is_governance_companion_path(f)]
+                if const_staged and app_staged:
+                    violations.append(
+                        {
+                            "kind": "constitution-mixed-edit",
+                            "file": const_staged[0],
+                            "message": (
+                                f"Constitution file(s) ({', '.join(const_staged)}) staged alongside application code "
+                                f"({app_staged[0]}); keep AGENTS.md/.agents/ edits in a separate approved commit "
+                                "(or pass --allow-constitution-edit)."
+                            ),
                         }
                     )
 
@@ -2704,6 +2740,19 @@ def _handle_claude_hook(target: Path, stdin_text: str) -> tuple[int, str]:
                 2,
                 f"[interlinked:locked] Blocked {tool_name}: repository posture is 'locked' (read-only audit mode).",
             )
+        if posture == "raised" and tool_name in MUTATING_CLAUDE_TOOLS:
+            raw_fp = str(tool_input.get("file_path") or tool_input.get("path") or "").strip()
+            if raw_fp:
+                fp_path = Path(raw_fp)
+                try:
+                    rel_fp = _posix(fp_path.resolve().relative_to(target.resolve())) if fp_path.is_absolute() else _posix(fp_path)
+                except ValueError:
+                    rel_fp = _posix(fp_path)
+                if _is_constitution_path(rel_fp):
+                    return (
+                        2,
+                        f"[interlinked:raised] Blocked unapproved {tool_name} on constitution file '{rel_fp}' (ask user first or switch posture).",
+                    )
         if tool_name == "Bash":
             cmd = str(tool_input.get("command", "") or "")
             if DANGEROUS_GIT_RE.search(cmd):
@@ -2747,6 +2796,7 @@ def cmd_guard(args: argparse.Namespace) -> int:
         scan_paths=scan_paths,
         allow_main=args.allow_main,
         allow_ai_trailers=args.allow_ai_trailers,
+        allow_constitution_edit=args.allow_constitution_edit,
     )
     ok = bool(payload["ok"])
     if args.json:
@@ -4486,6 +4536,7 @@ def main(argv: list[str] | None = None) -> int:
     pg.add_argument("--claude-hook", action="store_true", help="Process Claude Code PreToolUse hook JSON on stdin (exit 2 blocks)")
     pg.add_argument("--allow-main", action="store_true", help="Allow direct commits on main/master")
     pg.add_argument("--allow-ai-trailers", action="store_true", help="Allow AI attribution trailers in commit messages")
+    pg.add_argument("--allow-constitution-edit", action="store_true", help="Allow staging AGENTS.md/.agents/ alongside application code")
     pg.add_argument("--json", action="store_true")
     pg.set_defaults(func=cmd_guard)
 
