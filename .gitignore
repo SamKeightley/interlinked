@@ -15,3 +15,7 @@ defaults.json
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Agent ephemeral state
+.agents/handoff.md
+.agents/.receipt.json

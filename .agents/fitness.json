@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0.0",
+  "maxAgentLines": 100,
+  "importRules": [],
+  "bannedPatterns": [
+    {
+      "name": "no-subprocess-shell-true",
+      "glob": "**/*.py",
+      "excludeGlobs": [
+        "tests/**",
+        "scripts/**",
+        "templates/**"
+      ],
+      "pattern": "(?:^\\s*|[(,]\\s*)shell\\s*=\\s*True\\b"
+    },
+    {
+      "name": "no-pickle-load",
+      "glob": "**/*.py",
+      "excludeGlobs": [
+        "tests/**",
+        "scripts/**",
+        "templates/**"
+      ],
+      "pattern": "\\bpickle\\.loads?\\("
+    },
+    {
+      "name": "no-bare-eval",
+      "glob": "**/*.py",
+      "excludeGlobs": [
+        "tests/**",
+        "scripts/**",
+        "templates/**"
+      ],
+      "pattern": "(?:^|[^A-Za-z0-9_.])eval\\("
+    },
+    {
+      "name": "no-bare-except",
+      "glob": "**/*.py",
+      "excludeGlobs": [
+        "tests/**",
+        "scripts/**",
+        "templates/**"
+      ],
+      "pattern": "^\\s*except\\s*:"
+    }
+  ],
+  "maxFileLines": []
+}

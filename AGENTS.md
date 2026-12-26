@@ -23,6 +23,7 @@ If the user asked you to edit, extend, or improve this boilerplate itself:
 - **Keep `manifest.json` authoritative:** Whenever you add, rename, or remove a template, shim, placeholder, stack pack, or domain pack, update `manifest.json` in the same change.
 - **Placeholder convention:** Use `{{UPPER_SNAKE_CASE}}` placeholders consistently across templates and list every core placeholder in `manifest.json`.
 - **Cross-agent compatibility:** Keep Markdown standard and portable. Every `SKILL.md` must include YAML frontmatter with lowercase hyphenated `name` and third-person `description` stating *what* and *when* to use it.
+- **Modular source & maintainer dogfooding:** Edit runtime code in `src/interlinked/` and rebuild the single-file `interlinked.py` via `python scripts/build_bundle.py` (verify parity with `python scripts/build_bundle.py --check`); `.agents/fitness.json` and `.agents/autonomy.json` are Mode-B maintainer dogfooding configs.
 
 ### Verification After Edits
 1. Confirm `manifest.json` and all stack/domain `pack.json` files are valid JSON.

@@ -56,6 +56,7 @@ def _init_fixture_repo(repo_dir: Path) -> None:
             ["git", "-C", str(repo_dir), *args],
             capture_output=True,
             text=True,
+            timeout=60,
             check=False,
         )
         if res.returncode != 0:
@@ -247,6 +248,7 @@ class TestEvalsHarness(unittest.TestCase):
                 ["git", "-C", str(repo_dir), "worktree", "list", "--porcelain"],
                 capture_output=True,
                 text=True,
+                timeout=60,
                 check=True,
             )
             worktree_headers = [ln for ln in wt_list.stdout.splitlines() if ln.startswith("worktree ")]

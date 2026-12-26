@@ -11,14 +11,24 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Validate manifest, packs, frontmatter, budget, placeholders, and links
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify modular bundle parity
+        run: python3 scripts/build_bundle.py --check
+
+      - name: Validate manifest, packs, frontmatter, budget, placeholders, CLI parity, and links
         run: |
           python3 - <<'PY'
-          import json, pathlib, re, sys
+          import json, pathlib, re, subprocess, sys
 
           def parse_frontmatter(text: str):
               lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
@@ -68,7 +78,9 @@ jobs:
           defaults = json.loads((root / "defaults.example.json").read_text(encoding="utf-8"))
           json.loads((root / "pack.schema.json").read_text(encoding="utf-8"))
           json.loads((root / "templates/core/.agents/fitness.json").read_text(encoding="utf-8"))
-          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']}), pack.schema.json, fitness.json & defaults.example.json")
+          json.loads((root / ".agents/fitness.json").read_text(encoding="utf-8"))
+          json.loads((root / ".agents/autonomy.json").read_text(encoding="utf-8"))
+          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']}), pack.schema.json, fitness.json, autonomy.json & defaults.example.json")
 
           shim_ids = {s["id"] for s in manifest.get("shims", [])}
           domain_ids = {d["id"] for d in manifest.get("domains", [])}
@@ -78,10 +90,20 @@ jobs:
               sys.exit(f"Invalid IDs in defaults.example.json: shims={bad_default_shims}, domains={bad_default_domains}")
 
           ver_tag = f"v{manifest['version']}"
-          for doc_path in (root / "README.md", root / "wiki/Home.md"):
+          for doc_path in (root / "README.md", root / "wiki/Home.md", root / "RELEASE_NOTES.md"):
               if ver_tag not in doc_path.read_text(encoding="utf-8"):
                   sys.exit(f"Version parity mismatch: {ver_tag} not found in {doc_path}")
           print(f"Defaults schema & cross-doc version parity OK ({ver_tag})")
+
+          help_res = subprocess.run([sys.executable, "interlinked.py", "--help"], capture_output=True, text=True, check=True)
+          m_cmds = re.search(r"\{([a-z0-9,-]+)\}", help_res.stdout)
+          if not m_cmds:
+              sys.exit("Could not parse CLI subcommands from interlinked.py --help")
+          subcmd_count = len([c for c in m_cmds.group(1).split(",") if c.strip()])
+          readme_text = (root / "README.md").read_text(encoding="utf-8")
+          if f"{subcmd_count} CLI commands" not in readme_text:
+              sys.exit(f"README.md CLI subcommand count parity mismatch: expected '{subcmd_count} CLI commands'")
+          print(f"CLI subcommand count parity OK ({subcmd_count} CLI commands)")
 
           for preset_id, preset in manifest.get("presets", {}).items():
               unknown = [d for d in preset.get("domains", []) if d not in domain_ids]
@@ -136,10 +158,11 @@ jobs:
               sys.exit(f"Missing source files: {', '.join(missing)}")
           print(f"Paths OK ({len(manifest['core'])} core, {len(manifest['shims'])} shims, {len(manifest.get('packs', []))} stacks, {len(manifest.get('domains', []))} domains)")
 
-          agents_lines = len((root / "templates/core/AGENTS.md").read_text(encoding="utf-8").splitlines())
-          if agents_lines >= 100:
-              sys.exit(f"templates/core/AGENTS.md exceeds 100-line budget ({agents_lines} lines)")
-          print(f"Line budget OK: templates/core/AGENTS.md = {agents_lines} lines (< 100)")
+          for agents_rel in ("templates/core/AGENTS.md", "AGENTS.md"):
+              agents_lines = len((root / agents_rel).read_text(encoding="utf-8").splitlines())
+              if agents_lines >= 100:
+                  sys.exit(f"{agents_rel} exceeds 100-line budget ({agents_lines} lines)")
+              print(f"Line budget OK: {agents_rel} = {agents_lines} lines (< 100)")
 
           skill_files = sorted(root.glob("templates/**/SKILL.md"))
           for sf in skill_files:
@@ -184,8 +207,11 @@ jobs:
               + list((root / "templates/domains").rglob("*.md"))
               + list((root / "wiki").rglob("*.md"))
               + list((root / "evals").rglob("*.md"))
+              + list((root / "docs").rglob("*.md"))
+              + list((root / "release_notes").rglob("*.md"))
               + [
                   root / "README.md",
+                  root / "RELEASE_NOTES.md",
                   root / "AGENTS.md",
                   root / "BOOTSTRAP.md",
               ]
@@ -224,3 +250,46 @@ jobs:
           python3 interlinked.py scan-skills --target templates/core
           python3 -m unittest discover -s tests -v
           python3 evals/run_eval.py --validate
+
+  test-matrix:
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify bundle, unit tests, skill scan, and eval harness
+        run: |
+          python scripts/build_bundle.py --check
+          python -m unittest discover -s tests -v
+          python interlinked.py scan-skills --target templates/core
+          python evals/run_eval.py --validate
+
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: python -m pip install --no-cache-dir ruff==0.9.9
+
+      - name: Run targeted ruff correctness and security lint
+        run: ruff check --select F,E9,S102,S301,S307,S602,B006 --ignore F541,F841 src/interlinked interlinked.py evals scripts tests

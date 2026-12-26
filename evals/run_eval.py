@@ -563,6 +563,7 @@ def _run_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         encoding="utf-8",
         errors="replace",
+        timeout=120,
         check=False,
     )
 
@@ -840,6 +841,7 @@ def _configure_arm_worktree(wt_dir: Path, trial_tmp: Path, arm: str, task: dict[
             encoding="utf-8",
             errors="replace",
             env=env,
+            timeout=120,
             check=False,
         )
         if res.returncode != 0:
