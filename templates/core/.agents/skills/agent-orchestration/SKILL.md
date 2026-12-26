@@ -24,6 +24,7 @@ Runs identically whether **1 agent executes sequentially across stages** OR **N 
 3. **Isolated Slice Execution (1 Sequential Loop OR N Parallel Worktrees):**
    - Each slice implements strictly inside its owned files against the frozen contract, passing `Single → Affected` tests locally.
    - **Parallel Build-Lock Isolation:** For concurrent workers in compiled workspaces (Cargo, CMake, Gradle, Bazel), either assign each worker a private build directory (e.g., `CARGO_TARGET_DIR=build/wN-target`) OR enforce a **Single-Writer Build Lock** (workers edit owned files and run lightweight format/static hygiene checks while the coordinator executes unified compile/test verification) to prevent lock contention and formatting fixup cycles.
+   - **Conflict-Free Parallel Recording:** Record per-slice decisions, release notes, or progress entries via standalone fragment files (`python .agents/interlinked.py fragment new --title "..."`) rather than editing shared append-only markdown logs across worktrees.
 4. **Fresh-Context Evaluator-Optimizer (Hard Cap `<= 2` Cycles):**
    - An isolated read-only **Verifier** (fresh subagent or fresh session given *only* `git diff`, the contract, and deterministic gates—zero builder confirmation bias) audits correctness, security, and architecture. Stop and escalate to the user if unresolved after 2 cycles.
 5. **Deterministic Gate & Compound:**
@@ -42,6 +43,7 @@ For multi-task or long-horizon work, prevent context rot by executing one atomic
 ## Frontier Patterns (Use on High-Assurance & Critical Subsystems)
 
 - **Clean-Room Blind Test vs. Implementation:** One pass/agent authors the spec + adversarial attack tests *without seeing the implementation*; a separate pass/agent implements strictly from the spec *without reading internal test assertions* (receiving only pass/fail output). Eliminates tautological AI test fraud.
+- **Clean-Room Chinese-Wall Specifier / Builder Split:** When reimplementing behavior from an external or proprietary system, enforce strict two-agent separation—**Specifier Agent** observes black-box behavior and writes a pure behavioral specification (copying zero code, assets, or wording); **Builder Agent** implements strictly from that spec without ever operating or reading the reference product or copyleft (`GPL`/`LGPL`/`AGPL`) code.
 - **Differential Reference Oracle:** Implement critical math, crypto, codecs, or consensus twice—(a) a tiny, obviously-correct reference model and (b) the optimized production implementation—then fuzz 100k+ inputs proving **bit-exact equivalence**.
 - **Mutation-Guided Convergence (`mutation-tdd`):** Feed *only* surviving mutants (`cargo-mutants`/`Stryker`/`mutmut`) to an isolated test-hardening pass (forbidding production edits) until `0` real survivors remain.
 - **Seeded DST / Chaos Loop:** Drive networking, concurrency, or storage under a seeded deterministic simulator; pass any failing seed + minimal event trace directly to the fixing pass for 1-shot deterministic reproduction.

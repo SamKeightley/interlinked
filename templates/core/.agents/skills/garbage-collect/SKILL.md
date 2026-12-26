@@ -13,6 +13,7 @@ Keep code, docs, and agent context crisp through small, low-ceremony periodic ma
    - Execute `python .agents/interlinked.py doctor --target .` and `python .agents/interlinked.py budget --target .` (combining `check`, `verify`, `budget`, `scan-skills`, and `guard`) to surface a prioritized Harness Health Score, context token floor, and concrete findings.
 2. **Sweep & Reconcile Bounded Entropy:**
    - **Retire expired landmines & tombstones:** Delete or resolve `[retire-when: ...]` items whose trigger date or version has passed across `AGENTS.md`, sharded `AGENTS.md`, `.agents/rules/`, and `docs/decisions/TOMBSTONES.md`.
+   - **Roll up pending fragments:** Consolidate pending `docs/fragments/` entries into their target changelog or decision document via `python .agents/interlinked.py fragment rollup --target . --into <doc.md>`.
    - **Refresh stale assurance evidence:** Update drifted commit SHAs or stale entries in `docs/assurance-ledger.md` only after re-verifying the affected checks.
    - **Prune dead surfaces:** Fix or remove broken internal doc links, orphaned references, unused exports, or obsolete prose rules already enforced by linters or `.agents/fitness.json`.
    - **Reconcile Declared-vs-Observed drift:** Align drifted commands, paths, or canonical examples with the current repository while preserving human-declared contracts (ask before altering declared policies).

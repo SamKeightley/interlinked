@@ -4,7 +4,7 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), a vendored zero-dependency Day-2 runtime (`.agents/interlinked.py`: `apply`, `inspect`, `check`, `check-update`, `verify --changed`, `budget`, `guard --owner`, `posture`, `install-hooks`, `run`, `scan-skills`, `map --changed`, `impact`, `tasks`, `emit-ci`, `doctor`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, 14-tool read-only `mcp`), modular rules, ultra-compact `<=160`-char frontmatter Super-Agent skills, and 10 Windows-safe cross-agent shims.
+A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), a vendored zero-dependency Day-2 runtime (`.agents/interlinked.py`: `apply`, `inspect`, `check`, `check-update`, `verify --changed`, `budget`, `guard --owner`, `pr-check`, `fragment`, `posture`, `install-hooks`, `run`, `scan-skills`, `map --changed`, `impact`, `tasks`, `emit-ci`, `doctor`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, 15-tool read-only `mcp`), modular rules, ultra-compact `<=160`-char frontmatter Super-Agent skills, and 10 Windows-safe cross-agent shims.
 
 ---
 
@@ -63,7 +63,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v15.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json` automatically).
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v15.1.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
@@ -112,11 +112,11 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── README.md                       # Quickstart, wiki map, & 3-Ring pack catalog
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Mode 1 Bootstrap (inspect --emit-vars), Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
-├── interlinked.py                  # Zero-dep Python stdlib engine (vendored to .agents/interlinked.py on apply; 16 CLI commands + 14-tool MCP)
+├── interlinked.py                  # Zero-dep Python stdlib engine (vendored to .agents/interlinked.py on apply; 18 CLI commands + 15-tool MCP)
 ├── manifest.json                   # Authoritative catalog (30 core, 10 shims, 14 stacks, 26 domains, 12 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io + fitnessDefaults Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
-├── tests/                          # 38 unit tests across test_interlinked.py (32) and test_evals.py (6)
+├── tests/                          # 42 unit tests across test_interlinked.py (36) and test_evals.py (6)
 ├── evals/                          # Automated 3-arm git-worktree benchmark harness (--execute, --validate, --export-matrix, --score)
 ├── assets/                         # Brand artwork (interlinked-header.jpg & interlinked-logo.jpg)
 ├── wiki/                           # 8-page Diátaxis engineering wiki (incl. 12 First-Principles Laws) + vector SVG diagrams

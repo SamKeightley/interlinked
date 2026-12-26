@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""interlinked CLI: deterministic apply, inspect, check, check-update, verify, budget, guard, posture, install-hooks, cochange, impact, validate-pack, run, scan-skills, map, tasks, doctor, emit-ci, upgrade, and 14-tool read-only MCP server."""
+"""interlinked CLI: deterministic apply, inspect, check, check-update, verify, budget, guard, pr-check, fragment, posture, install-hooks, cochange, impact, validate-pack, run, scan-skills, map, tasks, doctor, emit-ci, upgrade, and 15-tool read-only MCP server."""
 
 from __future__ import annotations
 
@@ -53,7 +53,29 @@ THIN_ROOT_SHIMS = (
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z][A-Z0-9_]*\}\}")
 LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 FENCE_RE = re.compile(r"```.*?```", re.S)
+FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+MANAGED_BLOCK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+MANAGED_SHA_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+MANAGED_OPEN_RE = re.compile(r"<!--\s*interlinked:managed\b([^>]*)-->")
+MANAGED_CLOSE_RE = re.compile(r"<!--\s*/interlinked:managed\s*-->")
+MANAGED_ATTR_RE = re.compile(r"""([A-Za-z_][A-Za-z0-9_-]*)=("[^"]*"|'[^']*'|\S+)""")
+MANAGED_SAFE_COMMENT_RE = re.compile(
+    r"^\s*(?:/interlinked:managed|interlinked:managed(?:\s+(?:id=[A-Za-z0-9._-]+|source=[A-Za-z0-9._/-]+|sha256=[0-9a-fA-F]{64}))+)\s*$"
+)
+FRAGMENT_MARKER = "<!-- interlinked:fragments -->"
+VALID_FRAGMENT_KINDS = ("added", "changed", "fixed", "removed", "decision", "tombstone")
+PR_LOCKFILE_NAMES = {
+    "cargo.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "poetry.lock",
+    "uv.lock",
+    "go.sum",
+}
 SHA_CELL_RE = re.compile(r"`([0-9a-fA-F]{7,40})`")
 RETIRE_WHEN_RE = re.compile(r"\[retire-when\s*:\s*([^\]]+)\]", re.I)
 ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
@@ -219,6 +241,8 @@ def _git(repo: Path, *args: str, timeout: int = 10) -> subprocess.CompletedProce
             ["git", "-C", str(repo), *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=timeout,
         )
@@ -283,6 +307,188 @@ def _resolve_overlay_dir(
     return p.resolve()
 
 
+def _canonical_block_sha(inner_body: str) -> str:
+    norm = inner_body.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    return _sha256(norm.encode("utf-8"))
+
+
+def _format_managed_block(block_id: str, body: str, source: str | None = None) -> str:
+    bid = block_id.strip()
+    if not MANAGED_BLOCK_ID_RE.match(bid):
+        raise ValueError(f"Invalid managed block id: {block_id!r}")
+    clean_body = body.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    sha = _canonical_block_sha(clean_body)
+    src_part = f" source={_posix(source.strip())}" if (source and source.strip()) else ""
+    return f"<!-- interlinked:managed id={bid}{src_part} sha256={sha} -->\n{clean_body}\n<!-- /interlinked:managed -->"
+
+
+def _scan_managed_blocks(text: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Scan Markdown text (normalized to LF offsets) for managed blocks outside fenced/inline code."""
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    blocks: list[dict[str, Any]] = []
+    errors: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    open_blk: dict[str, Any] | None = None
+    offset = 0
+
+    for line_no, raw_ln in enumerate(norm.splitlines(keepends=True), start=1):
+        ln_body = raw_ln.rstrip("\n")
+        if open_blk is None:
+            if not in_fence:
+                fm = FENCE_OPEN_RE.match(ln_body)
+                if fm:
+                    in_fence = True
+                    fence_char = fm.group(1)[0]
+                    fence_len = len(fm.group(1))
+                    offset += len(raw_ln)
+                    continue
+            else:
+                stripped = ln_body.strip()
+                if len(stripped) >= fence_len and set(stripped) == {fence_char}:
+                    in_fence = False
+                offset += len(raw_ln)
+                continue
+
+            m_open = MANAGED_OPEN_RE.search(ln_body)
+            if m_open and ln_body[: m_open.start()].count("`") % 2 == 1:
+                m_open = None
+            m_close = MANAGED_CLOSE_RE.search(ln_body)
+            if m_close and ln_body[: m_close.start()].count("`") % 2 == 1:
+                m_close = None
+
+            if m_close and (m_open is None or m_close.start() < m_open.start()):
+                errors.append(
+                    f"Unexpected closing <!-- /interlinked:managed --> at line {line_no} without matching opening tag"
+                )
+
+            if m_open:
+                attrs = {k: v.strip("\"'") for k, v in MANAGED_ATTR_RE.findall(m_open.group(1))}
+                block_start = offset + m_open.start()
+                inner_start = offset + m_open.end()
+                tail_close = MANAGED_CLOSE_RE.search(ln_body, m_open.end())
+                if tail_close and ln_body[: tail_close.start()].count("`") % 2 == 0:
+                    inner_end = offset + tail_close.start()
+                    block_end = offset + tail_close.end()
+                    blocks.append(
+                        {
+                            "id": attrs.get("id"),
+                            "source": attrs.get("source"),
+                            "sha256": attrs.get("sha256"),
+                            "attrs": attrs,
+                            "line": line_no,
+                            "start": block_start,
+                            "end": block_end,
+                            "inner": norm[inner_start:inner_end],
+                        }
+                    )
+                else:
+                    open_blk = {
+                        "attrs": attrs,
+                        "line": line_no,
+                        "block_start": block_start,
+                        "inner_start": inner_start,
+                        "in_fence": False,
+                        "fence_char": "",
+                        "fence_len": 0,
+                    }
+        else:
+            if not open_blk["in_fence"]:
+                fm = FENCE_OPEN_RE.match(ln_body)
+                if fm:
+                    open_blk["in_fence"] = True
+                    open_blk["fence_char"] = fm.group(1)[0]
+                    open_blk["fence_len"] = len(fm.group(1))
+                    offset += len(raw_ln)
+                    continue
+            else:
+                stripped = ln_body.strip()
+                if len(stripped) >= open_blk["fence_len"] and set(stripped) == {open_blk["fence_char"]}:
+                    open_blk["in_fence"] = False
+                offset += len(raw_ln)
+                continue
+
+            m_nested = MANAGED_OPEN_RE.search(ln_body)
+            if m_nested and ln_body[: m_nested.start()].count("`") % 2 == 0:
+                prev_id = open_blk["attrs"].get("id") or "<missing-id>"
+                errors.append(
+                    f"Unclosed managed block '{prev_id}' (opened at line {open_blk['line']}) before nested tag at line {line_no}"
+                )
+                attrs = {k: v.strip("\"'") for k, v in MANAGED_ATTR_RE.findall(m_nested.group(1))}
+                open_blk = {
+                    "attrs": attrs,
+                    "line": line_no,
+                    "block_start": offset + m_nested.start(),
+                    "inner_start": offset + m_nested.end(),
+                    "in_fence": False,
+                    "fence_char": "",
+                    "fence_len": 0,
+                }
+                offset += len(raw_ln)
+                continue
+
+            m_close = MANAGED_CLOSE_RE.search(ln_body)
+            if m_close and ln_body[: m_close.start()].count("`") % 2 == 0:
+                inner_end = offset + m_close.start()
+                block_end = offset + m_close.end()
+                attrs = open_blk["attrs"]
+                blocks.append(
+                    {
+                        "id": attrs.get("id"),
+                        "source": attrs.get("source"),
+                        "sha256": attrs.get("sha256"),
+                        "attrs": attrs,
+                        "line": open_blk["line"],
+                        "start": open_blk["block_start"],
+                        "end": block_end,
+                        "inner": norm[open_blk["inner_start"] : inner_end],
+                    }
+                )
+                open_blk = None
+
+        offset += len(raw_ln)
+
+    if open_blk is not None:
+        bid = open_blk["attrs"].get("id") or "<missing-id>"
+        errors.append(
+            f"Unclosed managed block '{bid}' (opened at line {open_blk['line']}, missing <!-- /interlinked:managed -->)"
+        )
+
+    return blocks, errors
+
+
+def _inject_or_replace_managed_block(
+    doc_text: str, block_id: str, formatted_block: str, position: str = "prepend"
+) -> str:
+    norm = doc_text.replace("\r\n", "\n").replace("\r", "\n")
+    blocks, _ = _scan_managed_blocks(norm)
+    existing = next((b for b in blocks if b.get("id") == block_id), None)
+    if existing is not None:
+        updated = norm[: existing["start"]] + formatted_block + norm[existing["end"] :]
+        return updated if updated.endswith("\n") else updated + "\n"
+
+    if position == "append":
+        base = norm.rstrip("\n")
+        return f"{base}\n\n{formatted_block}\n" if base else f"{formatted_block}\n"
+
+    # Prepend: if document begins with YAML frontmatter, insert immediately after frontmatter.
+    lines = norm.splitlines(keepends=True)
+    if len(lines) >= 3 and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                fm_head = "".join(lines[: idx + 1]).rstrip("\n")
+                rest = "".join(lines[idx + 1 :]).lstrip("\n")
+                if rest:
+                    return f"{fm_head}\n\n{formatted_block}\n\n{rest.rstrip(chr(10))}\n"
+                return f"{fm_head}\n\n{formatted_block}\n"
+
+    rest_all = norm.lstrip("\n")
+    if rest_all:
+        return f"{formatted_block}\n\n{rest_all.rstrip(chr(10))}\n"
+    return f"{formatted_block}\n"
+
+
 def _merge_overlay_manifest(
     kit_root: Path, base_manifest: dict[str, Any], overlay_root: Path | None
 ) -> dict[str, Any]:
@@ -296,6 +502,7 @@ def _merge_overlay_manifest(
         "gitignoreRecommended": list(base_manifest.get("gitignoreRecommended", [".agents/handoff.md"])),
         "_overlayFiles": [],
         "_overlayIndexEntries": [],
+        "_overlayManagedBlocks": [],
         "_overlayRoot": overlay_root,
     }
     if overlay_root is None:
@@ -344,6 +551,28 @@ def _merge_overlay_manifest(
             merged["_overlayIndexEntries"].append(str(fitem["indexEntry"]))
 
     merged["_overlayIndexEntries"].extend(ov.get("indexEntries", []))
+    for raw_mb in ov.get("managedBlocks", []):
+        if not isinstance(raw_mb, dict):
+            raise SystemExit("Error: overlay managedBlocks entries must be JSON objects")
+        bid = str(raw_mb.get("id", "")).strip()
+        src = str(raw_mb.get("source", "")).strip()
+        tgt = _posix(str(raw_mb.get("target", "")).strip())
+        pos = str(raw_mb.get("position", "prepend")).strip().lower()
+        if not bid or not MANAGED_BLOCK_ID_RE.match(bid):
+            raise SystemExit(f"Error: invalid managedBlocks id {bid!r} in overlay manifest.json")
+        if not src or not tgt:
+            raise SystemExit(f"Error: managedBlocks entry '{bid}' requires 'source' and 'target'")
+        if pos not in ("prepend", "append"):
+            raise SystemExit(f"Error: invalid managedBlocks position {pos!r} for '{bid}' (expected prepend or append)")
+        merged["_overlayManagedBlocks"].append(
+            {
+                "id": bid,
+                "source": src,
+                "target": tgt,
+                "position": pos,
+                "_root": overlay_root,
+            }
+        )
     merged["gitignoreRecommended"] = _dedup(
         merged["gitignoreRecommended"] + list(ov.get("gitignoreRecommended", []))
     )
@@ -711,6 +940,23 @@ def cmd_apply(args: argparse.Namespace) -> int:
             else:
                 active_core_targets.append(r)
 
+    blocks_by_target: dict[str, list[dict[str, Any]]] = {}
+    for mb in manifest.get("_overlayManagedBlocks", []):
+        blocks_by_target.setdefault(_posix(mb["target"]), []).append(mb)
+
+    def _apply_overlay_blocks(t_rel: str, text_in: str) -> str:
+        out_txt = text_in
+        for mb in blocks_by_target.get(t_rel, []):
+            mb_body = _read_source(mb["source"], Path(mb["_root"]), kit_root)
+            formatted = _format_managed_block(mb["id"], mb_body, source=mb["source"])
+            out_txt = _inject_or_replace_managed_block(out_txt, mb["id"], formatted, position=mb["position"])
+        return out_txt
+
+    for s_rel in list(spokes.keys()):
+        if s_rel in blocks_by_target and s_rel != EMBED_CLI_REL:
+            s_src, s_txt = spokes[s_rel]
+            spokes[s_rel] = (s_src, _apply_overlay_blocks(s_rel, s_txt))
+
     stealth_entries = (
         _collect_stealth_entries(target, active_core_targets + list(spokes.keys())) if stealth else []
     )
@@ -738,8 +984,23 @@ def cmd_apply(args: argparse.Namespace) -> int:
                 rendered = re.sub(rf"\[[^\]]+\]\(\./{esc}\)\s*·\s*", "", rendered)
         if rel == INDEX_REL:
             rendered = _merge_index(rendered, index_entries)
+        if rel in blocks_by_target:
+            rendered = _apply_overlay_blocks(rel, rendered)
         _write_text(dest, rendered, newline, dry_run)
         print(f"{verb}: {rel}")
+
+    for extra_rel in sorted(blocks_by_target):
+        if extra_rel in active_core_targets or extra_rel in spokes or extra_rel in skipped_set:
+            continue
+        if _is_skipped(extra_rel, skip_patterns, skip_github):
+            continue
+        extra_dest = target / extra_rel
+        if extra_dest.is_file():
+            orig_extra = extra_dest.read_text(encoding="utf-8", errors="ignore")
+            updated_extra = _apply_overlay_blocks(extra_rel, orig_extra)
+            if updated_extra != orig_extra.replace("\r\n", "\n").replace("\r", "\n"):
+                _write_text(extra_dest, updated_extra, newline, dry_run)
+                print(f"{verb}: {extra_rel}")
 
     for srel in skipped_spokes:
         print(f"SKIP (guardrail/skipPaths): {srel}")
@@ -935,8 +1196,11 @@ def _evaluate_check(
         if found:
             errors.append(f"Leftover placeholder(s) in {p.relative_to(target).as_posix()}: {', '.join(found)}")
 
+    managed_blocks_count = 0
     for mf in link_scope:
-        text = FENCE_RE.sub("", mf.read_text(encoding="utf-8", errors="ignore"))
+        raw_mf = mf.read_text(encoding="utf-8", errors="ignore")
+        src_rel = mf.relative_to(target).as_posix()
+        text = FENCE_RE.sub("", raw_mf)
         for m in LINK_RE.finditer(text):
             raw = m.group(1).strip().split()[0]
             if not raw or raw.startswith(("#", "/", "<", "mailto:")) or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", raw):
@@ -945,11 +1209,36 @@ def _evaluate_check(
             if not rel_link:
                 continue
             exists_ci, exact = _exists_exact_case(mf.parent, rel_link, dir_cache)
-            src_rel = mf.relative_to(target).as_posix()
             if not exists_ci:
                 errors.append(f"Broken link in {src_rel}: {raw}")
             elif not exact:
                 errors.append(f"Wrong filename casing in {src_rel}: {raw}")
+
+        mblocks, mb_parse_errs = _scan_managed_blocks(raw_mf)
+        for pe in mb_parse_errs:
+            errors.append(f"Managed block error in {src_rel}: {pe}")
+        seen_mb_ids: set[str] = set()
+        for blk in mblocks:
+            managed_blocks_count += 1
+            bid = (blk.get("id") or "").strip()
+            pinned_sha = (blk.get("sha256") or "").strip().lower()
+            if not bid or not MANAGED_BLOCK_ID_RE.match(bid):
+                errors.append(f"Managed block in {src_rel}:{blk['line']} has missing or invalid id ({bid!r})")
+                continue
+            if bid in seen_mb_ids:
+                errors.append(f"Duplicate managed block '{bid}' in {src_rel}:{blk['line']}")
+            seen_mb_ids.add(bid)
+            if not pinned_sha or not MANAGED_SHA_RE.match(pinned_sha):
+                errors.append(
+                    f"Managed block '{bid}' in {src_rel} has missing or invalid sha256 ({blk.get('sha256')!r})"
+                )
+                continue
+            actual_sha = _canonical_block_sha(blk["inner"])
+            if actual_sha != pinned_sha:
+                errors.append(
+                    f"Managed block '{bid}' in {src_rel} drifted from pinned sha256 "
+                    f"(expected {pinned_sha[:12]}..., actual {actual_sha[:12]}...)"
+                )
 
     if index_file.is_file():
         indexed = {
@@ -1021,6 +1310,7 @@ def _evaluate_check(
             "posture": posture,
             "retireTags": retire_tags,
             "expiredRetireTags": expired_retire_tags,
+            "managedBlocks": managed_blocks_count,
         },
     }
 
@@ -1841,6 +2131,7 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
                         "description": "Optional repo-relative file paths to scan for leaked secrets.",
                     },
                     "allowMain": {"type": "boolean", "description": "Allow commits on main/master during check."},
+                    "allowMigrationEdit": {"type": "boolean", "description": "Allow modifying committed migration files during check."},
                     "owner": {"type": "string", "description": "Optional active agent owner ID for disjoint task file-lease validation."},
                 },
                 "additionalProperties": False,
@@ -1938,6 +2229,20 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
                     },
                     "base": {"type": "string", "description": "Optional git ref to diff against when files are omitted."},
                     "depth": {"type": "integer", "description": "Maximum reverse-dependency traversal depth (default 2)."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "check_pr_scope",
+            "description": "Evaluate deterministic PR scope isolation, non-lockfile LOC budget, review ease, worktree cleanliness, and readiness status (Ready-For-Draft-PR, Dirty-Worktree, Needs-Split, Blocked).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target git repository directory (defaults to server --target)."},
+                    "base": {"type": "string", "description": "Optional git base ref to diff against (auto-resolves origin/main, origin/master, main, master, HEAD~1, HEAD if omitted)."},
+                    "maxLoc": {"type": "integer", "description": "Maximum non-lockfile logic LOC changed before flagging oversized-pr (default 400)."},
                 },
                 "additionalProperties": False,
             },
@@ -2056,6 +2361,7 @@ def _mcp_call_tool(
             staged=staged,
             scan_paths=scan_paths,
             allow_main=bool(arguments.get("allowMain", False)),
+            allow_migration_edit=bool(arguments.get("allowMigrationEdit", False)),
             owner=arguments.get("owner"),
         )
         return ok_result(json.dumps(payload, indent=2))
@@ -2120,6 +2426,15 @@ def _mcp_call_tool(
             files_override=files_override_imp,
             base=arguments.get("base"),
             depth=int(arguments.get("depth", 2)),
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "check_pr_scope":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        payload = _evaluate_pr_check(
+            tgt,
+            base=arguments.get("base"),
+            max_loc=int(arguments.get("maxLoc", 400)),
         )
         return ok_result(json.dumps(payload, indent=2))
 
@@ -2274,6 +2589,21 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     if embed_cli and cli_src.is_file() and not _is_skipped(EMBED_CLI_REL, skip_patterns, skip_github):
         upstream[EMBED_CLI_REL] = ("interlinked.py", cli_src.read_text(encoding="utf-8"))
 
+    blocks_by_target_up: dict[str, list[dict[str, Any]]] = {}
+    for mb in manifest.get("_overlayManagedBlocks", []):
+        t_rel = _posix(mb["target"])
+        if not _is_skipped(t_rel, skip_patterns, skip_github):
+            blocks_by_target_up.setdefault(t_rel, []).append(mb)
+
+    for s_rel in list(upstream.keys()):
+        if s_rel in blocks_by_target_up and s_rel != EMBED_CLI_REL:
+            s_src, s_txt = upstream[s_rel]
+            for mb in blocks_by_target_up[s_rel]:
+                mb_body = _read_source(mb["source"], Path(mb["_root"]), kit_root)
+                formatted = _format_managed_block(mb["id"], mb_body, source=mb["source"])
+                s_txt = _inject_or_replace_managed_block(s_txt, mb["id"], formatted, position=mb["position"])
+            upstream[s_rel] = (s_src, s_txt)
+
     managed: dict[str, dict[str, str]] = dict(lock.get("managedFiles", {}))
     updated = skipped_custom = added = 0
     for rel, (src_id, content) in sorted(upstream.items()):
@@ -2321,6 +2651,52 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         if new_idx != old_idx:
             _write_text(idx_path, new_idx, newline, dry_run)
             print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: {INDEX_REL}")
+
+    for t_rel, mbs in sorted(blocks_by_target_up.items()):
+        if t_rel in upstream:
+            continue
+        dest = target / t_rel
+        if not dest.is_file():
+            for mb in mbs:
+                print(f"SKIP (missing target): {t_rel}#{mb['id']}")
+            continue
+        cur_text = dest.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
+        file_changed = False
+        for mb in mbs:
+            bid = mb["id"]
+            new_body = _read_source(mb["source"], Path(mb["_root"]), kit_root)
+            new_formatted = _format_managed_block(bid, new_body, source=mb["source"])
+            blocks, _ = _scan_managed_blocks(cur_text)
+            existing_blk = next((b for b in blocks if b.get("id") == bid), None)
+            if existing_blk is None:
+                cur_text = _inject_or_replace_managed_block(cur_text, bid, new_formatted, position=mb["position"])
+                file_changed = True
+                added += 1
+                print(f"{'WOULD ADD' if dry_run else 'ADD'}: {t_rel}#{bid}")
+            else:
+                prev_sha = (existing_blk.get("sha256") or "").strip().lower()
+                cur_inner_sha = _canonical_block_sha(existing_blk["inner"])
+                if not prev_sha or not MANAGED_SHA_RE.match(prev_sha) or cur_inner_sha != prev_sha:
+                    skipped_custom += 1
+                    print(f"SKIP (drifted managed block): {t_rel}#{bid}")
+                else:
+                    old_slice = cur_text[existing_blk["start"] : existing_blk["end"]]
+                    if old_slice != new_formatted:
+                        cur_text = (
+                            cur_text[: existing_blk["start"]]
+                            + new_formatted
+                            + cur_text[existing_blk["end"] :]
+                        )
+                        file_changed = True
+                        updated += 1
+                        print(f"{'WOULD UPDATE' if dry_run else 'UPDATE'}: {t_rel}#{bid}")
+        if file_changed:
+            data = _write_text(dest, cur_text, newline, dry_run)
+            if t_rel in managed:
+                managed[t_rel]["sha256"] = _sha256(data)
+
+    if overlay_root is not None:
+        lock["overlay"] = str(overlay_root)
 
     if lock.get("stealth"):
         active = ["AGENTS.md"] + list(managed.keys())
@@ -2951,6 +3327,52 @@ def _globs_overlap(target: Path, g1: str, g2: str) -> bool:
     return True
 
 
+def _is_migration_file(rel_posix: str) -> bool:
+    rel = _posix(rel_posix)
+    name = Path(rel).name
+    if name in ("__init__.py", ".gitkeep", "README.md"):
+        return False
+    return any(
+        _glob_match(rel, pat)
+        for pat in (
+            "migrations/*.sql",
+            "**/migrations/*.sql",
+            "**/migrations/**/*.sql",
+            "db/migrate/*",
+            "**/db/migrate/*",
+            "**/alembic/versions/*.py",
+            "**/prisma/migrations/**/*.sql",
+        )
+    )
+
+
+def _parse_git_name_status_z(stdout: str) -> list[tuple[str, str, str | None]]:
+    """Parse `git diff -z --name-status` into (status_code, primary_path, old_path_if_renamed)."""
+    if not stdout:
+        return []
+    toks = stdout.split("\x00")
+    if toks and toks[-1] == "":
+        toks.pop()
+    out: list[tuple[str, str, str | None]] = []
+    i, n = 0, len(toks)
+    while i < n:
+        code = toks[i].strip()
+        if not code:
+            i += 1
+            continue
+        if code.startswith(("R", "C")) and i + 2 < n:
+            old_p = _posix(toks[i + 1])
+            new_p = _posix(toks[i + 2])
+            out.append((code, new_p, old_p))
+            i += 3
+        elif i + 1 < n:
+            out.append((code, _posix(toks[i + 1]), None))
+            i += 2
+        else:
+            break
+    return out
+
+
 def _evaluate_guard(
     target: Path,
     staged: bool = True,
@@ -2959,6 +3381,7 @@ def _evaluate_guard(
     allow_main: bool = False,
     allow_ai_trailers: bool = False,
     allow_constitution_edit: bool = False,
+    allow_migration_edit: bool = False,
     owner: str | None = None,
 ) -> dict[str, Any]:
     target = target.resolve()
@@ -3023,6 +3446,33 @@ def _evaluate_guard(
                             "message": f"Possible {hit['kind']} in staged {rel}:{hit['line']} ({hit['preview']})",
                         }
                     )
+            env_allow_mig = os.environ.get("INTERLINKED_ALLOW_MIGRATION_EDIT") == "1"
+            if not allow_migration_edit and not env_allow_mig:
+                ns_res = _git(target, "diff", "--cached", "-z", "--name-status")
+                if ns_res and ns_res.returncode == 0:
+                    for code, cur_rel, old_rel in _parse_git_name_status_z(ns_res.stdout):
+                        letter = code[0]
+                        mig_rel: str | None = None
+                        if letter in ("M", "D") and _is_migration_file(cur_rel):
+                            mig_rel = cur_rel
+                        elif letter == "R":
+                            if old_rel and _is_migration_file(old_rel):
+                                mig_rel = old_rel
+                            elif _is_migration_file(cur_rel):
+                                mig_rel = cur_rel
+                        if mig_rel is not None:
+                            violations.append(
+                                {
+                                    "kind": "immutable-migration-modified",
+                                    "file": mig_rel,
+                                    "status": code,
+                                    "message": (
+                                        f"Committed migration file '{mig_rel}' modified/deleted ({code}); "
+                                        "committed migrations must not be modified in-place—add a new forward migration "
+                                        "(or pass --allow-migration-edit)."
+                                    ),
+                                }
+                            )
             if not allow_constitution_edit and staged_files:
                 const_staged = [f for f in staged_files if _is_constitution_path(f)]
                 app_staged = [f for f in staged_files if not _is_governance_companion_path(f)]
@@ -3236,6 +3686,7 @@ def cmd_guard(args: argparse.Namespace) -> int:
         allow_main=args.allow_main,
         allow_ai_trailers=args.allow_ai_trailers,
         allow_constitution_edit=args.allow_constitution_edit,
+        allow_migration_edit=getattr(args, "allow_migration_edit", False),
         owner=getattr(args, "owner", None),
     )
     ok = bool(payload["ok"])
@@ -3800,6 +4251,8 @@ def _scan_file_for_skill_threats(file_path: Path, rel_label: str) -> list[dict[s
         if prefix_on_line.count("`") % 2 == 1:
             continue
         body = m.group(1)
+        if MANAGED_SAFE_COMMENT_RE.match(body):
+            continue
         hit = tpats["html_directive"].search(body)
         if hit:
             findings.append(
@@ -5938,14 +6391,796 @@ def cmd_emit_ci(args: argparse.Namespace) -> int:
     return 0 if payload["ok"] else 1
 
 
+# ---------------------------------------------------------------------------
+# 7. Deterministic PR Scope & Readiness Gate (pr-check) & Fragment Manager (fragment)
+# ---------------------------------------------------------------------------
+
+
+@functools.lru_cache(maxsize=1)
+def _pr_and_fragment_patterns() -> dict[str, re.Pattern[str]]:
+    return {
+        "sensitive_seg": re.compile(
+            r"(?i)(?:^|[_.-])(?:auth|authn|authz|crypto|jwt|oauth|tls|secret|secrets)(?:$|[_.-])"
+        ),
+        "frag_id": re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$"),
+        "slug_non_alnum": re.compile(r"[^a-z0-9]+"),
+    }
+
+
+def _is_lockfile(rel_posix: str) -> bool:
+    name_low = Path(_posix(rel_posix)).name.lower()
+    return name_low in PR_LOCKFILE_NAMES or name_low.endswith(".lock")
+
+
+def _is_pr_test_file(rel_posix: str) -> bool:
+    rel = _posix(rel_posix)
+    p = Path(rel)
+    name = p.name.lower()
+    stem = p.stem.lower()
+    parts_low = [pt.lower() for pt in p.parts[:-1]]
+    return (
+        "tests" in parts_low
+        or "__tests__" in parts_low
+        or name.startswith("test_")
+        or stem.endswith("_test")
+        or ".test." in name
+        or ".spec." in name
+    )
+
+
+def _is_sensitive_pr_path(rel_posix: str) -> bool:
+    rel = _posix(rel_posix)
+    if rel.startswith(".github/workflows/") or _is_migration_file(rel):
+        return True
+    p = Path(rel)
+    parts_low = [pt.lower() for pt in p.parts]
+    if "migrations" in parts_low:
+        return True
+    seg_re = _pr_and_fragment_patterns()["sensitive_seg"]
+    return any(seg_re.search(pt) is not None for pt in p.parts)
+
+
+def _parse_git_numstat_z(stdout: str) -> dict[str, tuple[int, int]]:
+    if not stdout:
+        return {}
+    toks = stdout.split("\x00")
+    if toks and toks[-1] == "":
+        toks.pop()
+    stats: dict[str, tuple[int, int]] = {}
+    i, n = 0, len(toks)
+    while i < n:
+        rec = toks[i]
+        parts = rec.split("\t", 2)
+        if len(parts) < 3:
+            i += 1
+            continue
+        add_s, del_s, path_s = parts
+        adds = int(add_s) if add_s.isdigit() else 0
+        dels = int(del_s) if del_s.isdigit() else 0
+        if path_s == "" and i + 2 < n:
+            new_p = _posix(toks[i + 2])
+            stats[new_p] = (adds, dels)
+            i += 3
+        else:
+            stats[_posix(path_s)] = (adds, dels)
+            i += 1
+    return stats
+
+
+def _parse_git_porcelain_z(stdout: str) -> tuple[list[str], list[str], list[str]]:
+    """Return (staged_files, unstaged_files, untracked_files) from `git status --porcelain -z -uall`."""
+    if not stdout:
+        return [], [], []
+    toks = stdout.split("\x00")
+    if toks and toks[-1] == "":
+        toks.pop()
+    staged: list[str] = []
+    unstaged: list[str] = []
+    untracked: list[str] = []
+    i, n = 0, len(toks)
+    while i < n:
+        entry = toks[i]
+        if len(entry) < 4:
+            i += 1
+            continue
+        x, y = entry[0], entry[1]
+        rel = _posix(entry[3:])
+        if x in ("R", "C") or y in ("R", "C"):
+            i += 2
+        else:
+            i += 1
+        if x == "?" and y == "?":
+            untracked.append(rel)
+        elif x == "!" and y == "!":
+            continue
+        else:
+            if x != " ":
+                staged.append(rel)
+            if y != " ":
+                unstaged.append(rel)
+    return sorted(set(staged)), sorted(set(unstaged)), sorted(set(untracked))
+
+
+def _resolve_pr_base(target: Path, base: str | None) -> tuple[str | None, str | None]:
+    if base is not None and base.strip():
+        raw = base.strip()
+        probe = raw.split("..", 1)[0] or "HEAD"
+        res = _git(target, "rev-parse", "--verify", "--quiet", f"{probe}^{{commit}}")
+        if not res or res.returncode != 0:
+            return None, f"Unknown or invalid git base ref: {raw!r}"
+        return raw, None
+    for cand in ("origin/main", "origin/master", "main", "master", "HEAD~1", "HEAD"):
+        res = _git(target, "rev-parse", "--verify", "--quiet", f"{cand}^{{commit}}")
+        if res and res.returncode == 0:
+            return cand, None
+    return None, None
+
+
+def _evaluate_pr_check(
+    target: Path,
+    base: str | None = None,
+    max_loc: int = 400,
+    strict: bool = False,
+) -> dict[str, Any]:
+    target = target.resolve()
+    max_loc = max(1, int(max_loc))
+    chk = _git(target, "rev-parse", "--is-inside-work-tree")
+    if not chk or chk.returncode != 0:
+        return {
+            "ok": False,
+            "target": str(target),
+            "base": base,
+            "status": "Blocked",
+            "ease": "easy",
+            "maxLoc": max_loc,
+            "error": f"Not a git repository: {target}",
+            "filesChanged": 0,
+            "insertions": 0,
+            "deletions": 0,
+            "logicLocChanged": 0,
+            "totalLocChanged": 0,
+            "lockfilesExcluded": [],
+            "sensitiveFiles": [],
+            "changedFiles": [],
+            "dirtyWorktree": False,
+            "stagedFiles": [],
+            "unstagedFiles": [],
+            "untrackedFiles": [],
+            "scopeWarnings": [],
+        }
+
+    eff_base, base_err = _resolve_pr_base(target, base)
+    if base_err is not None:
+        return {
+            "ok": False,
+            "target": str(target),
+            "base": base,
+            "status": "Blocked",
+            "ease": "easy",
+            "maxLoc": max_loc,
+            "error": base_err,
+            "filesChanged": 0,
+            "insertions": 0,
+            "deletions": 0,
+            "logicLocChanged": 0,
+            "totalLocChanged": 0,
+            "lockfilesExcluded": [],
+            "sensitiveFiles": [],
+            "changedFiles": [],
+            "dirtyWorktree": False,
+            "stagedFiles": [],
+            "unstagedFiles": [],
+            "untrackedFiles": [],
+            "scopeWarnings": [],
+        }
+
+    porc_res = _git(target, "status", "--porcelain", "-z", "-uall")
+    staged_files, unstaged_files, untracked_files = _parse_git_porcelain_z(
+        porc_res.stdout if (porc_res and porc_res.returncode == 0) else ""
+    )
+    dirty_worktree = bool(unstaged_files or untracked_files)
+
+    file_changes: dict[str, dict[str, Any]] = {}
+
+    def merge_diff_layer(ns_args: tuple[str, ...], num_args: tuple[str, ...], accumulate: bool = False) -> None:
+        ns_r = _git(target, *ns_args)
+        num_r = _git(target, *num_args)
+        ns_items = _parse_git_name_status_z(ns_r.stdout if (ns_r and ns_r.returncode == 0) else "")
+        num_map = _parse_git_numstat_z(num_r.stdout if (num_r and num_r.returncode == 0) else "")
+        for code, cur_rel, old_rel in ns_items:
+            adds, dels = num_map.get(cur_rel, (0, 0))
+            if cur_rel not in file_changes:
+                file_changes[cur_rel] = {
+                    "status": code[0],
+                    "rawStatus": code,
+                    "oldPath": old_rel,
+                    "insertions": adds,
+                    "deletions": dels,
+                }
+            elif accumulate:
+                file_changes[cur_rel]["insertions"] += adds
+                file_changes[cur_rel]["deletions"] += dels
+
+    if eff_base is not None:
+        merge_diff_layer(
+            ("diff", "-z", "--name-status", eff_base),
+            ("diff", "-z", "--numstat", eff_base),
+            accumulate=False,
+        )
+        is_range = ".." in eff_base
+        merge_diff_layer(
+            ("diff", "--cached", "-z", "--name-status"),
+            ("diff", "--cached", "-z", "--numstat"),
+            accumulate=is_range,
+        )
+        merge_diff_layer(
+            ("diff", "-z", "--name-status"),
+            ("diff", "-z", "--numstat"),
+            accumulate=is_range,
+        )
+    else:
+        merge_diff_layer(
+            ("diff", "--cached", "-z", "--name-status"),
+            ("diff", "--cached", "-z", "--numstat"),
+            accumulate=False,
+        )
+        merge_diff_layer(
+            ("diff", "-z", "--name-status"),
+            ("diff", "-z", "--numstat"),
+            accumulate=True,
+        )
+
+    for urel in untracked_files:
+        if urel not in file_changes:
+            lines = _read_text_lines_if_text(target / urel)
+            u_adds = len(lines) if lines is not None else 0
+            file_changes[urel] = {
+                "status": "A",
+                "rawStatus": "A",
+                "oldPath": None,
+                "insertions": u_adds,
+                "deletions": 0,
+            }
+
+    changed_files = sorted(file_changes)
+    lockfiles_excluded: list[str] = []
+    logic_insertions = 0
+    logic_deletions = 0
+    total_loc_changed = 0
+    logic_file_locs: list[tuple[str, int]] = []
+
+    for rel in changed_files:
+        info = file_changes[rel]
+        loc = int(info["insertions"]) + int(info["deletions"])
+        total_loc_changed += loc
+        if _is_lockfile(rel):
+            lockfiles_excluded.append(rel)
+            continue
+        if rel == EMBED_CLI_REL:
+            continue
+        logic_insertions += int(info["insertions"])
+        logic_deletions += int(info["deletions"])
+        logic_file_locs.append((rel, loc))
+
+    logic_loc_changed = logic_insertions + logic_deletions
+    logic_file_locs.sort(key=lambda kv: (-kv[1], kv[0]))
+
+    scope_warnings: list[dict[str, Any]] = []
+
+    # 1. mixed-ci-workflow
+    ci_files = [f for f in changed_files if f.startswith(".github/workflows/")]
+    non_ci_files = [f for f in changed_files if not f.startswith(".github/")]
+    if ci_files and non_ci_files:
+        scope_warnings.append(
+            {
+                "kind": "mixed-ci-workflow",
+                "files": ci_files,
+                "message": (
+                    f"CI workflow file(s) ({', '.join(ci_files)}) changed alongside non-CI source files "
+                    f"({', '.join(non_ci_files[:3])}); isolate CI workflow changes in a dedicated PR."
+                ),
+            }
+        )
+
+    # 2. mixed-test-deletion
+    deleted_tests = [
+        f for f in changed_files if file_changes[f]["status"] == "D" and _is_pr_test_file(f)
+    ]
+    non_test_files = [f for f in changed_files if not _is_pr_test_file(f)]
+    if deleted_tests and non_test_files:
+        scope_warnings.append(
+            {
+                "kind": "mixed-test-deletion",
+                "files": deleted_tests,
+                "message": (
+                    f"Existing test file(s) deleted ({', '.join(deleted_tests)}) alongside non-test file changes "
+                    f"({', '.join(non_test_files[:3])}); isolate test removals/quarantines in a dedicated PR."
+                ),
+            }
+        )
+
+    # 3. modified-committed-migration
+    bad_migrations: list[str] = []
+    for f in changed_files:
+        info = file_changes[f]
+        st = info["status"]
+        old_p = info.get("oldPath")
+        if st in ("M", "D") and _is_migration_file(f):
+            bad_migrations.append(f)
+        elif st == "R":
+            if old_p and _is_migration_file(old_p):
+                bad_migrations.append(old_p)
+            elif _is_migration_file(f):
+                bad_migrations.append(f)
+    bad_migrations = _dedup(bad_migrations)
+    if bad_migrations:
+        scope_warnings.append(
+            {
+                "kind": "modified-committed-migration",
+                "files": bad_migrations,
+                "message": (
+                    f"Committed migration file(s) ({', '.join(bad_migrations)}) modified or deleted; "
+                    "add a new forward migration instead of mutating committed migrations."
+                ),
+            }
+        )
+
+    # 4. oversized-pr
+    if logic_loc_changed > max_loc:
+        scope_warnings.append(
+            {
+                "kind": "oversized-pr",
+                "files": [f for f, _ in logic_file_locs[:5]],
+                "message": (
+                    f"Logic LOC changed ({logic_loc_changed}) exceeds --max-loc {max_loc}; "
+                    "split into smaller, reviewable PRs."
+                ),
+            }
+        )
+
+    check_res = _evaluate_check(target)
+    posture = _load_posture(target)
+    if staged_files or posture == "locked":
+        guard_res = _evaluate_guard(target, staged=True, allow_main=True)
+        guard_res["skipped"] = False
+    else:
+        guard_res = {
+            "ok": True,
+            "target": str(target),
+            "posture": posture,
+            "scannedFiles": 0,
+            "violations": [],
+            "skipped": True,
+        }
+
+    blocking_guard = [
+        v
+        for v in guard_res.get("violations", [])
+        if str(v.get("kind", "")).startswith("secret:")
+        or v.get("kind") in ("posture-locked", "blocked-path", "task-lease-conflict")
+    ]
+
+    if check_res["errors"] or blocking_guard:
+        status = "Blocked"
+    elif scope_warnings:
+        status = "Needs-Split"
+    elif dirty_worktree:
+        status = "Dirty-Worktree"
+    else:
+        status = "Ready-For-Draft-PR"
+
+    files_changed = len(changed_files)
+    sensitive_files = [f for f in changed_files if _is_sensitive_pr_path(f)]
+    if logic_loc_changed > 300 or files_changed > 10 or bool(sensitive_files):
+        ease = "hard"
+    elif logic_loc_changed <= 120 and files_changed <= 4 and not sensitive_files:
+        ease = "easy"
+    else:
+        ease = "medium"
+
+    ok = (status == "Ready-For-Draft-PR") if strict else (status != "Blocked")
+    return {
+        "ok": ok,
+        "target": str(target),
+        "base": eff_base,
+        "status": status,
+        "ease": ease,
+        "maxLoc": max_loc,
+        "filesChanged": files_changed,
+        "insertions": logic_insertions,
+        "deletions": logic_deletions,
+        "logicLocChanged": logic_loc_changed,
+        "totalLocChanged": total_loc_changed,
+        "lockfilesExcluded": lockfiles_excluded,
+        "sensitiveFiles": sensitive_files,
+        "changedFiles": changed_files,
+        "fileStats": [
+            {
+                "path": f,
+                "status": file_changes[f]["rawStatus"],
+                "insertions": file_changes[f]["insertions"],
+                "deletions": file_changes[f]["deletions"],
+            }
+            for f in changed_files
+        ],
+        "dirtyWorktree": dirty_worktree,
+        "stagedFiles": staged_files,
+        "unstagedFiles": unstaged_files,
+        "untrackedFiles": untracked_files,
+        "scopeWarnings": scope_warnings,
+        "sensors": {
+            "check": {
+                "ok": check_res["ok"],
+                "errors": check_res["errors"],
+                "warnings": check_res["warnings"],
+            },
+            "guard": {
+                "ok": guard_res["ok"],
+                "skipped": guard_res.get("skipped", False),
+                "violations": guard_res["violations"],
+                "blockingViolations": blocking_guard,
+            },
+        },
+    }
+
+
+def cmd_pr_check(args: argparse.Namespace) -> int:
+    payload = _evaluate_pr_check(
+        Path(args.target),
+        base=args.base,
+        max_loc=args.max_loc,
+        strict=args.strict,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(
+            f"interlinked pr-check: status={payload['status']}, ease={payload['ease']}, "
+            f"base={payload['base'] or 'unborn'}, files={payload['filesChanged']}, "
+            f"logicLOC={payload['logicLocChanged']}/{payload['maxLoc']} "
+            f"(+{payload['insertions']}/-{payload['deletions']}, "
+            f"excludedLockfiles={len(payload['lockfilesExcluded'])})"
+        )
+        if payload.get("error"):
+            print(f"  [ERR] {payload['error']}")
+        for err in payload.get("sensors", {}).get("check", {}).get("errors", []):
+            print(f"  [CHECK-ERR] {err}")
+        for gv in payload.get("sensors", {}).get("guard", {}).get("blockingViolations", []):
+            print(f"  [GUARD-ERR] {gv['message']}")
+        for sw in payload["scopeWarnings"]:
+            print(f"  [SCOPE:{sw['kind']}] {sw['message']}")
+        if payload["dirtyWorktree"]:
+            dirty_n = len(payload["unstagedFiles"]) + len(payload["untrackedFiles"])
+            print(f"  [DIRTY] {dirty_n} unstaged/untracked file(s) in working tree")
+    if args.strict:
+        return 0 if payload["status"] == "Ready-For-Draft-PR" else 1
+    return 1 if payload["status"] == "Blocked" else 0
+
+
+def _resolve_within_target(target: Path, raw_rel: str) -> Path | None:
+    s = raw_rel.strip()
+    if not s:
+        return None
+    p = Path(s)
+    if ".." in p.parts:
+        return None
+    resolved_target = target.resolve()
+    cand = p.resolve() if p.is_absolute() else (resolved_target / p).resolve()
+    try:
+        cand.relative_to(resolved_target)
+    except ValueError:
+        return None
+    return cand
+
+
+def _slugify_fragment_title(title: str) -> str:
+    slug_re = _pr_and_fragment_patterns()["slug_non_alnum"]
+    slug = slug_re.sub("-", title.lower()).strip("-")[:48].strip("-")
+    return slug or "fragment"
+
+
+def _parse_fragment_file(fpath: Path, target: Path) -> dict[str, Any]:
+    raw = fpath.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
+    fm = _parse_frontmatter(raw) or {}
+    frag_id = fm.get("id", "").strip() or fpath.stem
+    kind = fm.get("kind", "").strip().lower() or "changed"
+    created = fm.get("created", "").strip() or ""
+    title = fm.get("title", "").strip().replace('\\"', '"')
+
+    # Strip frontmatter block to inspect markdown body
+    body_text = raw
+    lines = raw.splitlines()
+    if len(lines) >= 3 and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                body_text = "\n".join(lines[idx + 1 :]).strip()
+                break
+
+    bullet_line = f"- **[{kind}] {title}**" if title else ""
+    extra_body = ""
+    if body_text:
+        b_lines = body_text.splitlines()
+        first = b_lines[0].strip()
+        if not title:
+            title = first.lstrip("-* ").strip()
+            bullet_line = f"- **[{kind}] {title}**"
+            rest_lines = [ln.strip() for ln in b_lines[1:] if ln.strip()]
+            extra_body = "\n".join(rest_lines)
+        elif first == bullet_line or first.startswith("- **["):
+            raw_rest = "\n".join(b_lines[1:]).strip("\n")
+            dedented = [ln[2:] if ln.startswith("  ") else ln for ln in raw_rest.splitlines()]
+            extra_body = "\n".join(dedented).strip()
+        else:
+            extra_body = body_text
+
+    return {
+        "id": frag_id,
+        "filename": fpath.name,
+        "path": _posix(fpath.relative_to(target)),
+        "kind": kind,
+        "created": created,
+        "title": title,
+        "body": extra_body,
+    }
+
+
+def _list_fragment_files(frag_dir: Path) -> list[Path]:
+    if not frag_dir.is_dir():
+        return []
+    return sorted(
+        (
+            p
+            for p in frag_dir.iterdir()
+            if p.is_file() and p.suffix.lower() == ".md" and p.name.lower() != "readme.md"
+        ),
+        key=lambda p: p.name,
+    )
+
+
+def _render_fragments_section(fragments: list[dict[str, Any]], heading: str) -> str:
+    hdr = heading.strip()
+    if not hdr.startswith("#"):
+        hdr = f"## {hdr}"
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for frag in fragments:
+        by_kind.setdefault(frag["kind"], []).append(frag)
+
+    ordered_kinds = [k for k in VALID_FRAGMENT_KINDS if k in by_kind] + sorted(
+        k for k in by_kind if k not in VALID_FRAGMENT_KINDS
+    )
+    out_lines: list[str] = [hdr]
+    for kind in ordered_kinds:
+        out_lines.append("")
+        out_lines.append(f"### {kind.capitalize()}")
+        for frag in by_kind[kind]:
+            out_lines.append(f"- **[{kind}] {frag['title']}**")
+            if frag.get("body"):
+                for bln in str(frag["body"]).splitlines():
+                    out_lines.append(f"  {bln}" if bln.strip() else "")
+    return "\n".join(out_lines).rstrip()
+
+
+def cmd_fragment(args: argparse.Namespace) -> int:
+    raw_target = getattr(args, "target", None)
+    if not raw_target:
+        raise SystemExit("Error: --target is required for 'fragment'")
+    target = Path(raw_target).resolve()
+    action = args.action
+    as_json = bool(getattr(args, "json", False))
+    dir_arg = getattr(args, "dir", "docs/fragments") or "docs/fragments"
+    newline = _detect_newline(target)
+
+    def emit(payload: dict[str, Any], text_lines: list[str], exit_code: int = 0) -> int:
+        if as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            for ln in text_lines:
+                print(ln)
+        return exit_code
+
+    frag_dir = _resolve_within_target(target, dir_arg)
+    if frag_dir is None:
+        msg = f"Invalid fragment directory (path traversal outside target rejected): {dir_arg!r}"
+        return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+
+    if action == "new":
+        clean_title = " ".join(str(args.title).splitlines()).strip()
+        if not clean_title:
+            msg = "Fragment --title must be non-empty"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+        kind = str(args.kind).strip().lower()
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        created_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        utc_compact = now_utc.strftime("%Y%m%dT%H%M%SZ")
+
+        raw_id = getattr(args, "id", None)
+        if raw_id is not None and str(raw_id).strip():
+            cand_raw = str(raw_id).strip()
+            if "/" in cand_raw or "\\" in cand_raw or ".." in cand_raw:
+                msg = f"Invalid fragment --id (path traversal rejected): {cand_raw!r}"
+                return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+            if cand_raw.lower().endswith(".md"):
+                cand_raw = cand_raw[:-3]
+            if not _pr_and_fragment_patterns()["frag_id"].match(cand_raw) or cand_raw.lower() == "readme":
+                msg = f"Invalid fragment --id {cand_raw!r} (must match [A-Za-z0-9][A-Za-z0-9_-]*)"
+                return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+            frag_id = cand_raw
+            dest = (frag_dir / f"{frag_id}.md").resolve()
+            if dest.parent != frag_dir.resolve():
+                msg = f"Fragment path escapes fragment directory: {cand_raw!r}"
+                return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+            if dest.exists():
+                msg = f"Fragment already exists and will not be overwritten: {_posix(dest.relative_to(target))}"
+                return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+        else:
+            slug = _slugify_fragment_title(clean_title)
+            base_id = f"{utc_compact}_{slug}"
+            frag_id = base_id
+            suffix_n = 2
+            while (frag_dir / f"{frag_id}.md").exists():
+                frag_id = f"{base_id}-{suffix_n}"
+                suffix_n += 1
+            dest = (frag_dir / f"{frag_id}.md").resolve()
+
+        escaped_title = clean_title.replace("\\", "\\\\").replace('"', '\\"')
+        doc_lines = [
+            "---",
+            f"id: {frag_id}",
+            f"kind: {kind}",
+            f"created: {created_iso}",
+            f'title: "{escaped_title}"',
+            "---",
+            "",
+            f"- **[{kind}] {clean_title}**",
+        ]
+        raw_body = getattr(args, "body", None)
+        body_clean = ""
+        if raw_body is not None and str(raw_body).strip():
+            body_clean = str(raw_body).replace("\r\n", "\n").replace("\r", "\n").strip()
+            doc_lines.append("")
+            for bln in body_clean.splitlines():
+                doc_lines.append(f"  {bln}" if bln.strip() else "")
+
+        rendered = "\n".join(doc_lines) + "\n"
+        frag_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with dest.open("xb") as fh:
+                fh.write(_encode(rendered, newline))
+        except FileExistsError:
+            msg = f"Fragment already exists and will not be overwritten: {_posix(dest.relative_to(target))}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+
+        rel_dest = _posix(dest.relative_to(target))
+        frag_meta = {
+            "id": frag_id,
+            "filename": dest.name,
+            "path": rel_dest,
+            "kind": kind,
+            "created": created_iso,
+            "title": clean_title,
+            "body": body_clean,
+        }
+        return emit(
+            {"ok": True, "action": "new", "fragment": frag_meta},
+            [f"WRITE: {rel_dest}"],
+        )
+
+    if action == "list":
+        files = _list_fragment_files(frag_dir)
+        items = [_parse_fragment_file(fp, target) for fp in files]
+        lines_out = [f"[{it['kind']}] {it['filename']}: {it['title']}" for it in items]
+        if not lines_out:
+            lines_out.append("(no pending fragments)")
+        return emit(
+            {
+                "ok": True,
+                "action": "list",
+                "target": str(target),
+                "dir": _posix(frag_dir.relative_to(target)),
+                "count": len(items),
+                "fragments": items,
+            },
+            lines_out,
+        )
+
+    if action == "rollup":
+        into_raw = str(args.into)
+        into_path = _resolve_within_target(target, into_raw)
+        if into_path is None:
+            msg = f"Invalid --into path (path traversal outside target rejected): {into_raw!r}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+
+        files = _list_fragment_files(frag_dir)
+        into_rel = _posix(into_path.relative_to(target))
+        today_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        eff_heading = (args.heading or "").strip() or f"## Unreleased ({today_iso})"
+        dry_run = bool(args.dry_run)
+        keep = bool(args.keep)
+
+        if not files:
+            return emit(
+                {
+                    "ok": True,
+                    "action": "rollup",
+                    "into": into_rel,
+                    "heading": eff_heading,
+                    "rolledUp": 0,
+                    "deleted": [],
+                    "kept": keep,
+                    "dryRun": dry_run,
+                    "section": "",
+                },
+                [f"interlinked fragment rollup: 0 pending fragments in {_posix(frag_dir.relative_to(target))}"],
+            )
+
+        items = [_parse_fragment_file(fp, target) for fp in files]
+        section = _render_fragments_section(items, eff_heading)
+
+        if into_path.is_file():
+            existing_norm = (
+                into_path.read_text(encoding="utf-8", errors="ignore")
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+            )
+            mpos = existing_norm.find(FRAGMENT_MARKER)
+            if mpos != -1:
+                after_pos = mpos + len(FRAGMENT_MARKER)
+                eol = existing_norm.find("\n", after_pos)
+                if eol == -1:
+                    prefix = existing_norm
+                    suffix = ""
+                else:
+                    prefix = existing_norm[:eol]
+                    suffix = existing_norm[eol + 1 :].lstrip("\n")
+                if suffix.strip():
+                    updated_doc = f"{prefix}\n\n{section}\n\n{suffix.rstrip()}\n"
+                else:
+                    updated_doc = f"{prefix}\n\n{section}\n"
+            else:
+                base_doc = existing_norm.rstrip()
+                updated_doc = f"{base_doc}\n\n{section}\n" if base_doc else f"{section}\n"
+        else:
+            updated_doc = f"{section}\n"
+
+        _write_text(into_path, updated_doc, newline, dry_run=dry_run)
+        deleted_rels: list[str] = []
+        if not keep:
+            for fp in files:
+                deleted_rels.append(_posix(fp.relative_to(target)))
+                if not dry_run:
+                    fp.unlink()
+
+        verb = "WOULD ROLLUP" if dry_run else "ROLLUP"
+        return emit(
+            {
+                "ok": True,
+                "action": "rollup",
+                "into": into_rel,
+                "heading": eff_heading,
+                "rolledUp": len(items),
+                "fragments": [it["path"] for it in items],
+                "deleted": deleted_rels,
+                "kept": keep,
+                "dryRun": dry_run,
+                "section": section,
+            },
+            [
+                f"{verb}: {len(items)} fragment(s) -> {into_rel} "
+                f"({'kept' if keep else ('would delete' if dry_run else 'deleted')} source fragments)"
+            ],
+        )
+
+    raise SystemExit(f"Error: unknown fragment action '{action}'")
+
+
 def main(argv: list[str] | None = None) -> int:
     default_kit = str(Path(__file__).resolve().parent)
     p = argparse.ArgumentParser(
         prog="interlinked",
         description=(
-            "interlinked bootstrap, inspect, check, check-update, verify, budget, guard, posture, "
-            "install-hooks, cochange, impact, validate-pack, run, scan-skills, map, tasks, doctor, "
-            "emit-ci, upgrade, and 14-tool read-only MCP CLI"
+            "interlinked bootstrap, inspect, check, check-update, verify, budget, guard, pr-check, "
+            "fragment, posture, install-hooks, cochange, impact, validate-pack, run, scan-skills, "
+            "map, tasks, doctor, emit-ci, upgrade, and 15-tool read-only MCP CLI"
         ),
     )
     sub = p.add_subparsers(dest="command", required=True)
@@ -6005,9 +7240,46 @@ def main(argv: list[str] | None = None) -> int:
     pg.add_argument("--allow-main", action="store_true", help="Allow direct commits on main/master")
     pg.add_argument("--allow-ai-trailers", action="store_true", help="Allow AI attribution trailers in commit messages")
     pg.add_argument("--allow-constitution-edit", action="store_true", help="Allow staging AGENTS.md/.agents/ alongside application code")
+    pg.add_argument("--allow-migration-edit", action="store_true", help="Allow modifying or deleting existing committed migration files")
     pg.add_argument("--owner", default=None, help="Active agent owner ID for task file-lease conflict detection (falls back to INTERLINKED_OWNER)")
     pg.add_argument("--json", action="store_true")
     pg.set_defaults(func=cmd_guard)
+
+    ppr = sub.add_parser("pr-check", help="Deterministic PR scope-isolation, non-lockfile LOC budget, and readiness gate")
+    ppr.add_argument("--target", required=True)
+    ppr.add_argument("--base", default=None, help="Git base ref to diff against (auto-resolves origin/main, origin/master, main, master, HEAD~1, HEAD)")
+    ppr.add_argument("--max-loc", type=int, default=400, help="Maximum non-lockfile logic LOC changed before flagging oversized-pr (default: 400)")
+    ppr.add_argument("--strict", action="store_true", help="Exit 1 unless status is Ready-For-Draft-PR")
+    ppr.add_argument("--json", action="store_true")
+    ppr.set_defaults(func=cmd_pr_check)
+
+    pfrag = sub.add_parser("fragment", help="Conflict-free append-only Markdown fragment manager")
+    pfrag.add_argument("--target", default=None)
+    fsub = pfrag.add_subparsers(dest="action", required=True)
+
+    def _add_frag_common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--target", default=argparse.SUPPRESS)
+        sp.add_argument("--dir", default="docs/fragments", help="Fragment directory relative to target (default: docs/fragments)")
+        sp.add_argument("--json", action="store_true")
+
+    pf_new = fsub.add_parser("new", help="Create a conflict-free append-only Markdown fragment")
+    _add_frag_common(pf_new)
+    pf_new.add_argument("--title", required=True)
+    pf_new.add_argument("--kind", choices=VALID_FRAGMENT_KINDS, default="changed")
+    pf_new.add_argument("--id", default=None, help="Optional explicit fragment slug (rejects path traversal and existing files)")
+    pf_new.add_argument("--body", default=None, help="Optional extra Markdown body under the summary bullet")
+
+    pf_list = fsub.add_parser("list", help="List pending Markdown fragments sorted deterministically by filename")
+    _add_frag_common(pf_list)
+
+    pf_rollup = fsub.add_parser("rollup", help="Roll up pending fragments into a target Markdown document")
+    _add_frag_common(pf_rollup)
+    pf_rollup.add_argument("--into", required=True, help="Target Markdown document relative to target (e.g. CHANGELOG.md)")
+    pf_rollup.add_argument("--heading", default=None, help="Optional heading override (default: '## Unreleased (<YYYY-MM-DD>)')")
+    pf_rollup.add_argument("--keep", action="store_true", help="Keep rolled-up fragment files on disk")
+    pf_rollup.add_argument("--dry-run", action="store_true", help="Preview rolled-up section without writing or deleting")
+
+    pfrag.set_defaults(func=cmd_fragment)
 
     pp = sub.add_parser("posture", help="Inspect or switch defensive security posture (standard|raised|locked)")
     pp.add_argument("--target", required=True)
