@@ -71,7 +71,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v16.0.1`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json` automatically).
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v16.1.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)

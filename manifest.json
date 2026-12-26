@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "16.0.1",
+  "version": "16.1.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
   "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws with Default-On Multi-Agent Orchestration and Zero-Typing HCI: vendored zero-dep .agents/interlinked.py runtime (0-arg Arrow-Key TUI, init -y, local 127.0.0.1 CSRF-guarded Visual Control Center ui, orchestrate plan/verify/status, apply, inspect --emit-vars, check, check-update, verify --changed, budget, guard --owner, pr-check, fragment, posture, install-hooks, run backpressure + stuck-loop breaker, scan-skills, PageRank map --changed, impact blast-radius & test selector, tasks DAG with file leases, emit-ci, doctor 0-100 health dashboard, upgrade Mode 3 with SHA-256 managed blocks, --stealth Mode 4, --emit-commands slash palette, --emit-agents native subagent roles, Poka-Yoke fuzzy aliases, and 16-tool read-only MCP stdio server), 30 core items, 10 thin shims, 14 stacks, 26 domains, 12 presets, <=160-char skill frontmatter diet, Ring 2 pack.schema.json, and automated worktree evals/ benchmark harness.",

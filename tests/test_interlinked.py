@@ -3649,6 +3649,76 @@ class TestInterlinked(unittest.TestCase):
             self.assertTrue(resps[1]["result"]["isError"])
             self.assertIn("did you mean 'orient-codebase'", resps[1]["result"]["content"][0]["text"])
 
+    def test_v16_1_continuous_execution_assumptions_and_skip_docs_index_safety(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "pages_repo"
+            repo.mkdir()
+            (repo / "src").mkdir()
+            (repo / "src/a.py").write_text("def alpha(): return 1\n", encoding="utf-8")
+            (repo / "src/b.py").write_text("def beta(): return 2\n", encoding="utf-8")
+
+            # 1. apply with skipPaths=["docs/*"] + --emit-agents succeeds with 0 broken links in INDEX.md
+            vars_file = Path(td) / "vars.json"
+            vars_file.write_text(
+                json.dumps(
+                    {
+                        "packs": ["python"],
+                        "domains": ["testing-architecture"],
+                        "shims": ["claude"],
+                        "skipPaths": ["docs/*"],
+                        "emitAgents": True,
+                        "placeholders": {
+                            "PROJECT_NAME": "PagesSite",
+                            "PROJECT_SUMMARY": "Static site whose docs/ dir is generated output.",
+                            "TECH_STACK": "Python",
+                            "CMD_INSTALL": "pip install -e .",
+                            "CMD_DEV": "python -m http.server",
+                            "CMD_TEST_SINGLE": "pytest -q tests/test_a.py",
+                            "CMD_TEST_AFFECTED": "pytest -q",
+                            "CMD_TEST": "pytest -q",
+                            "CMD_LINT": "ruff check .",
+                            "CMD_TYPECHECK": "mypy .",
+                            "CMD_BUILD": "python build.py",
+                            "CANONICAL_EXAMPLE_ROWS": "| Module | [`src/a.py`](./src/a.py) |",
+                            "LEGACY_QUARANTINE": "None.",
+                            "KNOWN_LANDMINES": "- `docs/` is generated.",
+                            "ARCHITECTURE_OVERVIEW": "Static generator.",
+                            "KEY_INVARIANTS": "Keep docs/ generated.",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc_ap, out_ap = _run_cli(
+                "apply", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--vars", str(vars_file)
+            )
+            self.assertEqual(rc_ap, 0, out_ap)
+            self.assertFalse((repo / "docs").exists())
+
+            # AGENTS.md stays strictly under 100 lines and carries continuous execution + [ASSUMPTION] policy
+            agents_txt = (repo / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertLess(len(agents_txt.splitlines()), 100)
+            self.assertIn("execute approved plans continuously", agents_txt)
+            self.assertIn("[ASSUMPTION]", agents_txt)
+
+            # Worker role shim carries continuous execution + [ASSUMPTION] and stays <= 15 lines
+            worker_shim = (repo / ".claude/agents/interlinked-worker.md").read_text(encoding="utf-8")
+            self.assertLessEqual(len(worker_shim.splitlines()), 15)
+            self.assertIn("continuously without pausing", worker_shim)
+            self.assertIn("[ASSUMPTION]", worker_shim)
+
+            # orchestrate plan Worker Briefs carry continuous execution + [ASSUMPTION] and stay < 25 lines
+            rc_or, out_or = _run_cli(
+                "orchestrate", "plan", "--target", str(repo), "--goal", "Refactor alpha and beta", "--workers", "2", "--json"
+            )
+            self.assertEqual(rc_or, 0, out_or)
+            plan = json.loads(out_or)
+            self.assertGreaterEqual(len(plan["workerBriefs"]), 1)
+            for wb in plan["workerBriefs"]:
+                self.assertLess(len(wb["brief"].splitlines()), 25)
+                self.assertIn("continuously without pausing", wb["brief"])
+                self.assertIn("[ASSUMPTION]", wb["brief"])
+
 
 if __name__ == "__main__":
     unittest.main()
