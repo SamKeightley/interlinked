@@ -4,7 +4,7 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), zero-dependency deterministic engine (`interlinked.py`: `apply`, `check`, `check-update`, `verify`, `budget`, `guard`, `posture`, `install-hooks`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, `mcp`), modular rules, on-demand Super-Agent skills, and Windows-safe cross-agent shims.
+A **3-Ring Composable Hub-and-Spoke** engineering harness governed by **12 First-Principles Laws** that equips any repository—greenfield, large brownfield monorepo, web/mobile platform, AI/MCP service, cloud/IaC stack, embedded firmware, or high-assurance systems codebase—with a permanently lean **`AGENTS.md` hub** (**52-line template**, ~60–75 lines populated, strictly `< 100` lines), zero-dependency deterministic engine (`interlinked.py`: `apply`, `check`, `check-update`, `verify`, `budget`, `guard`, `posture`, `install-hooks`, `run`, `scan-skills`, `map`, `tasks`, `doctor`, `upgrade`, `--stealth`, `cochange`, `validate-pack`, 12-tool read-only `mcp`), modular rules, on-demand Super-Agent skills, and 10 Windows-safe cross-agent shims.
 
 ---
 
@@ -62,9 +62,9 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ## 3-Ring Modular Pack Catalog
 
-- **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 15 core lifecycle skills, living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v13.2.0`):** Install *only* the packs matching your repository's active stacks and traits.
-- **Ring 2 (Open Community Packs & Org Overlays):** Author private or domain-specific packs conforming to [`pack.schema.json`](./pack.schema.json), validate mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
+- **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v14.0.0`):** Install *only* the packs matching your repository's active stacks and traits.
+- **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
 - **Core Systems & Apps:** [`rust`](./templates/stacks/rust/pack.json) · [`typescript-node`](./templates/stacks/typescript-node/pack.json) · [`python`](./templates/stacks/python/pack.json) · [`go`](./templates/stacks/go/pack.json) · [`c-cpp`](./templates/stacks/c-cpp/pack.json)
@@ -112,17 +112,17 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── README.md                       # Quickstart, wiki map, & 3-Ring pack catalog
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Mode 1 Bootstrap, Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
-├── interlinked.py                  # Zero-dep Python stdlib engine (apply, check, check-update, verify, budget, guard, posture, install-hooks, upgrade, cochange, validate-pack, mcp)
-├── manifest.json                   # Authoritative catalog (29 core, 7 shims, 14 stacks, 26 domains, 12 presets)
-├── pack.schema.json                # JSON Schema Draft 2020-12 for Ring 1 & Ring 2 community packs
+├── interlinked.py                  # Zero-dep Python stdlib engine (apply, check, check-update, verify, budget, guard, posture, install-hooks, run, scan-skills, map, tasks, doctor, upgrade, cochange, validate-pack, 12-tool mcp)
+├── manifest.json                   # Authoritative catalog (30 core, 10 shims, 14 stacks, 26 domains, 12 presets)
+├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io-compatible Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
-├── tests/                          # 17 unit tests for interlinked.py (Modes 1–4, fitness, budget, guard, posture, hooks, cochange, overlay, MCP)
+├── tests/                          # 23 unit tests for interlinked.py (Modes 1–4, ACI run/stuck-loop, scan-skills, PageRank map, tasks DAG, doctor, fitness, budget, guard, posture, hooks, cochange, overlay, 12-tool MCP)
 ├── evals/                          # Empirical A/B/C benchmark harness (bare vs /init vs interlinked)
 ├── assets/                         # Brand artwork (interlinked-header.jpg & interlinked-logo.jpg)
 ├── wiki/                           # 8-page Diátaxis engineering wiki (incl. 12 First-Principles Laws) + vector SVG diagrams
 └── templates/
-    ├── core/                       # Ring 0 Frozen Core (52-line AGENTS.md, INDEX.md, fitness.json, 6 rules, 15 skills, docs, TOMBSTONES.md)
-    ├── shims/                      # Optional Windows-safe pointers (Claude, Cursor, Copilot, Gemini, Windsurf, Cline, Aider)
+    ├── core/                       # Ring 0 Frozen Core (52-line AGENTS.md, INDEX.md, fitness.json, 6 rules, 16 skills, docs, TOMBSTONES.md)
+    ├── shims/                      # 10 Optional Windows-safe pointers (Claude, Cursor, Copilot, Gemini, Windsurf, Cline, Aider, Roo Code, Continue, JetBrains Junie)
     ├── stacks/                     # 14 Language, runtime & compute assurance packs
     └── domains/                    # 26 Orthogonal opt-in domain packs
 ```

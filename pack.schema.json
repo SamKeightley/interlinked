@@ -77,8 +77,8 @@
           "target": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^\\.agents/(rules/[^\\s/]+\\.md|skills/[a-z][a-z0-9-]*/SKILL\\.md)$",
-            "description": "Destination path inside the target repository under .agents/rules/ or .agents/skills/."
+            "pattern": "^\\.agents/(rules/[^\\s/]+\\.md|skills/[a-z][a-z0-9-]*/(SKILL\\.md|(scripts|references|assets)/.+))$",
+            "description": "Destination path inside the target repository under .agents/rules/*.md, .agents/skills/<name>/SKILL.md, or .agents/skills/<name>/(scripts|references|assets)/..."
           }
         }
       },

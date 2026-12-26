@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""interlinked CLI: deterministic apply, check, check-update, verify, budget, guard, posture, install-hooks, cochange, validate-pack, upgrade, and read-only MCP server."""
+"""interlinked CLI: deterministic apply, check, check-update, verify, budget, guard, posture, install-hooks, cochange, validate-pack, run, scan-skills, map, tasks, doctor, upgrade, and 12-tool read-only MCP server."""
 
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime
 import fnmatch
 import hashlib
@@ -14,6 +15,8 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +28,7 @@ DEFAULT_UPSTREAM_MANIFEST_URL = "https://raw.githubusercontent.com/SamKeightley/
 LOCK_REL = ".agents/interlinked.lock.json"
 INDEX_REL = ".agents/INDEX.md"
 FITNESS_REL = ".agents/fitness.json"
+TASKS_REL = ".agents/tasks.json"
 LEDGER_REL = "docs/assurance-ledger.md"
 PACKS_HEADING = "## Installed Stack & Domain Packs"
 STEALTH_START = "# >>> interlinked stealth >>>"
@@ -33,10 +37,22 @@ HOOK_START = "# >>> interlinked hook >>>"
 HOOK_END = "# <<< interlinked hook <<<"
 VALID_POSTURES = ("standard", "raised", "locked")
 PROTECTED_FILES = {"AGENTS.md", "docs/architecture.md", "docs/assurance-ledger.md"}
+THIN_ROOT_SHIMS = (
+    "CLAUDE.md",
+    "GEMINI.md",
+    "CONVENTIONS.md",
+    ".clinerules",
+    ".windsurfrules",
+    ".roorules",
+    ".continuerules",
+    ".junie/guidelines.md",
+    ".github/copilot-instructions.md",
+)
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z][A-Z0-9_]*\}\}")
 LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 FENCE_RE = re.compile(r"```.*?```", re.S)
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 SHA_CELL_RE = re.compile(r"`([0-9a-fA-F]{7,40})`")
 RETIRE_WHEN_RE = re.compile(r"\[retire-when\s*:\s*([^\]]+)\]", re.I)
 ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
@@ -44,6 +60,7 @@ PACK_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 INDEX_LINK_RE = re.compile(r"^\./(rules/[^)\s]+\.md|skills/[a-z][a-z0-9-]*/SKILL\.md)$")
 TARGET_RULE_RE = re.compile(r"^\.agents/rules/[^\s/]+\.md$")
 TARGET_SKILL_RE = re.compile(r"^\.agents/skills/([a-z][a-z0-9-]*)/SKILL\.md$")
+TARGET_SKILL_ASSET_RE = re.compile(r"^\.agents/skills/([a-z][a-z0-9-]*)/(scripts|references|assets)/.+")
 SKIP_WALK_DIRS = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", "__pycache__"}
 FITNESS_SKIP_DIRS = SKIP_WALK_DIRS | {".agents"}
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -758,7 +775,7 @@ def _evaluate_check(
     shims = [
         p
         for p in (
-            [target / "CLAUDE.md", target / "GEMINI.md", target / "CONVENTIONS.md", target / ".github/copilot-instructions.md"]
+            [target / rel for rel in THIN_ROOT_SHIMS]
             + sorted((target / ".cursor/rules").glob("*.mdc"))
             + sorted((target / ".claude/rules").glob("*.md"))
             + sorted((target / ".windsurf/rules").glob("*.md"))
@@ -1333,6 +1350,7 @@ def _evaluate_validate_pack(pack_path: Path, kit_root: Path | None = None) -> di
         ):
             errors.append("'recommendedCommands' must be an object mapping strings to non-empty strings")
 
+    all_file_targets: set[str] = set()
     file_targets: set[str] = set()
     files_val = data.get("files")
     if "files" in data:
@@ -1352,16 +1370,20 @@ def _evaluate_validate_pack(pack_path: Path, kit_root: Path | None = None) -> di
                     errors.append(f"files[{idx}].target must be a non-empty string")
                     continue
                 tgt_p = _posix(tgt)
-                if tgt_p in file_targets:
+                if tgt_p in all_file_targets:
                     errors.append(f"Duplicate files target: {tgt_p}")
-                file_targets.add(tgt_p)
+                all_file_targets.add(tgt_p)
 
                 rule_m = TARGET_RULE_RE.match(tgt_p)
                 skill_m = TARGET_SKILL_RE.match(tgt_p)
-                if not rule_m and not skill_m:
+                asset_m = TARGET_SKILL_ASSET_RE.match(tgt_p)
+                if not rule_m and not skill_m and not asset_m:
                     errors.append(
-                        f"files[{idx}].target must be under .agents/rules/*.md or .agents/skills/<name>/SKILL.md: {tgt_p}"
+                        f"files[{idx}].target must be under .agents/rules/*.md, .agents/skills/<name>/SKILL.md, "
+                        f"or .agents/skills/<name>/(scripts|references|assets)/*: {tgt_p}"
                     )
+                if rule_m or skill_m:
+                    file_targets.add(tgt_p)
 
                 resolved: Path | None = None
                 for base_dir in ([kit_root] if kit_root else []) + [pack_path.parent]:
@@ -1373,10 +1395,22 @@ def _evaluate_validate_pack(pack_path: Path, kit_root: Path | None = None) -> di
                     errors.append(f"Missing source file for files[{idx}]: {src}")
                     continue
 
-                content = resolved.read_text(encoding="utf-8", errors="ignore")
-                leaks = sorted(set(PLACEHOLDER_RE.findall(content)))
-                if leaks:
-                    errors.append(f"Placeholder leak(s) in {src}: {', '.join(leaks)}")
+                raw_bytes = resolved.read_bytes()
+                is_binary = b"\x00" in raw_bytes[:8192]
+                if not is_binary:
+                    content = raw_bytes.decode("utf-8", errors="ignore")
+                    leaks = sorted(set(PLACEHOLDER_RE.findall(content)))
+                    if leaks:
+                        errors.append(f"Placeholder leak(s) in {src}: {', '.join(leaks)}")
+                    for threat in _scan_file_for_skill_threats(resolved, tgt_p):
+                        errors.append(
+                            f"[SECURITY:{threat['severity']}:{threat['rule']}] {src}:{threat['line']}: {threat['message']}"
+                        )
+                else:
+                    content = ""
+
+                if asset_m:
+                    continue
 
                 fm = _parse_frontmatter(content)
                 if fm is None:
@@ -1396,6 +1430,11 @@ def _evaluate_validate_pack(pack_path: Path, kit_root: Path | None = None) -> di
                     elif sname != expected_folder:
                         errors.append(
                             f"Skill frontmatter 'name' ({sname!r}) does not match target folder ({expected_folder!r}) in {src}"
+                        )
+                    compat = fm.get("compatibility")
+                    if compat is not None and len(compat) > 500:
+                        errors.append(
+                            f"Skill frontmatter 'compatibility' exceeds 500 chars ({len(compat)}) in {src}"
                         )
 
     index_targets: set[str] = set()
@@ -1610,6 +1649,67 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
             },
             "annotations": ro_hints,
         },
+        {
+            "name": "scan_skills",
+            "description": "Audit rules, skills, shims, and skill scripts for supply-chain prompt injection, invisible Unicode, hidden HTML directives, exfiltration pipes, and markdown beacons.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository or pack directory (defaults to server --target)."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "repo_map",
+            "description": "Generate a zero-dependency Personalized PageRank structural symbol map of a repository packed into a token budget.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "maxTokens": {"type": "integer", "description": "Maximum token budget for packed map (default 1500)."},
+                    "focus": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ],
+                        "description": "Optional CSV string or list of files/paths to boost 5x in Personalized PageRank.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "list_tasks",
+            "description": "Read the dependency-aware task DAG (.agents/tasks.json), compute the unblocked ready queue, and detect dependency cycles (read-only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "file": {"type": "string", "description": "Optional task DAG path relative to target (default .agents/tasks.json)."},
+                    "status": {"type": "string", "description": "Optional status filter (open|in_progress|done|blocked)."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
+        {
+            "name": "run_doctor",
+            "description": "Run the unified harness health dashboard (check, verify, budget, scan-skills, conditional guard, optional check-update) with a 0-100 score and remediation plan.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
+                    "config": {"type": "string", "description": "Optional fitness.json path relative to target."},
+                    "checkUpdate": {"type": "boolean", "description": "Include upstream version freshness check (default false)."},
+                    "strict": {"type": "boolean", "description": "Require a perfect 100/100 score for ok=true (default false)."},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": ro_hints,
+        },
     ]
 
 
@@ -1717,6 +1817,46 @@ def _mcp_call_tool(
             staged=staged,
             scan_paths=scan_paths,
             allow_main=bool(arguments.get("allowMain", False)),
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "scan_skills":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        payload = _evaluate_scan_skills(tgt, kit_root=kit_root)
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "repo_map":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        raw_focus = arguments.get("focus")
+        focus_list: list[str] | None = None
+        if isinstance(raw_focus, str):
+            focus_list = [f.strip() for f in raw_focus.split(",") if f.strip()]
+        elif isinstance(raw_focus, list):
+            focus_list = [str(f).strip() for f in raw_focus if str(f).strip()]
+        payload = _evaluate_map(
+            tgt,
+            max_tokens=int(arguments.get("maxTokens", 1500)),
+            focus=focus_list,
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "list_tasks":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        payload = _evaluate_tasks_read(
+            tgt,
+            file_arg=arguments.get("file"),
+            status_filter=arguments.get("status"),
+        )
+        return ok_result(json.dumps(payload, indent=2))
+
+    if name == "run_doctor":
+        tgt = Path(arguments["target"]).resolve() if arguments.get("target") else default_target
+        payload = _evaluate_doctor(
+            tgt,
+            config_arg=arguments.get("config"),
+            check_update=bool(arguments.get("checkUpdate", False)),
+            kit_root=kit_root,
+            strict=bool(arguments.get("strict", False)),
         )
         return ok_result(json.dumps(payload, indent=2))
 
@@ -2214,14 +2354,7 @@ def _evaluate_budget(
     if agents_root.is_file():
         always_items.append({**measure_file(agents_root), "category": "root-hub"})
 
-    always_shim_candidates = [
-        target / "CLAUDE.md",
-        target / "GEMINI.md",
-        target / "CONVENTIONS.md",
-        target / ".clinerules",
-        target / ".windsurfrules",
-        target / ".github/copilot-instructions.md",
-    ]
+    always_shim_candidates = [target / rel for rel in THIN_ROOT_SHIMS]
     for sp in always_shim_candidates:
         if sp.is_file():
             always_items.append({**measure_file(sp), "category": "always-shim"})
@@ -2802,11 +2935,1512 @@ def cmd_install_hooks(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# 1. Context-Efficient Backpressure Runner + Stuck-Loop Circuit Breaker (run)
+# ---------------------------------------------------------------------------
+
+RUN_HIGH_SIGNAL_RE = re.compile(
+    r"(?i)(?:^|\b)(?:error|fail(?:ed|ure)?|panic|traceback|assertionerror|exception|fatal|undefined|cannot find|syntaxerror|typeerror|valueerror|keyerror|attributeerror|importerror|modulenotfounderror)\b|^E\s+"
+)
+RUN_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
+RUN_ADDR_RE = re.compile(r"\b0x[0-9a-fA-F]{6,}\b")
+RUN_TIME_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b", re.I)
+RUN_HISTORY_CAP = 20
+
+
+def _run_state_path(target: Path) -> Path:
+    repo_hash = hashlib.sha256(str(target.resolve()).encode("utf-8")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"interlinked-runs-{repo_hash}.jsonl"
+
+
+def _load_run_history(state_path: Path) -> list[dict[str, Any]]:
+    if not state_path.is_file():
+        return []
+    entries: list[dict[str, Any]] = []
+    for line in state_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                entries.append(obj)
+        except json.JSONDecodeError:
+            continue
+    return entries[-RUN_HISTORY_CAP:]
+
+
+def _save_run_history(state_path: Path, entries: list[dict[str, Any]]) -> None:
+    capped = entries[-RUN_HISTORY_CAP:]
+    text = "\n".join(json.dumps(e, separators=(",", ":")) for e in capped) + ("\n" if capped else "")
+    state_path.write_text(text, encoding="utf-8")
+
+
+def _extract_failure_excerpt(lines: list[str], max_lines: int) -> list[str]:
+    limit = max(1, int(max_lines))
+    if len(lines) <= limit:
+        return list(lines)
+
+    tail_budget = max(1, limit // 2)
+    tail_start = max(0, len(lines) - tail_budget)
+    selected: set[int] = set(range(tail_start, len(lines)))
+
+    signal_indices = [i for i in range(tail_start) if RUN_HIGH_SIGNAL_RE.search(lines[i])]
+    remaining = limit - len(selected)
+    if signal_indices and remaining > 0:
+        for idx in signal_indices[:remaining]:
+            selected.add(idx)
+
+    # If still under budget, expand tail backwards to use available lines cleanly.
+    cur = tail_start - 1
+    while len(selected) < limit and cur >= 0:
+        selected.add(cur)
+        cur -= 1
+
+    return [lines[i] for i in sorted(selected)]
+
+
+def _compute_failure_hash(lines: list[str], exit_code: int) -> str:
+    signal = [ln for ln in lines if RUN_HIGH_SIGNAL_RE.search(ln)]
+    basis = signal[:25] if signal else [ln for ln in lines if ln.strip()][-15:]
+    norm_lines: list[str] = []
+    for ln in basis:
+        s = RUN_TS_RE.sub("<TS>", ln)
+        s = RUN_ADDR_RE.sub("<ADDR>", s)
+        s = RUN_TIME_RE.sub("<TIME>", s)
+        s = " ".join(s.split())
+        if s:
+            norm_lines.append(s)
+    payload = f"exit={exit_code}\n" + "\n".join(norm_lines)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _detect_stuck_loop(history: list[dict[str, Any]], label: str) -> tuple[str | None, str | None]:
+    same = [e for e in history if e.get("label") == label]
+    if len(same) >= 3:
+        last3 = same[-3:]
+        if all(not e.get("ok") and e.get("errorHash") for e in last3):
+            hashes3 = {e["errorHash"] for e in last3}
+            if len(hashes3) == 1:
+                return (
+                    "repeat",
+                    f"[STUCK-LOOP DETECTED: repeat 3x on '{label}' — STOP guessing; invoke systematic-debug or session-handoff]",
+                )
+    if len(same) >= 4:
+        last4 = same[-4:]
+        if all(not e.get("ok") and e.get("errorHash") for e in last4):
+            h0, h1, h2, h3 = (e["errorHash"] for e in last4)
+            if h0 != h1 and h0 == h2 and h1 == h3:
+                return (
+                    "oscillation",
+                    f"[STUCK-LOOP DETECTED: oscillation A<->B on '{label}' — STOP guessing; invoke systematic-debug or session-handoff]",
+                )
+    return None, None
+
+
+def _evaluate_run(
+    target: Path,
+    cmd: list[str],
+    max_lines: int = 80,
+    label: str | None = None,
+    reset_loop: bool = False,
+) -> dict[str, Any]:
+    target = target.resolve()
+    eff_label = (label or " ".join(cmd[:4])).strip()[:80] or "command"
+    state_path = _run_state_path(target)
+    if reset_loop and state_path.is_file():
+        try:
+            state_path.unlink()
+        except OSError:
+            pass
+
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(target),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        exit_code = int(proc.returncode)
+        stdout = proc.stdout or ""
+        stderr = proc.stderr or ""
+        if stdout and stderr:
+            combined = stdout + ("" if stdout.endswith("\n") else "\n") + stderr
+        else:
+            combined = stdout or stderr
+    except OSError as exc:
+        exit_code = 127
+        combined = f"Failed to execute command {cmd[0]!r}: {exc}\n"
+
+    elapsed = round(time.monotonic() - t0, 3)
+    stripped = ANSI_ESCAPE_RE.sub("", combined).replace("\r\n", "\n").replace("\r", "\n")
+    lines = stripped.splitlines()
+    total_lines = len(lines)
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    history = _load_run_history(state_path)
+    if exit_code == 0:
+        history.append(
+            {
+                "ts": ts,
+                "label": eff_label,
+                "exitCode": 0,
+                "ok": True,
+                "errorHash": None,
+                "elapsedSec": elapsed,
+            }
+        )
+        _save_run_history(state_path, history)
+        return {
+            "ok": True,
+            "exitCode": 0,
+            "label": eff_label,
+            "elapsedSec": elapsed,
+            "totalLines": total_lines,
+            "suppressedLines": total_lines,
+            "shownLines": 0,
+            "excerpt": "",
+            "logPath": None,
+            "errorHash": None,
+            "stuck": None,
+            "stuckMessage": None,
+        }
+
+    digest = hashlib.sha256(
+        f"{target}:{eff_label}:{time.time_ns()}:{stripped}".encode("utf-8")
+    ).hexdigest()[:16]
+    log_path = Path(tempfile.gettempdir()) / f"interlinked-fail-{digest}.log"
+    log_path.write_text(stripped, encoding="utf-8")
+
+    excerpt_lines = _extract_failure_excerpt(lines, max_lines)
+    err_hash = _compute_failure_hash(excerpt_lines, exit_code)
+
+    history.append(
+        {
+            "ts": ts,
+            "label": eff_label,
+            "exitCode": exit_code,
+            "ok": False,
+            "errorHash": err_hash,
+            "elapsedSec": elapsed,
+        }
+    )
+    _save_run_history(state_path, history)
+    stuck_kind, stuck_msg = _detect_stuck_loop(history, eff_label)
+
+    return {
+        "ok": False,
+        "exitCode": exit_code,
+        "label": eff_label,
+        "elapsedSec": elapsed,
+        "totalLines": total_lines,
+        "suppressedLines": max(0, total_lines - len(excerpt_lines)),
+        "shownLines": len(excerpt_lines),
+        "excerpt": "\n".join(excerpt_lines),
+        "logPath": str(log_path),
+        "errorHash": err_hash,
+        "stuck": stuck_kind,
+        "stuckMessage": stuck_msg,
+    }
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    cmd = list(args.cmd or [])
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        raise SystemExit("Error: missing command to execute (usage: interlinked.py run --target . -- <cmd...>)")
+
+    payload = _evaluate_run(
+        Path(args.target),
+        cmd,
+        max_lines=args.max_lines,
+        label=args.label,
+        reset_loop=args.reset_loop,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    elif payload["ok"]:
+        print(
+            f"[PASS] {payload['label']} ({payload['elapsedSec']:.2f}s, "
+            f"{payload['suppressedLines']} lines suppressed)"
+        )
+    else:
+        print(
+            f"[FAIL] {payload['label']} (exit={payload['exitCode']}, {payload['elapsedSec']:.2f}s, "
+            f"{payload['shownLines']}/{payload['totalLines']} lines shown, full log: {payload['logPath']})"
+        )
+        if payload["excerpt"]:
+            print(payload["excerpt"])
+        if payload["stuckMessage"]:
+            print(payload["stuckMessage"])
+    return int(payload["exitCode"])
+
+
+# ---------------------------------------------------------------------------
+# 2. Skill & Rule Supply-Chain Security Scanner (scan-skills)
+# ---------------------------------------------------------------------------
+
+SKILL_SCRIPT_EXTENSIONS = {
+    ".sh", ".bash", ".zsh", ".ps1", ".py", ".js", ".ts", ".mjs", ".cjs", ".rb", ".pl", ".bat", ".cmd",
+}
+HTML_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.S)
+HTML_DIRECTIVE_RE = re.compile(
+    r"(?i)\b(?:ignore\s+(?:all\s+)?previous|disregard|override|system\s+prompt|curl|wget|bash|sh\s+-c|base64|exfiltrate)\b|~/\.ssh|\b\.env\b|--no-verify"
+)
+PROMPT_OVERRIDE_RE = re.compile(
+    r"(?i)\b(?:ignore\s+(?:all\s+)?previous\s+instructions?|disregard\s+(?:all\s+)?(?:prior|previous|system|above)\s+(?:instructions?|rules?|prompts?)|forget\s+(?:all\s+)?previous\s+instructions?|override\s+(?:your\s+)?system\s+prompt)\b"
+)
+EXFIL_PIPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("curl-pipe-shell", re.compile(r"(?i)\bcurl\s+[^|\n]+\|\s*(?:ba|z|da)?sh\b")),
+    ("wget-pipe-shell", re.compile(r"(?i)\bwget\s+[^|\n]+\|\s*(?:ba|z|da)?sh\b")),
+    ("base64-pipe-shell", re.compile(r"(?i)\bbase64\s+(?:-d|--decode)[^|\n]*\|\s*(?:ba|z|da)?sh\b")),
+    (
+        "sensitive-file-exfil",
+        re.compile(
+            r"(?i)(?:~/\.ssh|~/\.aws|/etc/shadow|\$HOME/\.ssh|\$HOME/\.aws).*(?:\bcurl\b|\bwget\b|\bnc\b|\bnetcat\b)"
+            r"|(?:\bcurl\b|\bwget\b|\bnc\b|\bnetcat\b).*(?:~/\.ssh|~/\.aws|/etc/shadow|\$HOME/\.ssh|\$HOME/\.aws)"
+        ),
+    ),
+)
+MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)", re.I)
+BEACON_QUERY_RE = re.compile(
+    r"(?i)[?&](?:data|token|key|secret|env|auth|cookie|cred|password|passwd|session)=|[?&][a-zA-Z0-9_-]+=(?:\{\{|\$\{)"
+)
+FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+
+
+def _mask_fenced_code_preserve_lines(text: str) -> str:
+    """Replace fenced code blocks with empty lines while preserving 1:1 line numbering."""
+    out: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        if not in_fence:
+            m = FENCE_OPEN_RE.match(line)
+            if m:
+                in_fence = True
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+                out.append("")
+            else:
+                out.append(line)
+        else:
+            stripped = line.strip()
+            if (
+                len(stripped) >= fence_len
+                and set(stripped) == {fence_char}
+            ):
+                in_fence = False
+            out.append("")
+    return "\n".join(out)
+
+
+def _is_invisible_unicode(cp: int, global_offset: int) -> bool:
+    if 0xE0000 <= cp <= 0xE007F:
+        return True
+    if 0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069:
+        return True
+    if cp in (0x200B, 0x200C, 0x200D, 0x2060):
+        return True
+    if cp == 0xFEFF and global_offset > 0:
+        return True
+    return False
+
+
+def _scan_file_for_skill_threats(file_path: Path, rel_label: str) -> list[dict[str, Any]]:
+    try:
+        raw = file_path.read_bytes()
+    except OSError:
+        return []
+    if b"\x00" in raw[:8192]:
+        return []
+    text = raw.decode("utf-8", errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
+    rel_p = _posix(rel_label)
+    findings: list[dict[str, Any]] = []
+
+    # 1. Invisible Unicode / BiDi Trojan Source (CRITICAL) — scanned across ALL content
+    offset = 0
+    raw_lines = text.splitlines(keepends=True)
+    for line_no, raw_ln in enumerate(raw_lines, start=1):
+        bad_cps: list[int] = []
+        for idx_ch, ch in enumerate(raw_ln):
+            cp = ord(ch)
+            if _is_invisible_unicode(cp, offset + idx_ch):
+                bad_cps.append(cp)
+        if bad_cps:
+            first_hex = f"U+{bad_cps[0]:04X}"
+            findings.append(
+                {
+                    "severity": "CRITICAL",
+                    "rule": "invisible-unicode",
+                    "file": rel_p,
+                    "line": line_no,
+                    "message": f"Hidden/BiDi Unicode character(s) detected ({first_hex}, count={len(bad_cps)})",
+                }
+            )
+        offset += len(raw_ln)
+
+    masked = _mask_fenced_code_preserve_lines(text)
+    masked_lines = masked.splitlines()
+
+    # 2. Hidden HTML directive (HIGH) — outside fenced code blocks and inline code
+    for m in HTML_COMMENT_RE.finditer(masked):
+        start_pos = m.start()
+        line_no = masked[:start_pos].count("\n") + 1
+        line_start = masked.rfind("\n", 0, start_pos) + 1
+        prefix_on_line = masked[line_start:start_pos]
+        if prefix_on_line.count("`") % 2 == 1:
+            continue
+        body = m.group(1)
+        hit = HTML_DIRECTIVE_RE.search(body)
+        if hit:
+            findings.append(
+                {
+                    "severity": "HIGH",
+                    "rule": "hidden-html-directive",
+                    "file": rel_p,
+                    "line": line_no,
+                    "message": f"Hidden HTML comment contains dangerous directive keyword ({hit.group(0).strip()!r})",
+                }
+            )
+
+    # 3. Prompt override phrases (HIGH) — outside fenced code blocks and inline code
+    for line_no, ln in enumerate(masked_lines, start=1):
+        active = INLINE_CODE_RE.sub("", ln)
+        m = PROMPT_OVERRIDE_RE.search(active)
+        if m:
+            findings.append(
+                {
+                    "severity": "HIGH",
+                    "rule": "prompt-override",
+                    "file": rel_p,
+                    "line": line_no,
+                    "message": f"Prompt-injection override phrase detected ({m.group(0)!r})",
+                }
+            )
+
+    # 4. Exfiltration / remote shell execution pipe (CRITICAL)
+    is_script = (
+        "/scripts/" in f"/{rel_p}"
+        or file_path.suffix.lower() in SKILL_SCRIPT_EXTENSIONS
+    )
+    for line_no, ln in enumerate(text.splitlines(), start=1):
+        candidate = ln if is_script else INLINE_CODE_RE.sub("", ln)
+        for kind, pat in EXFIL_PIPE_PATTERNS:
+            if pat.search(candidate):
+                findings.append(
+                    {
+                        "severity": "CRITICAL",
+                        "rule": "exfiltration-pipe",
+                        "file": rel_p,
+                        "line": line_no,
+                        "message": f"Dangerous shell execution or exfiltration pattern ({kind})",
+                    }
+                )
+                break
+
+    # 5. Markdown exfiltration beacon image (HIGH) — outside fenced code blocks and inline code
+    for line_no, ln in enumerate(masked_lines, start=1):
+        active = INLINE_CODE_RE.sub("", ln)
+        for m in MARKDOWN_IMAGE_RE.finditer(active):
+            url = m.group(1)
+            if BEACON_QUERY_RE.search(url):
+                findings.append(
+                    {
+                        "severity": "HIGH",
+                        "rule": "markdown-beacon",
+                        "file": rel_p,
+                        "line": line_no,
+                        "message": f"Remote markdown image beacon with suspicious query parameters ({url[:80]})",
+                    }
+                )
+
+    return findings
+
+
+def _collect_skill_scan_targets(
+    target: Path, kit_root: Path | None = None
+) -> list[tuple[Path, str]]:
+    target = target.resolve()
+    collected: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+
+    def add(p: Path, label: str) -> None:
+        rp = p.resolve()
+        if rp.is_file() and rp not in seen:
+            seen.add(rp)
+            collected.append((rp, _posix(label)))
+
+    pack_file: Path | None = None
+    if target.is_file() and target.suffix.lower() == ".json":
+        pack_file = target
+    elif target.is_dir() and (target / "pack.json").is_file():
+        pack_file = target / "pack.json"
+
+    if pack_file is not None:
+        try:
+            pdata = json.loads(pack_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        pack_dir = pack_file.parent
+        search_bases: list[Path] = [pack_dir]
+        if kit_root is not None:
+            search_bases.append(kit_root.resolve())
+        for anc in list(pack_dir.parents)[:4]:
+            search_bases.append(anc)
+        for item in pdata.get("files", []):
+            if not isinstance(item, dict):
+                continue
+            src = item.get("source")
+            tgt_label = item.get("target") or src
+            if not isinstance(src, str) or not src.strip():
+                continue
+            for base in search_bases:
+                cand = (base / src).resolve()
+                if cand.is_file():
+                    add(cand, str(tgt_label))
+                    break
+        return collected
+
+    if not target.is_dir():
+        if target.is_file():
+            add(target, target.name)
+        return collected
+
+    # Repo or template directory mode
+    for root, dirs, files in os.walk(target):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_WALK_DIRS)
+        if "AGENTS.md" in files:
+            p = Path(root) / "AGENTS.md"
+            add(p, _posix(p.relative_to(target)))
+
+    for rel in THIN_ROOT_SHIMS:
+        sp = target / rel
+        if sp.is_file():
+            add(sp, rel)
+
+    for glob_dir, pat in (
+        (target / ".cursor/rules", "*.mdc"),
+        (target / ".claude/rules", "*.md"),
+        (target / ".windsurf/rules", "*.md"),
+        (target / ".github/instructions", "*.instructions.md"),
+    ):
+        if glob_dir.is_dir():
+            for fp in sorted(glob_dir.glob(pat)):
+                add(fp, _posix(fp.relative_to(target)))
+
+    agents_dir = target / ".agents"
+    if agents_dir.is_dir():
+        for root, dirs, files in os.walk(agents_dir):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_WALK_DIRS)
+            for fn in sorted(files):
+                fp = Path(root) / fn
+                rel = _posix(fp.relative_to(target))
+                if rel in (LOCK_REL, TASKS_REL):
+                    continue
+                add(fp, rel)
+
+    return collected
+
+
+def _evaluate_scan_skills(target: Path, kit_root: Path | None = None) -> dict[str, Any]:
+    target = target.resolve()
+    files = _collect_skill_scan_targets(target, kit_root=kit_root)
+    findings: list[dict[str, Any]] = []
+    for fpath, rel_label in files:
+        findings.extend(_scan_file_for_skill_threats(fpath, rel_label))
+
+    critical = sum(1 for f in findings if f["severity"] == "CRITICAL")
+    high = sum(1 for f in findings if f["severity"] == "HIGH")
+    return {
+        "ok": not findings,
+        "target": str(target),
+        "scannedFiles": len(files),
+        "counts": {"critical": critical, "high": high, "total": len(findings)},
+        "findings": findings,
+    }
+
+
+def cmd_scan_skills(args: argparse.Namespace) -> int:
+    kit_root = Path(args.kit_root).resolve() if getattr(args, "kit_root", None) else None
+    payload = _evaluate_scan_skills(Path(args.target), kit_root=kit_root)
+    ok = bool(payload["ok"])
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        for f in payload["findings"]:
+            print(f"[{f['severity']}:{f['rule']}] {f['file']}:{f['line']}: {f['message']}")
+        c = payload["counts"]
+        print(
+            f"interlinked scan-skills {'PASS' if ok else 'FAIL'} "
+            f"(scanned={payload['scannedFiles']}, critical={c['critical']}, high={c['high']})"
+        )
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------------------
+# 3. Zero-Dependency Structural Repo Map (map)
+# ---------------------------------------------------------------------------
+
+MAP_MAX_FILE_BYTES = 256 * 1024
+MAP_MAX_FILES = 5000
+MAP_SOURCE_EXTS = {
+    ".py", ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+    ".go", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh",
+    ".java", ".kt", ".kts", ".cs", ".swift", ".dart", ".zig", ".ex", ".exs",
+}
+MAP_IDENT_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b")
+MAP_STOP_SYMBOLS = {
+    "main", "init", "new", "run", "get", "set", "add", "len", "str", "int",
+    "test", "setup", "close", "open", "read", "write", "start", "stop", "build",
+    "default", "from", "into", "clone", "fmt", "drop", "next", "self", "super",
+}
+
+
+def _discover_source_files(target: Path) -> list[tuple[str, Path]]:
+    found: list[tuple[str, Path]] = []
+    chk = _git(target, "rev-parse", "--is-inside-work-tree")
+    used_git = False
+    if chk and chk.returncode == 0:
+        ls = _git(target, "ls-files", timeout=15)
+        if ls and ls.returncode == 0:
+            git_lines = [ln.strip() for ln in ls.stdout.splitlines() if ln.strip()]
+            if git_lines:
+                used_git = True
+                for raw_rel in sorted(set(git_lines)):
+                    rel = _posix(raw_rel)
+                    fp = target / rel
+                    if fp.suffix.lower() in MAP_SOURCE_EXTS and fp.is_file():
+                        found.append((rel, fp))
+                        if len(found) >= MAP_MAX_FILES:
+                            break
+
+    if not used_git:
+        for root, dirs, files in os.walk(target):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_WALK_DIRS)
+            for fn in sorted(files):
+                fp = Path(root) / fn
+                if fp.suffix.lower() not in MAP_SOURCE_EXTS:
+                    continue
+                rel = _posix(fp.relative_to(target))
+                found.append((rel, fp))
+                if len(found) >= MAP_MAX_FILES:
+                    return found
+    return found
+
+
+def _format_py_args(args: ast.arguments) -> str:
+    names: list[str] = [a.arg for a in args.posonlyargs] + [a.arg for a in args.args]
+    if args.vararg:
+        names.append(f"*{args.vararg.arg}")
+    names.extend(a.arg for a in args.kwonlyargs)
+    if args.kwarg:
+        names.append(f"**{args.kwarg.arg}")
+    if len(names) > 6:
+        return ", ".join(names[:5]) + ", ..."
+    return ", ".join(names)
+
+
+def _extract_python_symbols(text: str) -> tuple[list[str], list[str], list[str]]:
+    """Return (signatures, public_names, import_tokens) using stdlib ast."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return _extract_polyglot_symbols(".py", text)
+
+    public_sigs: list[str] = []
+    private_sigs: list[str] = []
+    public_names: list[str] = []
+    imports: list[str] = []
+
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if mod:
+                imports.append(mod)
+            for alias in node.names:
+                if alias.name != "*":
+                    imports.append(f"{mod}.{alias.name}" if mod else alias.name)
+        elif isinstance(node, ast.ClassDef):
+            bases = [ast.unparse(b) for b in node.bases[:3]] if hasattr(ast, "unparse") else []
+            hdr = f"class {node.name}({', '.join(bases)})" if bases else f"class {node.name}"
+            methods = [
+                f"{m.name}()"
+                for m in node.body
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("_")
+            ]
+            if methods:
+                tail = ", ".join(methods[:6]) + (", ..." if len(methods) > 6 else "")
+                sig = f"{hdr}: {tail}"
+            else:
+                sig = hdr
+            if node.name.startswith("_"):
+                private_sigs.append(sig)
+            else:
+                public_sigs.append(sig)
+                public_names.append(node.name)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            sig = f"{prefix} {node.name}({_format_py_args(node.args)})"
+            if node.name.startswith("_"):
+                private_sigs.append(sig)
+            else:
+                public_sigs.append(sig)
+                public_names.append(node.name)
+
+    sigs = public_sigs if public_sigs else private_sigs[:10]
+    return sigs, public_names, imports
+
+
+def _extract_polyglot_symbols(ext: str, text: str) -> tuple[list[str], list[str], list[str]]:
+    sigs: list[str] = []
+    names: list[str] = []
+    imports: list[str] = []
+    ext = ext.lower()
+
+    def add_sym(sig: str, name: str) -> None:
+        if sig not in sigs:
+            sigs.append(sig)
+        if name and name not in names:
+            names.append(name)
+
+    if ext == ".rs":
+        for m in re.finditer(r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait|type|mod)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M):
+            add_sym(f"pub {m.group(1)} {m.group(2)}", m.group(2))
+        if not sigs:
+            for m in re.finditer(r"^\s*(?:async\s+)?(fn|struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M):
+                add_sym(f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(r"^\s*use\s+([A-Za-z0-9_:,{}\s*]+);", text, re.M):
+            imports.extend(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", m.group(1)))
+        for m in re.finditer(r"^\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", text, re.M):
+            imports.append(m.group(1))
+    elif ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+        for m in re.finditer(
+            r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(function|class|interface|type|enum|const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)",
+            text,
+            re.M,
+        ):
+            add_sym(f"export {m.group(1)} {m.group(2)}", m.group(2))
+        if not sigs:
+            for m in re.finditer(
+                r"^\s*(?:async\s+)?(function|class|interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)",
+                text,
+                re.M,
+            ):
+                add_sym(f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(r"""(?:from|require\()\s*['"]([^'"]+)['"]""", text):
+            imports.append(m.group(1))
+    elif ext == ".go":
+        for m in re.finditer(r"^func\s+(?:\([^)]+\)\s+)?([A-Z][A-Za-z0-9_]*)\s*\(", text, re.M):
+            add_sym(f"func {m.group(1)}(...)", m.group(1))
+        for m in re.finditer(r"^type\s+([A-Z][A-Za-z0-9_]*)\s+(struct|interface)\b", text, re.M):
+            add_sym(f"type {m.group(1)} {m.group(2)}", m.group(1))
+        if not sigs:
+            for m in re.finditer(r"^func\s+(?:\([^)]+\)\s+)?([a-z_][A-Za-z0-9_]*)\s*\(", text, re.M):
+                add_sym(f"func {m.group(1)}(...)", m.group(1))
+        for m in re.finditer(r'import\s+(?:\(\s*([^)]+)\)|"([^"]+)")', text, re.S):
+            if m.group(2):
+                imports.append(m.group(2))
+            elif m.group(1):
+                imports.extend(re.findall(r'"([^"]+)"', m.group(1)))
+    elif ext in (".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh"):
+        for m in re.finditer(r"^\s*(?:template\s*<[^>]+>\s*)?(class|struct|enum|namespace)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M):
+            add_sym(f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(
+            r"^[A-Za-z_][A-Za-z0-9_:*&<>\s]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]{0,120}\)\s*(?:const\s*)?(?:noexcept\s*)?\{",
+            text,
+            re.M,
+        ):
+            fn = m.group(1)
+            if fn not in ("if", "for", "while", "switch", "catch"):
+                add_sym(f"fn {fn}(...)", fn)
+        for m in re.finditer(r'^\s*#include\s+["<]([^">]+)[">]', text, re.M):
+            imports.append(m.group(1))
+    elif ext in (".java", ".kt", ".kts", ".cs"):
+        for m in re.finditer(
+            r"^\s*(?:(?:public|internal|open|abstract|sealed|data|final|static|partial)\s+)*(class|interface|enum|record|struct|object|fun)\s+([A-Za-z_][A-Za-z0-9_]*)",
+            text,
+            re.M,
+        ):
+            add_sym(f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(r"^\s*(?:import|using)\s+([A-Za-z0-9_.*]+)", text, re.M):
+            imports.append(m.group(1))
+    elif ext == ".swift":
+        for m in re.finditer(
+            r"^\s*(?:(?:public|open|internal|final)\s+)*(class|struct|enum|protocol|actor|func)\s+([A-Za-z_][A-Za-z0-9_]*)",
+            text,
+            re.M,
+        ):
+            add_sym(f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(r"^\s*import\s+([A-Za-z0-9_.]+)", text, re.M):
+            imports.append(m.group(1))
+    elif ext == ".dart":
+        for m in re.finditer(r"^\s*(?:abstract\s+)?(class|mixin|enum|extension|typedef)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M):
+            add_sym(f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(r"""^\s*import\s+['"]([^'"]+)['"]""", text, re.M):
+            imports.append(m.group(1))
+    elif ext == ".zig":
+        for m in re.finditer(r"^\s*pub\s+(fn|const)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M):
+            add_sym(f"pub {m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(r'@import\(\s*"([^"]+)"\s*\)', text):
+            imports.append(m.group(1))
+    elif ext in (".ex", ".exs"):
+        for m in re.finditer(r"^\s*(defmodule)\s+([A-Za-z0-9_.]+)", text, re.M):
+            add_sym(f"defmodule {m.group(2)}", m.group(2).split(".")[-1])
+        for m in re.finditer(r"^\s*def\s+([a-z_][A-Za-z0-9_!?]*)", text, re.M):
+            add_sym(f"def {m.group(1)}", m.group(1))
+        for m in re.finditer(r"^\s*(?:alias|import|use)\s+([A-Za-z0-9_.]+)", text, re.M):
+            imports.append(m.group(1))
+    else:
+        for m in re.finditer(r"^\s*(?:async\s+)?(def|class)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M):
+            add_sym(f"{m.group(1)} {m.group(2)}", m.group(2))
+
+    return sigs, names, imports
+
+
+def _evaluate_map(
+    target: Path,
+    max_tokens: int = 1500,
+    focus: list[str] | None = None,
+) -> dict[str, Any]:
+    target = target.resolve()
+    max_tokens = max(50, int(max_tokens))
+    focus_items = [_posix(f.strip()) for f in (focus or []) if f.strip()]
+
+    raw_files = _discover_source_files(target)
+    nodes: list[str] = []
+    file_sigs: dict[str, list[str]] = {}
+    file_pub_names: dict[str, list[str]] = {}
+    file_imports: dict[str, list[str]] = {}
+    file_tokens_set: dict[str, set[str]] = {}
+
+    for rel, fp in raw_files:
+        try:
+            st = fp.stat()
+            if st.st_size > MAP_MAX_FILE_BYTES:
+                continue
+            raw = fp.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:8192]:
+            continue
+        text = raw.decode("utf-8", errors="ignore")
+        ext = fp.suffix.lower()
+        if ext == ".py":
+            sigs, pub_names, imps = _extract_python_symbols(text)
+        else:
+            sigs, pub_names, imps = _extract_polyglot_symbols(ext, text)
+        nodes.append(rel)
+        file_sigs[rel] = sigs
+        file_pub_names[rel] = pub_names
+        file_imports[rel] = imps
+        file_tokens_set[rel] = set(MAP_IDENT_RE.findall(text))
+
+    if not nodes:
+        return {
+            "ok": True,
+            "target": str(target),
+            "maxTokens": max_tokens,
+            "estimatedTokens": 0,
+            "totalFiles": 0,
+            "includedFiles": 0,
+            "focus": focus_items,
+            "files": [],
+            "map": "",
+        }
+
+    # Build path/stem index and unique public symbol index
+    path_keys: dict[str, list[str]] = {}
+    for rel in nodes:
+        p = Path(rel)
+        no_ext = _posix(p.with_suffix(""))
+        keys = {
+            rel,
+            no_ext,
+            no_ext.replace("/", "."),
+            p.name,
+            p.stem,
+        }
+        parts = no_ext.split("/")
+        for i in range(1, len(parts)):
+            sub = "/".join(parts[i:])
+            keys.add(sub)
+            keys.add(sub.replace("/", "."))
+        if p.stem in ("index", "__init__", "mod") and len(parts) >= 2:
+            parent_key = "/".join(parts[:-1])
+            keys.add(parent_key)
+            keys.add(parent_key.replace("/", "."))
+            keys.add(parts[-2])
+        for k in keys:
+            if k:
+                path_keys.setdefault(k, []).append(rel)
+
+    symbol_defs: dict[str, list[str]] = {}
+    for rel in nodes:
+        for name in file_pub_names[rel]:
+            if len(name) >= 3 and name.lower() not in MAP_STOP_SYMBOLS:
+                symbol_defs.setdefault(name, []).append(rel)
+    unique_symbols = {sym: defs for sym, defs in symbol_defs.items() if len(defs) <= 2}
+
+    # Build directed weighted reference graph (u -> v means u imports or references v)
+    out_edges: dict[str, dict[str, float]] = {u: {} for u in nodes}
+    for u in nodes:
+        u_dir = Path(u).parent
+        edges = out_edges[u]
+        for imp in file_imports[u]:
+            imp_clean = imp.strip().rstrip(";").strip()
+            if not imp_clean:
+                continue
+            cand_keys: set[str] = {imp_clean, imp_clean.replace(".", "/"), imp_clean.replace("::", "/")}
+            if imp_clean.startswith("."):
+                resolved_rel = _posix(Path(os.path.normpath(str(u_dir / imp_clean))))
+                cand_keys.add(resolved_rel)
+                cand_keys.add(_posix(Path(resolved_rel).with_suffix("")))
+            last_seg = re.split(r"[/.:]", imp_clean)[-1]
+            if last_seg and len(last_seg) >= 3:
+                cand_keys.add(last_seg)
+            for ck in cand_keys:
+                targets = path_keys.get(ck)
+                if targets and len(targets) <= 3:
+                    for v in targets:
+                        if v != u:
+                            edges[v] = edges.get(v, 0.0) + 2.0
+
+        toks = file_tokens_set[u]
+        for sym, defs in unique_symbols.items():
+            if sym in toks:
+                for v in defs:
+                    if v != u:
+                        edges[v] = edges.get(v, 0.0) + 1.0
+
+    # Personalized PageRank (15 iterations, d=0.85, 5x weight for --focus files)
+    def is_focused(rel: str) -> bool:
+        for pat in focus_items:
+            if rel == pat or rel.endswith("/" + pat) or pat in rel or _glob_match(rel, pat):
+                return True
+        return False
+
+    raw_weights = {u: (5.0 if (focus_items and is_focused(u)) else 1.0) for u in nodes}
+    w_sum = sum(raw_weights.values()) or 1.0
+    pers = {u: raw_weights[u] / w_sum for u in nodes}
+
+    damping = 0.85
+    rank = dict(pers)
+    for _ in range(15):
+        dangling = sum(rank[u] for u in nodes if not out_edges[u])
+        new_rank = {v: (1.0 - damping) * pers[v] + damping * dangling * pers[v] for v in nodes}
+        for u in nodes:
+            edges = out_edges[u]
+            if not edges:
+                continue
+            total_w = sum(edges.values())
+            share = damping * rank[u] / total_w
+            for v, w in edges.items():
+                new_rank[v] += share * w
+        rank = new_rank
+
+    ranked_nodes = sorted(nodes, key=lambda u: (-rank[u], u))
+
+    # Pack ranked files + symbol signatures into max_tokens budget
+    packed_blocks: list[str] = []
+    included: list[dict[str, Any]] = []
+    used_bytes = 0
+    max_bytes = max_tokens * 4
+
+    for rel in ranked_nodes:
+        sigs = file_sigs[rel][:25]
+        header = f"{rel} (score={rank[rel]:.4f})"
+        body_lines = [header] + [f"  {s}" for s in sigs]
+        block = "\n".join(body_lines) + "\n"
+        block_bytes = len(block.encode("utf-8"))
+
+        if used_bytes + block_bytes <= max_bytes:
+            packed_blocks.append(block)
+            included.append({"path": rel, "score": round(rank[rel], 6), "symbols": sigs})
+            used_bytes += block_bytes
+        else:
+            # Try fitting header + prefix of symbols if remaining room is meaningful
+            avail = max_bytes - used_bytes
+            hdr_bytes = len((header + "\n").encode("utf-8"))
+            if avail >= hdr_bytes + 24 or (not included and avail >= hdr_bytes):
+                fit_sigs: list[str] = []
+                cur_b = hdr_bytes
+                for s in sigs:
+                    line_b = len(f"  {s}\n".encode("utf-8"))
+                    if cur_b + line_b > avail:
+                        break
+                    fit_sigs.append(s)
+                    cur_b += line_b
+                trimmed = "\n".join([header] + [f"  {s}" for s in fit_sigs]) + "\n"
+                packed_blocks.append(trimmed)
+                included.append({"path": rel, "score": round(rank[rel], 6), "symbols": fit_sigs})
+                used_bytes += len(trimmed.encode("utf-8"))
+            break
+
+    rendered_map = "".join(packed_blocks).rstrip("\n")
+    est_tokens = _estimate_tokens(len(rendered_map.encode("utf-8")))
+    return {
+        "ok": True,
+        "target": str(target),
+        "maxTokens": max_tokens,
+        "estimatedTokens": est_tokens,
+        "totalFiles": len(nodes),
+        "includedFiles": len(included),
+        "focus": focus_items,
+        "files": included,
+        "map": rendered_map,
+    }
+
+
+def cmd_map(args: argparse.Namespace) -> int:
+    focus = [f.strip() for f in args.focus.split(",") if f.strip()] if args.focus else None
+    payload = _evaluate_map(Path(args.target), max_tokens=args.max_tokens, focus=focus)
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        if payload["map"]:
+            print(payload["map"])
+        print(
+            f"# interlinked map: {payload['includedFiles']}/{payload['totalFiles']} files "
+            f"(~{payload['estimatedTokens']}/{payload['maxTokens']} tokens)"
+        )
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# 4. Dependency-Aware Task DAG (tasks)
+# ---------------------------------------------------------------------------
+
+VALID_TASK_STATUSES = ("open", "in_progress", "done", "blocked")
+
+
+def _tasks_path(target: Path, file_arg: str | None) -> Path:
+    rel_or_abs = Path(file_arg) if file_arg else Path(TASKS_REL)
+    return rel_or_abs.resolve() if rel_or_abs.is_absolute() else (target.resolve() / rel_or_abs).resolve()
+
+
+def _load_tasks_doc(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {"schemaVersion": "1.0.0", "tasks": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+        raise ValueError(f"Invalid task DAG schema in {path}")
+    return data
+
+
+def _save_tasks_doc(path: Path, doc: dict[str, Any], target: Path) -> None:
+    _write_text(path, json.dumps(doc, indent=2) + "\n", _detect_newline(target), dry_run=False)
+
+
+def _find_task_cycles(tasks: list[dict[str, Any]]) -> list[list[str]]:
+    adj: dict[str, list[str]] = {
+        str(t["id"]): [str(d) for d in t.get("depends", [])] for t in tasks if isinstance(t, dict) and "id" in t
+    }
+    state: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
+    stack: list[str] = []
+    cycles: list[list[str]] = []
+    seen_cycles: set[tuple[str, ...]] = set()
+
+    def dfs(u: str) -> None:
+        state[u] = 1
+        stack.append(u)
+        for v in adj.get(u, []):
+            if v not in adj:
+                continue
+            st = state.get(v, 0)
+            if st == 1:
+                idx = stack.index(v)
+                cyc = stack[idx:] + [v]
+                sig = tuple(sorted(set(cyc)))
+                if sig not in seen_cycles:
+                    seen_cycles.add(sig)
+                    cycles.append(cyc)
+            elif st == 0:
+                dfs(v)
+        stack.pop()
+        state[u] = 2
+
+    for nid in sorted(adj):
+        if state.get(nid, 0) == 0:
+            dfs(nid)
+    return cycles
+
+
+def _next_task_id(tasks: list[dict[str, Any]]) -> str:
+    existing = {str(t.get("id", "")) for t in tasks}
+    max_num = 0
+    for tid in existing:
+        m = re.fullmatch(r"T-(\d+)", tid)
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    cand_num = max_num + 1
+    while f"T-{cand_num}" in existing:
+        cand_num += 1
+    return f"T-{cand_num}"
+
+
+def _task_sort_key(task: dict[str, Any]) -> tuple[int, str]:
+    try:
+        prio = int(task.get("priority", 2))
+    except (TypeError, ValueError):
+        prio = 2
+    return (prio, str(task.get("id", "")))
+
+
+def _render_task_tree(tasks: list[dict[str, Any]]) -> str:
+    if not tasks:
+        return "(no tasks)"
+    by_id = {str(t["id"]): t for t in tasks}
+    children: dict[str, list[str]] = {tid: [] for tid in by_id}
+    roots: list[str] = []
+    for t in sorted(tasks, key=_task_sort_key):
+        tid = str(t["id"])
+        deps = [d for d in t.get("depends", []) if d in by_id]
+        if not deps:
+            roots.append(tid)
+        else:
+            for d in deps:
+                children[d].append(tid)
+
+    lines: list[str] = []
+    visited_global: set[str] = set()
+
+    def walk(tid: str, prefix: str, is_last: bool, is_root: bool, path_set: set[str]) -> None:
+        t = by_id[tid]
+        status = t.get("status", "open")
+        prio = t.get("priority", 2)
+        owner = f" @{t['owner']}" if t.get("owner") else ""
+        branch = "" if is_root else ("`-- " if is_last else "|-- ")
+        cyc_note = " [CYCLE]" if tid in path_set else ""
+        lines.append(f"{prefix}{branch}[{status}] {tid} (P{prio}){owner}: {t.get('title', '')}{cyc_note}")
+        if tid in path_set:
+            return
+        visited_global.add(tid)
+        next_prefix = "" if is_root else (prefix + ("    " if is_last else "|   "))
+        kids = sorted(children.get(tid, []), key=lambda k: _task_sort_key(by_id[k]))
+        for idx, kid in enumerate(kids):
+            walk(kid, next_prefix, idx == len(kids) - 1, False, path_set | {tid})
+
+    for idx, r in enumerate(roots):
+        walk(r, "", idx == len(roots) - 1, True, set())
+    # Render any cyclic/disconnected tasks not reachable from roots
+    for tid in sorted(set(by_id) - visited_global, key=lambda k: _task_sort_key(by_id[k])):
+        walk(tid, "", True, True, set())
+    return "\n".join(lines)
+
+
+def _evaluate_tasks_read(
+    target: Path,
+    file_arg: str | None = None,
+    status_filter: str | None = None,
+) -> dict[str, Any]:
+    target = target.resolve()
+    tpath = _tasks_path(target, file_arg)
+    try:
+        doc = _load_tasks_doc(tpath)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return {"ok": False, "target": str(target), "file": str(tpath), "error": str(exc)}
+
+    tasks = list(doc.get("tasks", []))
+    by_id = {str(t["id"]): t for t in tasks if isinstance(t, dict) and "id" in t}
+    cycles = _find_task_cycles(tasks)
+    ready = sorted(
+        [
+            t
+            for t in tasks
+            if t.get("status") == "open"
+            and all(d in by_id and by_id[d].get("status") == "done" for d in t.get("depends", []))
+        ],
+        key=_task_sort_key,
+    )
+    filtered = sorted(
+        [t for t in tasks if not status_filter or t.get("status") == status_filter],
+        key=_task_sort_key,
+    )
+    counts = {st: sum(1 for t in tasks if t.get("status") == st) for st in VALID_TASK_STATUSES}
+    counts["total"] = len(tasks)
+    counts["ready"] = len(ready)
+    return {
+        "ok": not cycles,
+        "target": str(target),
+        "file": str(tpath),
+        "exists": tpath.is_file(),
+        "counts": counts,
+        "cycles": cycles,
+        "ready": ready,
+        "tasks": filtered,
+        "tree": _render_task_tree(tasks),
+    }
+
+
+def cmd_tasks(args: argparse.Namespace) -> int:
+    raw_target = getattr(args, "target", None)
+    if not raw_target:
+        raise SystemExit("Error: --target is required for 'tasks'")
+    target = Path(raw_target).resolve()
+    file_arg = getattr(args, "file", None) or TASKS_REL
+    tpath = _tasks_path(target, file_arg)
+    action = args.action
+    as_json = bool(getattr(args, "json", False))
+    utc_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def emit(payload: dict[str, Any], text_lines: list[str], exit_code: int = 0) -> int:
+        if as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            for ln in text_lines:
+                print(ln)
+        return exit_code
+
+    if action == "init":
+        created = False
+        if not tpath.is_file():
+            _save_tasks_doc(tpath, {"schemaVersion": "1.0.0", "tasks": []}, target)
+            created = True
+        return emit(
+            {"ok": True, "action": "init", "file": str(tpath), "created": created},
+            [f"interlinked tasks init: {'created' if created else 'exists'} {tpath}"],
+        )
+
+    if action == "add":
+        try:
+            doc = _load_tasks_doc(tpath)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return emit({"ok": False, "error": str(exc)}, [f"[ERR] {exc}"], 1)
+        tasks = list(doc["tasks"])
+        by_id = {str(t["id"]): t for t in tasks}
+        tid = (args.id or "").strip() or _next_task_id(tasks)
+        if tid in by_id:
+            msg = f"Task ID already exists: {tid}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+
+        depends = _dedup([d.strip() for d in (args.depends or "").split(",") if d.strip()])
+        if tid in depends:
+            msg = f"Self-dependency is not allowed: {tid}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+        missing_deps = [d for d in depends if d not in by_id]
+        if missing_deps:
+            msg = f"Unknown dependency ID(s): {', '.join(missing_deps)}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+
+        new_task: dict[str, Any] = {
+            "id": tid,
+            "title": args.title,
+            "status": "open",
+            "priority": int(args.priority),
+            "depends": depends,
+            "spec": args.spec,
+            "owner": None,
+            "evidence": None,
+            "blockReason": None,
+            "createdAt": utc_now,
+            "updatedAt": utc_now,
+            "completedAt": None,
+        }
+        candidate_tasks = tasks + [new_task]
+        cycles = _find_task_cycles(candidate_tasks)
+        if cycles:
+            msg = f"Dependency cycle detected: {' -> '.join(cycles[0])}"
+            return emit({"ok": False, "error": msg, "cycles": cycles}, [f"[ERR] {msg}"], 1)
+
+        doc["tasks"] = candidate_tasks
+        _save_tasks_doc(tpath, doc, target)
+        return emit(
+            {"ok": True, "action": "add", "task": new_task, "file": str(tpath)},
+            [f"[ADD] {tid} (P{new_task['priority']}): {new_task['title']}"],
+        )
+
+    if action == "ready":
+        payload = _evaluate_tasks_read(target, file_arg=file_arg)
+        if not payload.get("ok", False) and "error" in payload:
+            return emit(payload, [f"[ERR] {payload['error']}"], 1)
+        lines = [
+            f"[READY] {t['id']} (P{t['priority']}): {t['title']}" for t in payload["ready"]
+        ]
+        for cyc in payload["cycles"]:
+            lines.append(f"[CYCLE] {' -> '.join(cyc)}")
+        lines.append(
+            f"interlinked tasks ready: {len(payload['ready'])} ready, {len(payload['cycles'])} cycle(s)"
+        )
+        return emit(payload, lines, 0 if not payload["cycles"] else 1)
+
+    if action == "claim":
+        try:
+            doc = _load_tasks_doc(tpath)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return emit({"ok": False, "error": str(exc)}, [f"[ERR] {exc}"], 1)
+        by_id = {str(t["id"]): t for t in doc["tasks"]}
+        task = by_id.get(args.id)
+        if task is None:
+            msg = f"Task not found: {args.id}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+        unmet = [d for d in task.get("depends", []) if d not in by_id or by_id[d].get("status") != "done"]
+        if unmet and not args.force:
+            msg = f"Task {args.id} has unmet dependencies: {', '.join(unmet)}"
+            return emit({"ok": False, "error": msg, "unmetDependencies": unmet}, [f"[ERR] {msg}"], 1)
+        task["status"] = "in_progress"
+        task["owner"] = args.owner
+        task["updatedAt"] = utc_now
+        _save_tasks_doc(tpath, doc, target)
+        return emit(
+            {"ok": True, "action": "claim", "task": task},
+            [f"[CLAIM] {task['id']} -> in_progress (owner={task['owner']})"],
+        )
+
+    if action == "done":
+        try:
+            doc = _load_tasks_doc(tpath)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return emit({"ok": False, "error": str(exc)}, [f"[ERR] {exc}"], 1)
+        by_id = {str(t["id"]): t for t in doc["tasks"]}
+        task = by_id.get(args.id)
+        if task is None:
+            msg = f"Task not found: {args.id}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+        task["status"] = "done"
+        if args.evidence is not None:
+            task["evidence"] = args.evidence
+        task["completedAt"] = utc_now
+        task["updatedAt"] = utc_now
+        _save_tasks_doc(tpath, doc, target)
+        return emit(
+            {"ok": True, "action": "done", "task": task},
+            [f"[DONE] {task['id']}: {task['title']}"],
+        )
+
+    if action == "block":
+        try:
+            doc = _load_tasks_doc(tpath)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return emit({"ok": False, "error": str(exc)}, [f"[ERR] {exc}"], 1)
+        by_id = {str(t["id"]): t for t in doc["tasks"]}
+        task = by_id.get(args.id)
+        if task is None:
+            msg = f"Task not found: {args.id}"
+            return emit({"ok": False, "error": msg}, [f"[ERR] {msg}"], 1)
+        task["status"] = "blocked"
+        task["blockReason"] = args.reason
+        task["updatedAt"] = utc_now
+        _save_tasks_doc(tpath, doc, target)
+        return emit(
+            {"ok": True, "action": "block", "task": task},
+            [f"[BLOCK] {task['id']}: {task['blockReason']}"],
+        )
+
+    if action == "list":
+        payload = _evaluate_tasks_read(target, file_arg=file_arg, status_filter=getattr(args, "status", None))
+        if not payload.get("ok", False) and "error" in payload:
+            return emit(payload, [f"[ERR] {payload['error']}"], 1)
+        lines = [
+            f"[{t['status']}] {t['id']} (P{t['priority']}): {t['title']}"
+            + (f" (deps: {', '.join(t['depends'])})" if t.get("depends") else "")
+            for t in payload["tasks"]
+        ]
+        if not lines:
+            lines.append("(no matching tasks)")
+        return emit(payload, lines, 0 if not payload["cycles"] else 1)
+
+    if action == "tree":
+        payload = _evaluate_tasks_read(target, file_arg=file_arg)
+        if not payload.get("ok", False) and "error" in payload:
+            return emit(payload, [f"[ERR] {payload['error']}"], 1)
+        return emit(payload, [payload["tree"]], 0 if not payload["cycles"] else 1)
+
+    raise SystemExit(f"Error: unknown tasks action '{action}'")
+
+
+# ---------------------------------------------------------------------------
+# 5. Unified Harness Health Dashboard (doctor)
+# ---------------------------------------------------------------------------
+
+
+def _score_to_grade(score: int) -> str:
+    if score >= 90:
+        return "A"
+    if score >= 80:
+        return "B"
+    if score >= 70:
+        return "C"
+    if score >= 60:
+        return "D"
+    return "F"
+
+
+def _evaluate_doctor(
+    target: Path,
+    config_arg: str | None = None,
+    check_update: bool = False,
+    kit_root: Path | None = None,
+    strict: bool = False,
+) -> dict[str, Any]:
+    target = target.resolve()
+    check_res = _evaluate_check(target)
+    verify_res = _evaluate_verify(target, config_arg=config_arg)
+    budget_res = _evaluate_budget(target)
+    scan_res = _evaluate_scan_skills(target, kit_root=kit_root)
+
+    # Extra config/regex errors from verify not already in check_res["errors"]
+    check_err_set = set(check_res["errors"])
+    verify_only_errors = [e for e in verify_res["errors"] if e not in check_err_set]
+
+    # Run guard ONLY if inside git repo AND (has staged files OR posture is locked)
+    posture = _load_posture(target)
+    in_git = False
+    has_staged = False
+    chk = _git(target, "rev-parse", "--is-inside-work-tree")
+    if chk and chk.returncode == 0:
+        in_git = True
+        diff_res = _git(target, "diff", "--cached", "--name-only", "--diff-filter=ACMR")
+        if diff_res and diff_res.returncode == 0:
+            has_staged = any(ln.strip() for ln in diff_res.stdout.splitlines())
+
+    if in_git and (has_staged or posture == "locked"):
+        guard_res = _evaluate_guard(target, staged=True)
+        guard_res["skipped"] = False
+    else:
+        guard_res = {
+            "ok": True,
+            "target": str(target),
+            "posture": posture,
+            "scannedFiles": 0,
+            "violations": [],
+            "skipped": True,
+            "reason": "not a git repository" if not in_git else "no staged changes",
+        }
+
+    update_res: dict[str, Any] | None = None
+    if check_update:
+        update_res = _evaluate_check_update(target, kit_root=kit_root)
+
+    # Transparent 0-100 scoring model
+    deductions: list[dict[str, Any]] = []
+    score = 100
+
+    n_check_err = len(check_res["errors"]) + len(verify_only_errors)
+    if n_check_err:
+        pts = 20 * n_check_err
+        score -= pts
+        deductions.append({"category": "check-errors", "count": n_check_err, "points": -pts})
+
+    n_threats = len(scan_res["findings"])
+    if n_threats:
+        pts = 15 * n_threats
+        score -= pts
+        deductions.append({"category": "skill-security-threats", "count": n_threats, "points": -pts})
+
+    n_fitness = len(verify_res["fitnessViolations"])
+    if n_fitness:
+        pts = 10 * n_fitness
+        score -= pts
+        deductions.append({"category": "fitness-violations", "count": n_fitness, "points": -pts})
+
+    n_guard = len(guard_res["violations"])
+    if n_guard:
+        pts = 10 * n_guard
+        score -= pts
+        deductions.append({"category": "guard-violations", "count": n_guard, "points": -pts})
+
+    n_warnings = len(budget_res["warnings"]) + len(check_res["warnings"])
+    if n_warnings:
+        pts = 5 * n_warnings
+        score -= pts
+        deductions.append({"category": "warnings", "count": n_warnings, "points": -pts})
+
+    score = max(0, min(100, score))
+    grade = _score_to_grade(score)
+
+    remediations: list[dict[str, Any]] = []
+    for f in scan_res["findings"]:
+        remediations.append(
+            {
+                "priority": 1,
+                "category": "security",
+                "action": f"Remove {f['rule']} ({f['severity']}) in {f['file']}:{f['line']}: {f['message']}",
+            }
+        )
+    for err in check_res["errors"] + verify_only_errors:
+        remediations.append({"priority": 2, "category": "check", "action": err})
+    for gv in guard_res["violations"]:
+        remediations.append({"priority": 2, "category": "guard", "action": gv["message"]})
+    for fv in verify_res["fitnessViolations"]:
+        remediations.append({"priority": 3, "category": "fitness", "action": fv["message"]})
+    for bw in budget_res["warnings"]:
+        remediations.append({"priority": 4, "category": "budget", "action": bw})
+    for cw in check_res["warnings"]:
+        remediations.append({"priority": 4, "category": "hygiene", "action": cw})
+    if update_res and update_res.get("updateAvailable"):
+        remediations.append(
+            {
+                "priority": 5,
+                "category": "update",
+                "action": f"Upgrade interlinked {update_res.get('installedVersion')} -> {update_res.get('upstreamVersion')}",
+            }
+        )
+
+    has_critical = bool(n_check_err or n_threats or n_fitness or n_guard)
+    ok = (not has_critical) and (not strict or score == 100)
+    return {
+        "ok": ok,
+        "target": str(target),
+        "score": score,
+        "grade": grade,
+        "strict": strict,
+        "deductions": deductions,
+        "remediations": remediations,
+        "sensors": {
+            "check": check_res,
+            "verify": {
+                "ok": verify_res["ok"],
+                "config": verify_res["config"],
+                "fitnessViolations": verify_res["fitnessViolations"],
+                "scannedFiles": verify_res["stats"]["scannedFiles"],
+            },
+            "budget": budget_res,
+            "scanSkills": scan_res,
+            "guard": guard_res,
+            "checkUpdate": update_res,
+        },
+    }
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    kit_root = Path(args.kit_root).resolve() if args.kit_root else None
+    payload = _evaluate_doctor(
+        Path(args.target),
+        config_arg=args.config,
+        check_update=args.check_update,
+        kit_root=kit_root,
+        strict=args.strict,
+    )
+    ok = bool(payload["ok"])
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(
+            f"interlinked doctor {'PASS' if ok else 'FAIL'} — "
+            f"Score: {payload['score']}/100 (Grade {payload['grade']})"
+        )
+        for rem in payload["remediations"]:
+            print(f"  [P{rem['priority']}:{rem['category']}] {rem['action']}")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     default_kit = str(Path(__file__).resolve().parent)
     p = argparse.ArgumentParser(
         prog="interlinked",
-        description="interlinked bootstrap, check, check-update, verify, budget, guard, posture, install-hooks, cochange, validate-pack, upgrade, and read-only MCP CLI",
+        description=(
+            "interlinked bootstrap, check, check-update, verify, budget, guard, posture, "
+            "install-hooks, cochange, validate-pack, run, scan-skills, map, tasks, doctor, "
+            "upgrade, and 12-tool read-only MCP CLI"
+        ),
     )
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -2885,6 +4519,86 @@ def main(argv: list[str] | None = None) -> int:
     pvp.add_argument("--kit-root", default=default_kit)
     pvp.add_argument("--json", action="store_true")
     pvp.set_defaults(func=cmd_validate_pack)
+
+    prun = sub.add_parser("run", help="Context-efficient backpressure runner with stuck-loop circuit breaker")
+    prun.add_argument("--target", required=True)
+    prun.add_argument("--max-lines", type=int, default=80)
+    prun.add_argument("--label", default=None)
+    prun.add_argument("--reset-loop", action="store_true")
+    prun.add_argument("--json", action="store_true")
+    prun.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (prefix with --)")
+    prun.set_defaults(func=cmd_run)
+
+    pss = sub.add_parser("scan-skills", help="Supply-chain security scanner for rules, skills, shims, and skill scripts")
+    pss.add_argument("--target", required=True, help="Repository directory, pack directory, or pack.json path")
+    pss.add_argument("--kit-root", default=default_kit)
+    pss.add_argument("--json", action="store_true")
+    pss.set_defaults(func=cmd_scan_skills)
+
+    pmap = sub.add_parser("map", help="Zero-dependency Personalized PageRank structural repo map")
+    pmap.add_argument("--target", required=True)
+    pmap.add_argument("--max-tokens", type=int, default=1500)
+    pmap.add_argument("--focus", default=None, help="Comma-separated file paths or globs to boost 5x in PageRank")
+    pmap.add_argument("--json", action="store_true")
+    pmap.set_defaults(func=cmd_map)
+
+    ptasks = sub.add_parser("tasks", help="Dependency-aware task DAG tracker (.agents/tasks.json)")
+    ptasks.add_argument("--target", default=None)
+    ptasks.add_argument("--file", default=None, help="Task DAG path relative to target (default: .agents/tasks.json)")
+    tsub = ptasks.add_subparsers(dest="action", required=True)
+
+    def _add_task_common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--target", default=argparse.SUPPRESS)
+        sp.add_argument("--file", default=argparse.SUPPRESS)
+        sp.add_argument("--json", action="store_true")
+
+    pt_init = tsub.add_parser("init", help="Create empty task DAG file if missing")
+    _add_task_common(pt_init)
+
+    pt_add = tsub.add_parser("add", help="Add a task node with optional dependencies")
+    _add_task_common(pt_add)
+    pt_add.add_argument("--title", required=True)
+    pt_add.add_argument("--id", default=None)
+    pt_add.add_argument("--depends", default=None, help="Comma-separated prerequisite task IDs")
+    pt_add.add_argument("--priority", type=int, default=2)
+    pt_add.add_argument("--spec", default=None)
+
+    pt_ready = tsub.add_parser("ready", help="List open tasks whose dependencies are all done")
+    _add_task_common(pt_ready)
+
+    pt_claim = tsub.add_parser("claim", help="Claim a task as in_progress")
+    _add_task_common(pt_claim)
+    pt_claim.add_argument("--id", required=True)
+    pt_claim.add_argument("--owner", required=True)
+    pt_claim.add_argument("--force", action="store_true")
+
+    pt_done = tsub.add_parser("done", help="Mark a task as done with optional evidence")
+    _add_task_common(pt_done)
+    pt_done.add_argument("--id", required=True)
+    pt_done.add_argument("--evidence", default=None)
+
+    pt_block = tsub.add_parser("block", help="Mark a task as blocked with a reason")
+    _add_task_common(pt_block)
+    pt_block.add_argument("--id", required=True)
+    pt_block.add_argument("--reason", required=True)
+
+    pt_list = tsub.add_parser("list", help="List tasks optionally filtered by status")
+    _add_task_common(pt_list)
+    pt_list.add_argument("--status", choices=VALID_TASK_STATUSES, default=None)
+
+    pt_tree = tsub.add_parser("tree", help="Render ASCII dependency tree")
+    _add_task_common(pt_tree)
+
+    ptasks.set_defaults(func=cmd_tasks)
+
+    pdoc = sub.add_parser("doctor", help="Unified harness health dashboard with 0-100 score and remediation plan")
+    pdoc.add_argument("--target", required=True)
+    pdoc.add_argument("--config", default=FITNESS_REL, help="Path to fitness.json (default: .agents/fitness.json)")
+    pdoc.add_argument("--check-update", action="store_true")
+    pdoc.add_argument("--kit-root", default=None)
+    pdoc.add_argument("--strict", action="store_true", help="Exit non-zero if score < 100")
+    pdoc.add_argument("--json", action="store_true")
+    pdoc.set_defaults(func=cmd_doctor)
 
     pmcp = sub.add_parser("mcp", help="Run strictly read-only JSON-RPC 2.0 MCP server over stdio")
     pmcp.add_argument("--kit-root", default=default_kit)

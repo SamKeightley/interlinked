@@ -12,8 +12,9 @@ Build an accurate mental model quickly—especially on large codebases—without
 
 ## Steps
 
-1. **Check active handoff & defensive security posture first:**
+1. **Check active handoff, task queue & defensive security posture first:**
    - If `.agents/handoff.md` exists, read it immediately to pick up verified facts, ruled-out hypotheses, and the exact next command.
+   - If `.agents/tasks.json` exists, run `interlinked.py tasks ready --target .` to inspect the exact unblocked task queue before picking work.
    - If `.agents/interlinked.lock.json` exists, note its `posture` field (`standard`, `raised`, or `locked`):
      - **`standard`:** Normal `AGENTS.md` Boundaries apply.
      - **`raised`:** High-assurance mode—ask before adding dependencies, modifying auth/crypto/build/CI/persistence boundaries, or making external network calls; require a fresh-context Verifier on Tier 2+.
@@ -25,7 +26,7 @@ Build an accurate mental model quickly—especially on large codebases—without
    - Scan filenames in `docs/decisions/` only if relevant to your task.
 3. **Prefer structural navigation over blind grep:**
    - Read the primary workspace/package manifest (`Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `pyproject.toml`, `go.mod`, `CMakeLists.txt`).
-   - Use structural queries first when tracing symbols or dependencies: LSP (`go-to-definition`, `find-references`, call hierarchy), workspace graph commands (`cargo tree`, `nx graph`, `go list -deps`), or local AST/code-graph MCP tools if installed. Fall back to targeted `ripgrep` only when structural tools aren't available.
+   - Use structural queries first when tracing symbols or dependencies: LSP (`go-to-definition`, `find-references`, call hierarchy), workspace graph commands (`cargo tree`, `nx graph`, `go list -deps`), or local AST/code-graph MCP tools if installed. When LSP or code-graph MCP tools are unavailable, run `interlinked.py map --target . --max-tokens 1500` for a fast zero-dependency PageRank structural symbol map, falling back to targeted `ripgrep` only for literal lookups.
    - Skip generated, vendored, and build-artifact directories (respect `.gitignore` / `.cursorignore`). Prefer `git ls-files` or depth-1 directory listings before recursing *(in Windows PowerShell 5.1, `Get-ChildItem -Recurse -Exclude` does not prune excluded directories)*.
 4. **Check recent git momentum:**
    - Run `git status --short` and `git log -n 10 --oneline` to see active work and conventions.

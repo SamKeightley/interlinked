@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "13.2.0",
+  "version": "14.0.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
-  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: deterministic interlinked.py engine (apply, check, check-update, verify, budget, guard, posture, install-hooks, upgrade Mode 3, --stealth Mode 4, declarative .agents/fitness.json, temporal cochange radar, validate-pack, extends org overlays, and 8-tool read-only MCP stdio server), 29 core items, 7 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, Ring 2 pack.schema.json, and empirical evals/ benchmark harness.",
+  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: deterministic interlinked.py engine (apply, check, check-update, verify, budget, guard, posture, install-hooks, run backpressure + stuck-loop breaker, scan-skills supply-chain scanner, PageRank repo map, dependency-aware tasks DAG, doctor 0-100 health dashboard, upgrade Mode 3, --stealth Mode 4, declarative .agents/fitness.json, temporal cochange radar, agentskills.io validate-pack, extends org overlays, and 12-tool read-only MCP stdio server), 30 core items, 10 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, Ring 2 pack.schema.json, and empirical evals/ benchmark harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "upstreamRepo": "https://github.com/SamKeightley/interlinked",
   "upstreamManifestUrl": "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json",
@@ -181,6 +181,13 @@
       "purpose": "Log concise Architecture Decision Records (ADRs) under docs/decisions/."
     },
     {
+      "id": "skill-garbage-collect",
+      "source": "templates/core/.agents/skills/garbage-collect/SKILL.md",
+      "target": ".agents/skills/garbage-collect/SKILL.md",
+      "required": true,
+      "purpose": "Run bounded periodic entropy sweeps (doctor health score, expired retire-when tags, stale assurance ledger SHAs, dead links/exports) and open small cleanup Draft PRs."
+    },
+    {
       "id": "doc-architecture",
       "source": "templates/core/docs/architecture.md",
       "target": "docs/architecture.md",
@@ -270,6 +277,27 @@
       "source": "templates/shims/CONVENTIONS.md",
       "target": "CONVENTIONS.md",
       "notes": "Thin 5-line pointer directing Aider (--read CONVENTIONS.md) to AGENTS.md and .agents/."
+    },
+    {
+      "id": "roo",
+      "agent": "Roo Code",
+      "source": "templates/shims/.roorules",
+      "target": ".roorules",
+      "notes": "Thin 5-line pointer directing Roo Code to AGENTS.md and .agents/."
+    },
+    {
+      "id": "continue",
+      "agent": "Continue",
+      "source": "templates/shims/.continuerules",
+      "target": ".continuerules",
+      "notes": "Thin 5-line pointer directing Continue to AGENTS.md and .agents/."
+    },
+    {
+      "id": "junie",
+      "agent": "JetBrains Junie",
+      "source": "templates/shims/.junie/guidelines.md",
+      "target": ".junie/guidelines.md",
+      "notes": "Thin 5-line pointer directing JetBrains Junie to AGENTS.md and .agents/."
     }
   ],
   "packs": [

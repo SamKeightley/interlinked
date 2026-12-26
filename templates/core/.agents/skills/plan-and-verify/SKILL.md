@@ -29,9 +29,10 @@ Execute non-trivial changes reliably on both small and large codebases without o
 4. **Run verification progression:**
    - Iterate with **Single Test**, then run **Affected / Package Test** (on monorepos/workspaces), then the full applicable check suite (tests, lint, typecheck, build) after final edits.
    - If two hypotheses fail on a stubborn error, stop guessing and switch to `systematic-debug`.
-5. **Fresh-context Builder / Verifier check:**
-   - Inspect `git diff` and `git diff --stat` for stray debug logs, unintended edits, missing edge cases, or unjustified LOC/complexity growth.
-   - For high-blast-radius Tier 2/3 changes, delegate a read-only verification pass to a **fresh-context verifier subagent** (given only `git diff`, `AGENTS.md`, and acceptance criteria) to eliminate builder confirmation bias.
+5. **Fresh-context Builder / Verifier review (Two Mandatory Stages):**
+   - For high-blast-radius Tier 2/3 changes, delegate a read-only review to a **fresh-context verifier subagent** (given only `git diff`, `AGENTS.md`, and the spec/acceptance criteria) to eliminate builder confirmation bias. Execute both stages strictly in order:
+     - **Stage 1 — Spec Compliance (Binary `PASS` / `FAIL`):** Verify every requirement, acceptance criterion, and edge case against the spec/prompt with zero assumptions. If *any* requirement is missing, partial, or silently altered, **STOP and return to Builder**—do not proceed to Stage 2.
+     - **Stage 2 — Engineering, Security & Architecture Quality:** Only after Stage 1 passes, inspect `git diff` and `git diff --stat` to audit modularity, security boundaries, test oracle strength, stray debug logs, unintended edits, and LOC/complexity cleanliness.
    - If you hit a non-obvious trap or made a Tier 3 choice, invoke `compound-and-prune` or `record-decision`.
 6. **Report with evidence:**
    - Summarize changes, blast radius checked, exact commands run with pass/fail status, and any open risks.

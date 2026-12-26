@@ -34,6 +34,16 @@ Runs identically whether **1 agent executes sequentially across stages** OR **N 
 5. **Deterministic Gate & Compound:**
    - Run the full deterministic suite + `sync-docs` + `compound-and-prune` before opening a Draft PR. Keep foundational setup/bootstrap commits cleanly separated from subsequent feature or remediation branches.
 
+## Fresh-Context Iterative Loop (Beads + Ralph Pattern)
+
+For multi-task or long-horizon work, prevent context rot by executing one atomic DAG node per clean context window—scale-invariant across **1 looping agent** or **N parallel worktree agents**:
+
+1. **Query Unblocked Work:** Run `interlinked.py tasks ready --target .` to list tasks in `.agents/tasks.json` whose dependencies are satisfied.
+2. **Claim 1 Atomic Task in a Fresh Session:** Start a clean session (or isolated worktree) scoped strictly to that single task's owned files and acceptance criteria.
+3. **Implement & Verify Under Backpressure:** Implement the slice and run deterministic checks via `interlinked.py run -- <cmd>` (Silent Pass / Loud Fail + stuck-loop guard).
+4. **Atomic Commit & Record Evidence:** Land one focused commit, then close the node with `interlinked.py tasks done <id> --evidence "<commands & observed pass summary>"`.
+5. **Repeat:** Discard the spent context window and loop from Step 1 until no ready tasks remain.
+
 ## Frontier Patterns (Use on High-Assurance & Critical Subsystems)
 
 - **Clean-Room Blind Test vs. Implementation:** One pass/agent authors the spec + adversarial attack tests *without seeing the implementation*; a separate pass/agent implements strictly from the spec *without reading internal test assertions* (receiving only pass/fail output). Eliminates tautological AI test fraud.
