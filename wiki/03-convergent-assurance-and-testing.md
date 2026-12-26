@@ -55,7 +55,7 @@ flowchart LR
 
 ### 5 Frontier Patterns for Critical Subsystems
 - **Clean-Room Blind Test vs. Implementation:** One pass writes spec + attack tests *without seeing the implementation*; another implements *without seeing internal test assertions* (only pass/fail output)—eliminating tautological AI tests.
-- **Clean-Room Chinese-Wall Specifier / Builder Split:** A Specifier observes black-box behavior and writes a pure behavioral specification (copying zero code or wording); an isolated Builder implements strictly from that spec without reading reference or copyleft code.
+- **Clean-Room Specifier / Builder Split:** A Specifier may study reference or copyleft (`GPL`/`LGPL`/`AGPL`) code and black-box behavior to understand the underlying algorithms, then writes a pure behavioral specification (copying zero code or verbatim wording); an isolated Builder authors an independent implementation from that spec—never copying, pasting, or writing reference code verbatim.
 - **Differential Reference Oracle:** Implement critical math, crypto, codecs, or consensus as both a tiny obvious reference model and a fast production engine, then fuzz 100k+ inputs proving bit-exact equivalence.
 - **Mutation-Guided Convergence:** Feed *only* surviving mutants to an isolated test-hardening pass (forbidding production edits) until `0` real survivors remain.
 - **Seeded DST / Chaos Loop:** Feed exact failing simulation seeds + minimal event traces to an agent for deterministic 1-shot fixes of race and partition bugs.
