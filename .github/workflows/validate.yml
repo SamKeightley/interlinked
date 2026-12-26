@@ -20,6 +20,48 @@ jobs:
           python3 - <<'PY'
           import json, pathlib, re, sys
 
+          def parse_frontmatter(text: str):
+              lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+              if len(lines) < 3 or lines[0].strip() != "---":
+                  return None
+              end_idx = -1
+              for i in range(1, len(lines)):
+                  if lines[i].strip() == "---":
+                      end_idx = i
+                      break
+              if end_idx == -1:
+                  return None
+              data = {}
+              i = 1
+              while i < end_idx:
+                  ln = lines[i]
+                  if not ln.strip() or ln.lstrip().startswith("#"):
+                      i += 1
+                      continue
+                  m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$", ln)
+                  if not m:
+                      return None
+                  key, raw_val = m.group(1), m.group(2).strip()
+                  if raw_val in ("", ">", ">-", "|", "|-"):
+                      block = []
+                      i += 1
+                      while i < end_idx:
+                          nxt = lines[i]
+                          if nxt.startswith((" ", "\t")):
+                              block.append(nxt.strip())
+                              i += 1
+                          elif not nxt.strip():
+                              i += 1
+                          else:
+                              break
+                      data[key] = " ".join(" ".join(block).split())
+                  else:
+                      if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ("'", '"'):
+                          raw_val = raw_val[1:-1]
+                      data[key] = " ".join(raw_val.split())
+                      i += 1
+              return data
+
           root = pathlib.Path(".")
           manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
           example_pack = json.loads((root / "templates/stacks/_example-pack/pack.json").read_text(encoding="utf-8"))
@@ -55,6 +97,12 @@ jobs:
               if not (root / item["source"]).exists():
                   missing.append(item["source"])
 
+          indexable_target_re = re.compile(
+              r"^\.agents/(?:rules/[^\s/]+\.md|skills/[a-z][a-z0-9-]*/SKILL\.md)$"
+          )
+          aux_skill_target_re = re.compile(
+              r"^\.agents/skills/[a-z][a-z0-9-]*/(?:scripts|references|assets)/.+"
+          )
           for group_key in ("packs", "domains"):
               for entry in manifest.get(group_key, []):
                   p_path = root / entry["manifest"]
@@ -66,10 +114,13 @@ jobs:
                       sys.exit(f"Pack ID mismatch in {group_key}: {entry['id']} vs {pj['id']}")
                   targets = set()
                   for f in pj.get("files", []):
-                      if not (root / f["source"]).exists():
+                      if not (root / f["source"]).exists() and not (p_path.parent / f["source"]).exists():
                           missing.append(f["source"])
-                      if f["target"].startswith(".agents/"):
-                          targets.add("./" + f["target"][len(".agents/"):])
+                      tgt = f["target"]
+                      if indexable_target_re.match(tgt):
+                          targets.add("./" + tgt[len(".agents/"):])
+                      elif not aux_skill_target_re.match(tgt):
+                          sys.exit(f"Invalid pack file target in {entry['manifest']}: {tgt}")
                   idx_links = set()
                   for line in pj.get("indexEntries", []):
                       for m in re.finditer(r"\]\((\./[^)]+)\)", line):
@@ -92,26 +143,25 @@ jobs:
 
           skill_files = sorted(root.glob("templates/**/SKILL.md"))
           for sf in skill_files:
-              raw = sf.read_text(encoding="utf-8")
-              m = re.match(r"^---\r?\n(.*?)\r?\n---", raw, re.S)
-              if not m:
-                  sys.exit(f"Missing YAML frontmatter in {sf}")
-              fm = m.group(1)
-              nm = re.search(r"^name:\s*([a-z0-9-]+)\s*$", fm, re.M)
-              dm = re.search(r"^description:\s*.+", fm, re.M)
-              if not nm or not dm:
+              fm = parse_frontmatter(sf.read_text(encoding="utf-8"))
+              if not fm:
+                  sys.exit(f"Missing or invalid YAML frontmatter in {sf}")
+              sname = fm.get("name", "")
+              norm_desc = " ".join(fm.get("description", "").split())
+              if not re.fullmatch(r"[a-z0-9-]+", sname) or not norm_desc:
                   sys.exit(f"Invalid SKILL.md frontmatter in {sf}")
-              if nm.group(1) != sf.parent.name:
-                  sys.exit(f"Skill name '{nm.group(1)}' != folder '{sf.parent.name}' in {sf}")
-          print(f"Skills frontmatter OK ({len(skill_files)} skills validated)")
+              if sname != sf.parent.name:
+                  sys.exit(f"Skill name '{sname}' != folder '{sf.parent.name}' in {sf}")
+              if len(norm_desc) > 160:
+                  sys.exit(f"SKILL.md description exceeds 160-char budget ({len(norm_desc)} chars > 160) in {sf}")
+          print(f"Skills frontmatter OK ({len(skill_files)} skills validated, all descriptions <= 160 chars)")
 
           rule_files = sorted(list(root.glob("templates/core/.agents/rules/*.md")) +
                               list(root.glob("templates/stacks/*/rules/*.md")) +
                               list(root.glob("templates/domains/*/rules/*.md")))
           for rf in rule_files:
-              raw = rf.read_text(encoding="utf-8")
-              m = re.match(r"^---\r?\n(.*?)\r?\n---", raw, re.S)
-              if not m or not re.search(r"^description:\s*.+", m.group(1), re.M):
+              fm = parse_frontmatter(rf.read_text(encoding="utf-8"))
+              if not fm or not fm.get("description", "").strip():
                   sys.exit(f"Missing description frontmatter in rule {rf}")
           print(f"Rules frontmatter OK ({len(rule_files)} rules validated)")
 
@@ -159,7 +209,7 @@ jobs:
           print(f"Internal links & thin shims OK ({len(md_files)} markdown files checked)")
           PY
 
-      - name: Run Ring 1 validate-pack sweep, interlinked.py unit tests & eval harness validation
+      - name: Run Ring 1 validate-pack sweep, skill security scan, unit tests & eval harness validation
         run: |
           python3 - <<'PY'
           import json, pathlib, subprocess, sys
@@ -171,5 +221,6 @@ jobs:
                   sys.exit(f"validate-pack failed for {p}:\n{res.stdout}\n{res.stderr}")
           print(f"validate-pack OK ({len(packs)} Ring 1 packs validated)")
           PY
+          python3 interlinked.py scan-skills --target templates/core
           python3 -m unittest discover -s tests -v
           python3 evals/run_eval.py --validate

@@ -1,10 +1,6 @@
 ---
 name: spec-feature
-description: >-
-  Use this skill before writing code for ambiguous, open-ended, or Tier 3
-  features to clarify actors, non-goals, failure modes, and concrete
-  Given/When/Then acceptance criteria in a lean 1-page spec—preventing wasted
-  implementation from silent assumptions.
+description: Use before coding ambiguous or Tier 3 features to lock actors, non-goals, failure modes, and Given/When/Then criteria in 1 page.
 ---
 
 # Lean Feature Spec Discovery
@@ -39,7 +35,7 @@ Eliminate silent guesswork before writing a single line of code—without heavy 
    - **`MODIFIED`:** Existing behaviors whose contract, inputs, outputs, or failure modes change (state *before → after* explicitly).
    - **`REMOVED`:** Deprecated flags, paths, or invariants being retired, plus migration/compatibility impact.
 5. **Optional — Seed a Dependency-Aware Task DAG (Multi-Step Tier 2/3):**
-   - For multi-slice features that span fresh sessions or parallel workers, decompose the spec into atomic tasks in `.agents/tasks.json` via `interlinked.py tasks add --depends ...` so each slice exposes clear dependencies and unblocked execution order.
+   - For multi-slice features that span fresh sessions or parallel workers, decompose the spec into atomic tasks in `.agents/tasks.json` via `python .agents/interlinked.py tasks add --title "<slice>" --depends ...` so each slice exposes clear dependencies and unblocked execution order.
 6. **Confirm & Hand Off to Execution:**
    - Wait for a quick user sign-off on the acceptance criteria.
    - For Tier 3 features crossing trust boundaries (auth, crypto, PII, external APIs, or agent/MCP integrations), run `threat-model` first.

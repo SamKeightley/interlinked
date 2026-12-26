@@ -1,9 +1,6 @@
 ---
 name: release-and-supply-chain
-description: >-
-  Verifies release pipelines for bit-exact reproducible builds, CycloneDX/SPDX
-  SBOM and VEX generation, SLSA provenance attestations, progressive canary
-  rollouts, and automated rollback gates. Use before tagging or publishing releases.
+description: Use before tagging or publishing releases to verify reproducible builds, SBOM/VEX artifacts, SLSA provenance, and canary rollbacks.
 ---
 
 # Release & Supply-Chain Integrity Audit

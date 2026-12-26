@@ -1,9 +1,6 @@
 ---
 name: git-pr-workflow
-description: >-
-  Use this skill when committing changes, splitting multi-concern diffs into
-  atomic Conventional Commits, sizing or stacking Pull Requests, or opening a
-  high-signal Draft PR on GitHub via gh CLI.
+description: Use when committing changes, splitting atomic Conventional Commits, stacking PRs, or opening a Draft PR on GitHub via gh CLI.
 ---
 
 # Git & Pull Request Workflow

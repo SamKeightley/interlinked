@@ -19,6 +19,20 @@
     "securityGate": "cargo audit && cargo deny check",
     "ubGate": "cargo +nightly miri test"
   },
+  "fitnessDefaults": {
+    "maxFileLines": [
+      {
+        "name": "rust-module-line-cap",
+        "glob": "src/**/*.rs",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/*_test.rs",
+          "**/generated/**"
+        ],
+        "maxLines": 1500
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/rust/rules/rust.md",

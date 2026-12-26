@@ -39,9 +39,30 @@ python evals/run_eval.py --validate
 python evals/run_eval.py --export-matrix --format markdown --trials 3
 python evals/run_eval.py --export-matrix --format json --trials 3 --out run-plan.json
 
-# 3. Score recorded run results and print arm-by-arm comparison table
+# 3. Execute automated 3-arm trials in isolated temporary git worktrees
+python evals/run_eval.py --execute \
+  --repo /path/to/fixture-repo \
+  --base-ref HEAD \
+  --tasks t1-localized-bugfix \
+  --arms bare,init-auto,interlinked \
+  --trials 3 \
+  --timeout 300 \
+  --agent-cmd "my-agent-cli --prompt-file {prompt_file}" \
+  --verify-cmd "pytest -q" \
+  --out results.json \
+  --format markdown
+
+# 4. Score recorded run results and print arm-by-arm comparison table
 python evals/run_eval.py --score results.json --format markdown
 ```
+
+### Automated Worktree Execution (`--execute`)
+
+`--execute` runs each `(task, arm, trial)` cell inside a detached temporary git worktree (`git worktree add --detach`), configures the arm (`bare` untouched, `init-auto` 190-line monolithic `AGENTS.md`, or `interlinked` bootstrapped via `interlinked.py apply` with the task's `packs` and `domains`), invokes `--agent-cmd` without `shell=True`, grades `solved` via `--verify-cmd` (or `--agent-cmd` exit `0` when omitted), and prunes the worktree in a `finally` block:
+
+- **Synthetic Repo Fallback:** Omit `--repo` to run out of the box against an auto-initialized temporary git fixture repository in OS temp.
+- **Placeholders & Env Vars:** `--agent-cmd` and `--verify-cmd` tokens support `{prompt_file}`, `{worktree}`, `{task_id}`, `{arm}`, and `{trial}`, plus environment variables `INTERLINKED_EVAL_PROMPT_FILE`, `INTERLINKED_EVAL_TASK_ID`, `INTERLINKED_EVAL_ARM`, `INTERLINKED_EVAL_WORKTREE`, and `INTERLINKED_EVAL_METRICS_FILE`.
+- **Telemetry Capture:** Agents may print `INTERLINKED_EVAL_METRICS: {"tokens": 18400, "tool_calls": 7, ...}` to stdout or write JSON to `INTERLINKED_EVAL_METRICS_FILE`; otherwise tokens are estimated from prompt + context + output bytes.
 
 ## Recorded Results Schema (`results.json`)
 

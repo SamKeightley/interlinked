@@ -11,6 +11,20 @@
     "**/vite.config.*",
     "**/astro.config.*"
   ],
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "web-no-raw-eval",
+        "glob": "src/**/*.{ts,tsx,js,jsx}",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/*.test.*",
+          "**/*.spec.*"
+        ],
+        "pattern": "\\beval\\s*\\("
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/domains/web-engineering/rules/web-engineering.md",

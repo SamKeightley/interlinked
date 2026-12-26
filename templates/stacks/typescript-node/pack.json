@@ -23,6 +23,21 @@
     "lint": "pnpm lint",
     "securityGate": "pnpm audit --audit-level=high"
   },
+  "fitnessDefaults": {
+    "maxFileLines": [
+      {
+        "name": "ts-module-line-cap",
+        "glob": "src/**/*.ts",
+        "excludeGlobs": [
+          "**/*.test.ts",
+          "**/*.spec.ts",
+          "**/*.d.ts",
+          "**/generated/**"
+        ],
+        "maxLines": 1200
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/typescript-node/rules/typescript-node.md",

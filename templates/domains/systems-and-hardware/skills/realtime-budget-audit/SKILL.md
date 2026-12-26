@@ -1,10 +1,6 @@
 ---
 name: realtime-budget-audit
-description: >-
-  Use this skill to verify real-time, graphics/GPU, audio DSP, embedded, driver,
-  or low-level FFI software against hard quantitative budgets—checking zero-alloc
-  hot paths, binary/RAM/CPU/GPU budgets, unsafe HAL quarantine, ABI layout parity,
-  validation layers, and simulation determinism.
+description: Use on real-time, GPU, DSP, embedded, or FFI code to audit zero-alloc hot paths, RAM/CPU/frame budgets, HAL safety, and ABI parity.
 ---
 
 # Real-Time Budget & Hardware Safety Audit

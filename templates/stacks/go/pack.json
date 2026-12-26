@@ -18,6 +18,20 @@
     "securityGate": "govulncheck ./...",
     "fuzz": "go test -fuzz=<FuzzName> -fuzztime=30s ./<pkg>"
   },
+  "fitnessDefaults": {
+    "maxFileLines": [
+      {
+        "name": "go-file-line-cap",
+        "glob": "**/*.go",
+        "excludeGlobs": [
+          "**/*_test.go",
+          "**/vendor/**",
+          "**/*.pb.go"
+        ],
+        "maxLines": 1500
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/go/rules/go.md",

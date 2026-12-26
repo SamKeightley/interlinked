@@ -1,10 +1,6 @@
 ---
 name: legacy-modernize
-description: >-
-  Use this skill when onboarding an existing messy or large legacy repository
-  onto modern engineering standards—choosing the right Git history strategy
-  (controlled rewrite vs. forward epoch), building a Day-1 CI ratchet baseline,
-  ranking churn x complexity hotspots, and executing Strangler Fig slices.
+description: Use when onboarding messy legacy repos to pick a Git history strategy, set Day-1 CI ratchets, rank churn hotspots, and slice safely.
 ---
 
 # Legacy Codebase Modernization Playbook

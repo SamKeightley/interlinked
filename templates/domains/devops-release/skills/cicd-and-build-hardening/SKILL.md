@@ -1,9 +1,6 @@
 ---
 name: cicd-and-build-hardening
-description: >-
-  Hardens CI/CD workflows and local developer setups for one-command cold-clone
-  onboarding, pinned hermetic toolchains, SHA-pinned Actions, sub-60s DAG CI
-  feedback, flake quarantine, and OIDC zero-static-secret pipelines. Use when editing CI.
+description: Use when editing CI workflows or build scripts to enforce pinned toolchains, SHA-pinned Actions, fast DAG feedback, and OIDC auth.
 ---
 
 # CI/CD & Build Pipeline Hardening

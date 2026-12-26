@@ -1,10 +1,6 @@
 ---
 name: iac-and-finops-audit
-description: >-
-  Audits Infrastructure as Code (Terraform, OpenTofu, Pulumi, Kubernetes, Helm)
-  for state security, IAM and network blast radius, multi-AZ drift safety, and
-  FinOps cost ceilings. Use before applying infrastructure changes or modifying
-  cloud permissions, networking, or autoscaling configs.
+description: Use before applying Terraform, OpenTofu, Pulumi, or Kubernetes changes to audit state security, IAM/network blast radius, and FinOps.
 ---
 
 # Convergent IaC & FinOps Audit

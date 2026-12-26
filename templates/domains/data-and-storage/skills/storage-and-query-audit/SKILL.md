@@ -1,9 +1,6 @@
 ---
 name: storage-and-query-audit
-description: >-
-  Audits database queries, transaction isolation, composite indexes, PostgreSQL
-  RLS tenant boundaries, storage checksums, SQLite defaults, and crash recovery.
-  Use when changing SQL queries, schemas, multi-tenant policies, or storage engines.
+description: Use when changing SQL queries, schemas, tenant policies, or storage engines to audit indexes, isolation, RLS, checksums, and recovery.
 ---
 
 # Storage, Isolation & Query Plan Audit

@@ -1,10 +1,6 @@
 ---
 name: network-audit
-description: >-
-  Use this skill to run a bounded verification audit on networking, socket,
-  RPC, or P2P transport code—checking Sans-I/O isolation, hostile-wire framing
-  bounds, UDP amplification/DoS defenses, peer diversity, backpressure,
-  partition-heal recovery, and seeded Deterministic Simulation Testing (DST).
+description: Use when changing sockets, RPC, or P2P transports to audit Sans-I/O isolation, wire bounds, DoS defenses, backpressure, and seeded DST.
 ---
 
 # Convergent Networking & Transport Audit

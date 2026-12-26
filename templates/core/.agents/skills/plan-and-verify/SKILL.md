@@ -1,10 +1,6 @@
 ---
 name: plan-and-verify
-description: >-
-  Use this skill for Tier 2 (multi-file feature or refactor) and Tier 3
-  (schema, auth, infra, or architectural) tasks to map blast radius, plan
-  upfront, keep diffs focused, and verify via fresh-context review. Skip for
-  Tier 1 localized fixes.
+description: Use on Tier 2 multi-file and Tier 3 architectural tasks to map blast radius, plan upfront, verify incrementally, and review.
 ---
 
 # Plan and Verify
@@ -16,8 +12,7 @@ Execute non-trivial changes reliably on both small and large codebases without o
 1. **Confirm tier, scope, and blast radius:**
    - Identify the user goal, acceptance criteria, and likely files affected.
    - Check Canonical Examples, **Legacy Quarantine**, and any sharded subdirectory `AGENTS.md`.
-   - If modifying a shared utility, public API, or core type, map all downstream consumers structurally (LSP `find-references`, workspace dep-graph, or targeted search) so producer and callers update atomically.
-   - **Temporal Co-Change Radar:** Run `interlinked.py cochange` (or `git log --name-only -n 30 -- <target-files>`) to surface hidden logical coupling—files that historically change together without static import edges.
+   - **Deterministic Blast-Radius & Co-Change Impact:** Run `python .agents/interlinked.py impact --target . --files <csv>` (alongside LSP `find-references` or workspace dep-graphs) to deterministically find reverse dependents, historical co-change partners, and affected test files so producers, callers, and tests update atomically.
    - Surface ambiguous requirements or risky trade-offs *before* editing.
 2. **Draft a compact plan:**
    - Outline 3–6 ordered steps, target files, blast radius, and exact verification commands (single → affected → full).

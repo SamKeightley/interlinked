@@ -1,10 +1,6 @@
 ---
 name: domain-model
-description: >-
-  Guides Strategic and Tactical Domain-Driven Design modeling to establish
-  Ubiquitous Language, Bounded Context boundaries, Context Maps, Aggregates,
-  Anti-Corruption Layers, and Typestate/Capability APIs. Use before complex
-  greenfield builds, domain splits, or modular-monolith designs.
+description: Use before complex greenfield builds or domain splits to model Bounded Contexts, Aggregates, Anti-Corruption Layers, and typestates.
 ---
 
 # Domain Modeling Workflow (Strategic & Tactical DDD)

@@ -58,6 +58,115 @@
       },
       "description": "Optional map of recommended verification commands (e.g., singleTest, fullTest, lint, typecheck, securityGate)."
     },
+    "fitnessDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional default architectural fitness rules merged into .agents/fitness.json when applying this pack.",
+      "properties": {
+        "importRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "fromGlob",
+              "forbidImportPattern"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fromGlob": {
+                "type": "string",
+                "minLength": 1
+              },
+              "forbidImportPattern": {
+                "type": "string",
+                "minLength": 1
+              },
+              "excludeGlobs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        },
+        "bannedPatterns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "glob",
+              "pattern"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "glob": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pattern": {
+                "type": "string",
+                "minLength": 1
+              },
+              "excludeGlobs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        },
+        "maxFileLines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "glob",
+              "maxLines"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "glob": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "excludeGlobs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        }
+      }
+    },
     "files": {
       "type": "array",
       "minItems": 1,

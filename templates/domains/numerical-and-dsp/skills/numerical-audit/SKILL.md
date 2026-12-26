@@ -1,10 +1,6 @@
 ---
 name: numerical-audit
-description: >-
-  Audits floating-point algorithms, numerical solvers, shaders, and audio DSP
-  pipelines for IEEE 754 edge-case traps, catastrophic cancellation, cross-ISA
-  determinism drift, and filter stability invariants. Use when modifying
-  numerical kernels, simulations, or real-time DSP loops.
+description: Use when modifying numerical solvers, shaders, simulations, or DSP kernels to audit IEEE 754 traps, cancellation, drift, and stability.
 ---
 
 # Convergent Numerical & DSP Audit

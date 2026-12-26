@@ -1,6 +1,6 @@
 # <img src="../assets/interlinked-logo.jpg" width="32" height="32" align="top" alt="interlinked logo" /> Engineering Wiki — `interlinked`
 
-> *Within cells interlinked* — the 12 First-Principles Laws, empirical research, and operational playbooks behind `interlinked` (`v14.0.1`).
+> *Within cells interlinked* — the 12 First-Principles Laws, empirical research, and operational playbooks behind `interlinked` (`v15.0.0`).
 
 ![Hub-and-Spoke Agent Context Architecture](./assets/hub-and-spoke-architecture.svg)
 

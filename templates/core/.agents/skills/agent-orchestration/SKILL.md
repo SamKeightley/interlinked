@@ -1,11 +1,6 @@
 ---
 name: agent-orchestration
-description: >-
-  Use this skill to structure complex, multi-part, or critical coding tasks
-  using scale-invariant agentic patterns that work identically for 1 sequential
-  agent or N parallel worktree agents—including Contract-First Fan-Out/Fan-In
-  and frontier verification patterns (Clean-Room Blind Test/Impl, Differential
-  Oracles, Mutation-Guided Hardening, and Seeded DST Loops).
+description: Use on multi-slice or parallel worktree tasks to coordinate contract-first fan-out, disjoint file leases, and blind verifiers.
 ---
 
 # Scale-Invariant Agentic Orchestration
@@ -22,7 +17,7 @@ Apply the simplest deterministic workflow that fits the task—never spawn open-
 Runs identically whether **1 agent executes sequentially across stages** OR **N agents execute concurrently in isolated git worktrees**:
 
 1. **Contract & Interface Freeze (1 Architect Pass):**
-   - Lock narrow public types/traits/schemas, Given/When/Then acceptance criteria (`spec-feature`), and **disjoint file ownership** per slice.
+   - Lock narrow public types/traits/schemas, Given/When/Then acceptance criteria (`spec-feature`), and **disjoint file ownership** per slice (enforced mechanically across parallel agents via `python .agents/interlinked.py tasks claim --id <id> --owner <agent> --files "<globs>"`).
    - Commit/land the shared contract *first* so downstream slices never fight over shared interfaces or lockfiles.
 2. **Spec-Driven Red Gate:**
    - Author executable spec tests + negative/adversarial attack tests against the frozen contract *before* implementation.
@@ -38,10 +33,10 @@ Runs identically whether **1 agent executes sequentially across stages** OR **N 
 
 For multi-task or long-horizon work, prevent context rot by executing one atomic DAG node per clean context window—scale-invariant across **1 looping agent** or **N parallel worktree agents**:
 
-1. **Query Unblocked Work:** Run `interlinked.py tasks ready --target .` to list tasks in `.agents/tasks.json` whose dependencies are satisfied.
-2. **Claim 1 Atomic Task in a Fresh Session:** Start a clean session (or isolated worktree) scoped strictly to that single task's owned files and acceptance criteria.
-3. **Implement & Verify Under Backpressure:** Implement the slice and run deterministic checks via `interlinked.py run -- <cmd>` (Silent Pass / Loud Fail + stuck-loop guard).
-4. **Atomic Commit & Record Evidence:** Land one focused commit, then close the node with `interlinked.py tasks done <id> --evidence "<commands & observed pass summary>"`.
+1. **Query Unblocked Work:** Run `python .agents/interlinked.py tasks ready --target .` to list tasks in `.agents/tasks.json` whose dependencies are satisfied.
+2. **Claim 1 Atomic Task & File Lease in a Fresh Session:** Run `python .agents/interlinked.py tasks claim --id <id> --owner <agent> --files "<globs>"` to enforce mechanical disjoint file leases across parallel agents, then start a clean session (or isolated worktree) scoped strictly to that task's owned files and acceptance criteria.
+3. **Implement & Verify Under Backpressure:** Implement the slice and run deterministic checks via `python .agents/interlinked.py run --target . -- <cmd>` (Silent Pass / Loud Fail + stuck-loop guard).
+4. **Atomic Commit & Record Evidence:** Land one focused commit, then close the node with `python .agents/interlinked.py tasks done --id <id> --evidence "<commands & observed pass summary>"`.
 5. **Repeat:** Discard the spent context window and loop from Step 1 until no ready tasks remain.
 
 ## Frontier Patterns (Use on High-Assurance & Critical Subsystems)

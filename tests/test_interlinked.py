@@ -5,10 +5,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -814,7 +816,7 @@ class TestInterlinked(unittest.TestCase):
         # Verify initialize
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "interlinked")
 
-        # Verify tools/list: all 12 tools with strictly read-only hints
+        # Verify tools/list: all 14 tools with strictly read-only hints
         tools = responses[1]["result"]["tools"]
         self.assertEqual(
             [t["name"] for t in tools],
@@ -831,6 +833,8 @@ class TestInterlinked(unittest.TestCase):
                 "repo_map",
                 "list_tasks",
                 "run_doctor",
+                "inspect_repo",
+                "analyze_impact",
             ],
         )
         for tool in tools:
@@ -1805,6 +1809,739 @@ class TestInterlinked(unittest.TestCase):
                 ),
             )
             self.assertEqual(c_app, 0)
+
+    def test_v15_vendored_cli_apply_upgrade_portable_hooks_and_zero_scan_false_positives(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kit_copy = root / "kit"
+            shutil.copytree(KIT_ROOT / "templates", kit_copy / "templates")
+            shutil.copy2(KIT_ROOT / "manifest.json", kit_copy / "manifest.json")
+            shutil.copy2(KIT_ROOT / "interlinked.py", kit_copy / "interlinked.py")
+
+            repo = root / "vendored_repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], capture_output=True, text=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "core.autocrlf", "false"], capture_output=True, check=True)
+
+            vars_file = _write_vars(
+                root / "vars.json",
+                {
+                    "packs": ["rust"],
+                    "domains": ["testing-architecture"],
+                    "shims": ["claude"],
+                    "placeholders": _sample_placeholders(),
+                },
+            )
+
+            # 1. Default apply embeds .agents/interlinked.py and records embedCli + managedFiles entry
+            rc, out = _run_cli(
+                "apply", "--vars", str(vars_file), "--target", str(repo), "--kit-root", str(kit_copy)
+            )
+            self.assertEqual(rc, 0, out)
+            vendored = repo / ".agents/interlinked.py"
+            self.assertTrue(vendored.is_file())
+            lock = json.loads((repo / ".agents/interlinked.lock.json").read_text(encoding="utf-8"))
+            self.assertTrue(lock["embedCli"])
+            self.assertIn(".agents/interlinked.py", lock["managedFiles"])
+            self.assertEqual(lock["managedFiles"][".agents/interlinked.py"]["source"], "interlinked.py")
+
+            # 2. scan-skills and doctor --strict score 100/100 Grade A with ZERO false positives on vendored CLI!
+            rc_ss, out_ss = _run_cli("scan-skills", "--target", str(repo), "--json")
+            self.assertEqual(rc_ss, 0, out_ss)
+            p_ss = json.loads(out_ss)
+            self.assertTrue(p_ss["ok"])
+            self.assertEqual(p_ss["findings"], [])
+
+            rc_doc, out_doc = _run_cli("doctor", "--target", str(repo), "--strict", "--json")
+            self.assertEqual(rc_doc, 0, out_doc)
+            p_doc = json.loads(out_doc)
+            self.assertEqual(p_doc["score"], 100)
+            self.assertEqual(p_doc["grade"], "A")
+
+            # Run doctor directly via the vendored .agents/interlinked.py subprocess after deleting kit_copy!
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            sub_doc = subprocess.run(
+                [sys.executable, str(vendored), "doctor", "--target", str(repo), "--strict", "--json"],
+                capture_output=True, text=True, check=False, env=env,
+            )
+            self.assertEqual(sub_doc.returncode, 0, sub_doc.stderr + sub_doc.stdout)
+            self.assertEqual(json.loads(sub_doc.stdout)["score"], 100)
+
+            # 3. Portable install-hooks prefers repo-relative .agents/interlinked.py
+            rc_hk, out_hk = _run_cli(
+                "install-hooks", "--target", str(repo), "--kit-root", str(kit_copy), "--agent", "all"
+            )
+            self.assertEqual(rc_hk, 0, out_hk)
+            pre_commit_txt = (repo / ".git/hooks/pre-commit").read_text(encoding="utf-8")
+            self.assertIn('INTERLINKED_SCRIPT=".agents/interlinked.py"', pre_commit_txt)
+            claude_cfg = json.loads((repo / ".claude/settings.json").read_text(encoding="utf-8"))
+            claude_cmd = claude_cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+            self.assertIn('".agents/interlinked.py"', claude_cmd)
+            self.assertNotIn(kit_copy.as_posix(), claude_cmd)
+
+            # 4. _is_constitution_path protects .agents/interlinked.py in raised posture
+            self.assertTrue(interlinked._is_constitution_path(".agents/interlinked.py"))
+            _run_cli("posture", "--target", str(repo), "--set", "raised")
+            c_blk, m_blk = interlinked._handle_claude_hook(
+                repo,
+                json.dumps(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": ".agents/interlinked.py"},
+                    }
+                ),
+            )
+            self.assertEqual(c_blk, 2)
+            self.assertIn(".agents/interlinked.py", m_blk)
+            _run_cli("posture", "--target", str(repo), "--set", "standard")
+
+            # 5. Mode 3 upgrade updates unmodified .agents/interlinked.py, then skips when customized
+            (kit_copy / "interlinked.py").write_text(
+                (kit_copy / "interlinked.py").read_text(encoding="utf-8") + "\n# v15.1-upstream-patch\n",
+                encoding="utf-8",
+            )
+            rc_up1, out_up1 = _run_cli("upgrade", "--target", str(repo), "--kit-root", str(kit_copy))
+            self.assertEqual(rc_up1, 0, out_up1)
+            self.assertIn("UPDATE: .agents/interlinked.py", out_up1)
+            self.assertIn("# v15.1-upstream-patch", vendored.read_text(encoding="utf-8"))
+
+            # Customize .agents/interlinked.py locally -> upgrade skips it
+            vendored.write_text(vendored.read_text(encoding="utf-8") + "# local-tweak\n", encoding="utf-8")
+            (kit_copy / "interlinked.py").write_text(
+                (kit_copy / "interlinked.py").read_text(encoding="utf-8") + "# v15.2-upstream\n",
+                encoding="utf-8",
+            )
+            rc_up2, out_up2 = _run_cli("upgrade", "--target", str(repo), "--kit-root", str(kit_copy))
+            self.assertEqual(rc_up2, 0, out_up2)
+            self.assertIn("SKIP (customized): .agents/interlinked.py", out_up2)
+            self.assertNotIn("# v15.2-upstream", vendored.read_text(encoding="utf-8"))
+
+            # 6. --no-embed-cli skips embedding; upgrading a pre-v15 repo (without embedCli key) adds .agents/interlinked.py
+            repo_no_embed = root / "no_embed_repo"
+            repo_no_embed.mkdir()
+            rc_ne, out_ne = _run_cli(
+                "apply",
+                "--vars", str(vars_file),
+                "--target", str(repo_no_embed),
+                "--kit-root", str(kit_copy),
+                "--no-embed-cli",
+            )
+            self.assertEqual(rc_ne, 0, out_ne)
+            self.assertFalse((repo_no_embed / ".agents/interlinked.py").exists())
+            lock_ne = json.loads((repo_no_embed / ".agents/interlinked.lock.json").read_text(encoding="utf-8"))
+            self.assertFalse(lock_ne["embedCli"])
+
+            # Simulate pre-v15 lockfile (no "embedCli" key) -> upgrade automatically ADDs .agents/interlinked.py!
+            del lock_ne["embedCli"]
+            (repo_no_embed / ".agents/interlinked.lock.json").write_text(
+                json.dumps(lock_ne, indent=2) + "\n", encoding="utf-8"
+            )
+            rc_up_pre, out_up_pre = _run_cli("upgrade", "--target", str(repo_no_embed), "--kit-root", str(kit_copy))
+            self.assertEqual(rc_up_pre, 0, out_up_pre)
+            self.assertIn("ADD: .agents/interlinked.py", out_up_pre)
+            self.assertTrue((repo_no_embed / ".agents/interlinked.py").is_file())
+
+    def test_v15_inspect_auto_discovery_emit_vars_defaults_umbrella_and_mcp(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            # 1. Monorepo Rust + Shaders + Crypto/Networking workspace with no_std & forbid(unsafe_code)
+            ws_repo = root / "rust_ws"
+            (ws_repo / "crates/crypto-core/src").mkdir(parents=True)
+            (ws_repo / "crates/net-transport/src").mkdir(parents=True)
+            (ws_repo / "shaders").mkdir(parents=True)
+            (ws_repo / "target").mkdir(parents=True)
+            (ws_repo / ".github/workflows").mkdir(parents=True)
+            (ws_repo / ".github/workflows/ci.yml").write_text("name: ci\n", encoding="utf-8")
+            (ws_repo / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/*"]\n\n[package]\nname = "nexus-engine"\nversion = "0.1.0"\n\n'
+                "[dependencies]\n",
+                encoding="utf-8",
+            )
+            (ws_repo / "crates/crypto-core/Cargo.toml").write_text(
+                '[package]\nname = "crypto-core"\n[dependencies]\nsha2 = "0.10"\ned25519-dalek = "2"\n',
+                encoding="utf-8",
+            )
+            (ws_repo / "crates/net-transport/Cargo.toml").write_text(
+                '[package]\nname = "net-transport"\n[dependencies]\ntokio = "1"\nnom = "7"\n',
+                encoding="utf-8",
+            )
+            for i in range(4):
+                (ws_repo / f"crates/crypto-core/src/m{i}.rs").write_text(
+                    "#![no_std]\n#![forbid(unsafe_code)]\npub fn hash() {}\n", encoding="utf-8"
+                )
+            for i in range(3):
+                (ws_repo / f"crates/net-transport/src/n{i}.rs").write_text("pub fn send() {}\n", encoding="utf-8")
+            (ws_repo / "shaders/compute.wgsl").write_text("@compute @workgroup_size(64) fn main() {}\n", encoding="utf-8")
+
+            defaults_file = root / "user-defaults.json"
+            defaults_file.write_text(
+                json.dumps(
+                    {
+                        "shims": ["claude", "cursor", "copilot"],
+                        "posture": "raised",
+                        "defaultDomains": ["observability"],
+                        "emitGlobShims": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            emitted_vars = root / "emitted-vars.json"
+
+            t0 = time.perf_counter()
+            rc_ins, out_ins = _run_cli(
+                "inspect",
+                "--target", str(ws_repo),
+                "--kit-root", str(KIT_ROOT),
+                "--defaults", str(defaults_file),
+                "--emit-vars", str(emitted_vars),
+                "--json",
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertEqual(rc_ins, 0, out_ins)
+            self.assertLess(elapsed_ms, 250.0)  # fast deterministic discovery (<60ms typical)
+
+            pins = json.loads(out_ins)
+            self.assertTrue(pins["ok"])
+            self.assertEqual(pins["topology"], "monorepo-or-brownfield")
+            self.assertIn("rust", pins["packs"])
+            self.assertIn("gpu-shaders", pins["packs"])
+            for expected_dom in (
+                "testing-architecture",
+                "architecture-health",
+                "systems-and-hardware",
+                "crypto-and-protocols",
+                "networking-and-transport",
+                "parsers-compilers-and-provers",
+                "devops-release",
+                "observability",
+            ):
+                self.assertIn(expected_dom, pins["domains"])
+            self.assertEqual(pins["posture"], "raised")
+            self.assertTrue(pins["traits"]["noStd"])
+            self.assertTrue(pins["traits"]["forbidUnsafe"])
+            self.assertIn("target", pins["cursorIgnoreCandidates"])
+            self.assertIn("crates/crypto-core", pins["shardedCandidates"])
+            self.assertEqual(pins["commands"]["CMD_TEST"], "cargo test --all-targets")
+
+            # Verify emitted vars.json has pre-filled project/commands and TBD only on human-curated fields,
+            # AND can be passed straight to `apply` producing a 100/100 Grade A repo!
+            self.assertTrue(emitted_vars.is_file())
+            vtpl = json.loads(emitted_vars.read_text(encoding="utf-8"))
+            self.assertEqual(vtpl["placeholders"]["PROJECT_NAME"], "nexus-engine")
+            self.assertEqual(vtpl["placeholders"]["PROJECT_SUMMARY"], "TBD")
+            self.assertNotIn("TBD", vtpl["placeholders"]["CMD_TEST"])
+            self.assertNotIn("TBD", vtpl["placeholders"]["TECH_STACK"])
+
+            rc_ap, out_ap = _run_cli(
+                "apply", "--vars", str(emitted_vars), "--target", str(ws_repo), "--kit-root", str(KIT_ROOT)
+            )
+            self.assertEqual(rc_ap, 0, out_ap)
+            rc_dc, out_dc = _run_cli("doctor", "--target", str(ws_repo), "--strict", "--json")
+            self.assertEqual(rc_dc, 0, out_dc)
+            self.assertEqual(json.loads(out_dc)["score"], 100)
+
+            # 2. Multi-repo umbrella omits copilot shim automatically + Web React/Vite matches web-fullstack preset
+            umb_repo = root / "umbrella_web"
+            (umb_repo / ".github/.git").mkdir(parents=True)
+            (umb_repo / "node_modules").mkdir(parents=True)
+            (umb_repo / "package.json").write_text(
+                json.dumps(
+                    {
+                        "name": "acme-portal",
+                        "packageManager": "pnpm@9.0.0",
+                        "scripts": {"dev": "vite", "test": "vitest run", "lint": "eslint .", "build": "vite build"},
+                        "dependencies": {"react": "^19.0.0", "tailwindcss": "^4.0.0"},
+                        "devDependencies": {"vite": "^6.0.0"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (umb_repo / "tsconfig.json").write_text("{}", encoding="utf-8")
+            (umb_repo / "app.tsx").write_text("export function App() { return null; }\n", encoding="utf-8")
+
+            rc_u, out_u = _run_cli(
+                "inspect",
+                "--target", str(umb_repo),
+                "--kit-root", str(KIT_ROOT),
+                "--defaults", str(defaults_file),
+                "--json",
+            )
+            self.assertEqual(rc_u, 0, out_u)
+            pu = json.loads(out_u)
+            self.assertEqual(pu["topology"], "multi-repo-umbrella")
+            self.assertNotIn("copilot", pu["shims"])
+            self.assertIn("claude", pu["shims"])
+            self.assertEqual(pu["preset"], "web-fullstack")
+            self.assertEqual(pu["commands"]["CMD_DEV"], "pnpm dev")
+            self.assertEqual(pu["commands"]["CMD_TYPECHECK"], "pnpm tsc --noEmit")
+            self.assertFalse(pu["traits"]["cleanRoomZeroDeps"])
+
+            # 3. Greenfield zero-dep repo + 13th MCP tool inspect_repo (read-only)
+            gf_repo = root / "greenfield_py"
+            gf_repo.mkdir()
+            (gf_repo / "pyproject.toml").write_text(
+                '[project]\nname = "clean-py"\ndependencies = []\n', encoding="utf-8"
+            )
+            (gf_repo / "core.py").write_text("def ok(): return True\n", encoding="utf-8")
+
+            mcp_req = {
+                "jsonrpc": "2.0",
+                "id": 77,
+                "method": "tools/call",
+                "params": {"name": "inspect_repo", "arguments": {"target": str(gf_repo)}},
+            }
+            in_b = io.BytesIO((json.dumps(mcp_req) + "\n").encode("utf-8"))
+            out_b = io.BytesIO()
+            self.assertEqual(interlinked.run_mcp_server(KIT_ROOT, gf_repo, in_stream=in_b, out_stream=out_b), 0)
+            mcp_resp = json.loads(out_b.getvalue().decode("utf-8").strip())
+            mcp_ins = json.loads(mcp_resp["result"]["content"][0]["text"])
+            self.assertEqual(mcp_ins["topology"], "greenfield")
+            self.assertTrue(mcp_ins["traits"]["cleanRoomZeroDeps"])
+            self.assertIsNone(mcp_ins["preset"])
+
+            # Confirm inspect_repo inputSchema has NO emitVars write parameter
+            ins_spec = [t for t in interlinked._mcp_tools_spec() if t["name"] == "inspect_repo"][0]
+            self.assertNotIn("emitVars", ins_spec["inputSchema"]["properties"])
+
+    def test_v15_git_diff_incremental_verify_changed_and_map_changed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "inc_repo"
+            repo.mkdir()
+
+            def git(*args: str) -> str:
+                res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+                return res.stdout
+
+            git("init", "-b", "main")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "Tester")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+
+            vars_file = _write_vars(
+                root / "vars.json",
+                {"packs": ["python"], "shims": ["claude"], "placeholders": _sample_placeholders()},
+            )
+            rc_ap, out_ap = _run_cli("apply", "--vars", str(vars_file), "--target", str(repo), "--kit-root", str(KIT_ROOT))
+            self.assertEqual(rc_ap, 0, out_ap)
+
+            fitness_cfg = {
+                "schemaVersion": "1.0.0",
+                "maxAgentLines": 100,
+                "importRules": [],
+                "bannedPatterns": [{"name": "no-eval", "glob": "src/**/*.py", "pattern": r"\beval\("}],
+                "maxFileLines": [],
+            }
+            (repo / ".agents/fitness.json").write_text(json.dumps(fitness_cfg, indent=2), encoding="utf-8")
+            (repo / "src").mkdir()
+            # Legacy committed file has an existing violation
+            (repo / "src/legacy.py").write_text("def old_fn(x):\n    return eval(x)\n", encoding="utf-8")
+            (repo / "src/hub.py").write_text("class HubCore:\n    def execute(self): return 1\n", encoding="utf-8")
+            (repo / "src/caller1.py").write_text("from src.hub import HubCore\ndef c1(): return HubCore()\n", encoding="utf-8")
+            (repo / "src/leaf.py").write_text("def isolated_feature():\n    return 42\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "chore: baseline with legacy debt")
+
+            # Modify only src/leaf.py cleanly
+            (repo / "src/leaf.py").write_text("def isolated_feature():\n    return 99\n", encoding="utf-8")
+
+            # 1. Full verify fails due to src/legacy.py, while verify --changed passes!
+            rc_full, out_full = _run_cli("verify", "--target", str(repo), "--json")
+            self.assertEqual(rc_full, 1, out_full)
+            self.assertFalse(json.loads(out_full)["stats"]["changedOnly"])
+
+            rc_chg, out_chg = _run_cli("verify", "--target", str(repo), "--changed", "--json")
+            self.assertEqual(rc_chg, 0, out_chg)
+            p_chg = json.loads(out_chg)
+            self.assertTrue(p_chg["ok"])
+            self.assertTrue(p_chg["stats"]["changedOnly"])
+            self.assertEqual(p_chg["stats"]["scannedFiles"], 1)
+
+            # 2. Untracked new file with violation IS caught by verify --changed
+            (repo / "src/new_bad.py").write_text("y = eval('1+1')\n", encoding="utf-8")
+            rc_bad, out_bad = _run_cli("verify", "--target", str(repo), "--changed", "--json")
+            self.assertEqual(rc_bad, 1, out_bad)
+            v_files = [v["file"] for v in json.loads(out_bad)["fitnessViolations"]]
+            self.assertEqual(v_files, ["src/new_bad.py"])
+            (repo / "src/new_bad.py").unlink()
+
+            # 3. Constitution check still runs even under verify --changed!
+            orig_agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
+            (repo / "AGENTS.md").write_text(orig_agents + "\nBroken [link](./nope.md)\n", encoding="utf-8")
+            rc_c_err, out_c_err = _run_cli("verify", "--target", str(repo), "--changed", "--json")
+            self.assertEqual(rc_c_err, 1, out_c_err)
+            self.assertTrue(any("Broken link" in e for e in json.loads(out_c_err)["errors"]))
+            (repo / "AGENTS.md").write_text(orig_agents, encoding="utf-8")
+
+            # 4. map --changed boosts modified src/leaf.py 5x in PageRank
+            _, out_m0 = _run_cli("map", "--target", str(repo), "--json")
+            base_scores = {f["path"]: f["score"] for f in json.loads(out_m0)["files"]}
+            _, out_m1 = _run_cli("map", "--target", str(repo), "--changed", "--json")
+            p_m1 = json.loads(out_m1)
+            chg_scores = {f["path"]: f["score"] for f in p_m1["files"]}
+            self.assertIn("src/leaf.py", p_m1["focus"])
+            self.assertGreater(chg_scores["src/leaf.py"], base_scores["src/leaf.py"])
+
+    def test_v15_lazy_regex_cold_start_lru_caches(self) -> None:
+        lazy_fns = [
+            interlinked._secret_patterns,
+            interlinked._guard_patterns,
+            interlinked._skill_threat_patterns,
+            interlinked._polyglot_extractors,
+            interlinked._run_patterns,
+            interlinked._inspect_signal_patterns,
+        ]
+        for fn in lazy_fns:
+            fn.cache_clear()
+            self.assertEqual(fn.cache_info().currsize, 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "fast_repo"
+            repo.mkdir()
+            (repo / "AGENTS.md").write_text("# Fast\n", encoding="utf-8")
+
+            # Running posture, tasks init/ready, and check must compile ZERO heavy subsystem regexes!
+            self.assertEqual(_run_cli("posture", "--target", str(repo), "--json")[0], 0)
+            self.assertEqual(_run_cli("tasks", "--target", str(repo), "init", "--json")[0], 0)
+            self.assertEqual(_run_cli("tasks", "--target", str(repo), "ready", "--json")[0], 0)
+            self.assertEqual(_run_cli("check", "--target", str(repo), "--json")[0], 0)
+
+            for fn in lazy_fns:
+                self.assertEqual(fn.cache_info().currsize, 0, f"Cache eagerly populated: {fn.__name__}")
+
+            # Trigger scan-skills -> ONLY _skill_threat_patterns compiles
+            _run_cli("scan-skills", "--target", str(repo), "--json")
+            self.assertEqual(interlinked._skill_threat_patterns.cache_info().currsize, 1)
+            self.assertEqual(interlinked._secret_patterns.cache_info().currsize, 0)
+            self.assertEqual(interlinked._polyglot_extractors.cache_info().currsize, 0)
+
+            # Trigger map -> _polyglot_extractors compiles
+            (repo / "a.rs").write_text("pub fn f() {}\n", encoding="utf-8")
+            _run_cli("map", "--target", str(repo), "--json")
+            self.assertEqual(interlinked._polyglot_extractors.cache_info().currsize, 1)
+            self.assertEqual(interlinked._secret_patterns.cache_info().currsize, 0)
+
+            # Subprocess cold start verification
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            proc = subprocess.run(
+                [sys.executable, str(KIT_ROOT / "interlinked.py"), "posture", "--target", str(repo), "--json"],
+                capture_output=True, text=True, check=False, env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["posture"], "standard")
+
+    def test_v15_pack_fitness_defaults_validation_and_apply_seeding(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            overlay = root / "overlay"
+            (overlay / "packs/strict-rust/rules").mkdir(parents=True)
+            (overlay / "packs/strict-rust/rules/strict-rust.md").write_text(
+                "---\ndescription: Strict Rust rule.\n---\n# Strict Rust\n", encoding="utf-8"
+            )
+            pack_path = overlay / "packs/strict-rust/pack.json"
+            base_pack = {
+                "id": "strict-rust",
+                "name": "Strict Rust",
+                "description": "Pack with fitnessDefaults.",
+                "files": [
+                    {"source": "packs/strict-rust/rules/strict-rust.md", "target": ".agents/rules/strict-rust.md"}
+                ],
+                "indexEntries": [
+                    "- Rule: [`strict-rust.md`](./rules/strict-rust.md) — Strict Rust rule."
+                ],
+                "fitnessDefaults": {
+                    "importRules": [
+                        {
+                            "name": "domain-no-infra",
+                            "fromGlob": "src/domain/**",
+                            "forbidImportPattern": r"use\s+crate::infra",
+                        }
+                    ],
+                    "bannedPatterns": [
+                        {
+                            "name": "no-dbg-macro",
+                            "glob": "src/**/*.rs",
+                            "excludeGlobs": ["**/tests/**"],
+                            "pattern": r"\bdbg!\(",
+                        }
+                    ],
+                    "maxFileLines": [
+                        {"name": "rust-module-cap", "glob": "src/**/*.rs", "maxLines": 600}
+                    ],
+                },
+            }
+            pack_path.write_text(json.dumps(base_pack, indent=2), encoding="utf-8")
+
+            # 1. Valid fitnessDefaults passes validate-pack
+            rc_v, out_v = _run_cli("validate-pack", "--pack", str(pack_path), "--kit-root", str(overlay), "--json")
+            self.assertEqual(rc_v, 0, out_v)
+
+            # 2. Invalid regex, unknown key, and non-positive maxLines caught by validate-pack
+            bad_pack = {
+                **base_pack,
+                "fitnessDefaults": {
+                    "unknownSection": [],
+                    "bannedPatterns": [{"name": "", "glob": "src/**", "pattern": "[unclosed"}],
+                    "maxFileLines": [{"name": "bad-cap", "glob": "src/**", "maxLines": 0}],
+                },
+            }
+            pack_path.write_text(json.dumps(bad_pack, indent=2), encoding="utf-8")
+            rc_bv, out_bv = _run_cli("validate-pack", "--pack", str(pack_path), "--kit-root", str(overlay), "--json")
+            self.assertEqual(rc_bv, 1)
+            errs = json.loads(out_bv)["errors"]
+            self.assertTrue(any("Unknown key(s) in fitnessDefaults" in e for e in errs), errs)
+            self.assertTrue(any("invalid regex" in e for e in errs), errs)
+            self.assertTrue(any("positive integer" in e for e in errs), errs)
+
+            # Restore valid pack and register in overlay manifest
+            pack_path.write_text(json.dumps(base_pack, indent=2), encoding="utf-8")
+            (overlay / "manifest.json").write_text(
+                json.dumps(
+                    {"packs": [{"id": "strict-rust", "name": "Strict Rust", "manifest": "packs/strict-rust/pack.json"}]},
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+
+            # 3. apply seeds fitnessDefaults into .agents/fitness.json with matching managedFiles sha256
+            target = root / "seeded_repo"
+            target.mkdir()
+            vars_file = _write_vars(
+                root / "vars.json",
+                {"packs": ["strict-rust"], "shims": ["claude"], "placeholders": _sample_placeholders()},
+            )
+            rc_ap, out_ap = _run_cli(
+                "apply",
+                "--vars", str(vars_file),
+                "--target", str(target),
+                "--kit-root", str(KIT_ROOT),
+                "--overlay", str(overlay),
+            )
+            self.assertEqual(rc_ap, 0, out_ap)
+            fdoc = json.loads((target / ".agents/fitness.json").read_text(encoding="utf-8"))
+            self.assertTrue(any(r["name"] == "domain-no-infra" for r in fdoc["importRules"]))
+            self.assertTrue(any(r["name"] == "no-dbg-macro" for r in fdoc["bannedPatterns"]))
+            self.assertTrue(any(r["name"] == "rust-module-cap" for r in fdoc["maxFileLines"]))
+
+            lock = json.loads((target / ".agents/interlinked.lock.json").read_text(encoding="utf-8"))
+            self.assertTrue(lock["seedFitness"])
+            disk_sha = interlinked._sha256((target / ".agents/fitness.json").read_bytes())
+            self.assertEqual(lock["managedFiles"][".agents/fitness.json"]["sha256"], disk_sha)
+
+            # Verify seeded rule actually enforces on verify!
+            (target / "src").mkdir()
+            (target / "src/lib.rs").write_text("pub fn bad() { dbg!(42); }\n", encoding="utf-8")
+            rc_vf, out_vf = _run_cli("verify", "--target", str(target), "--json")
+            self.assertEqual(rc_vf, 1, out_vf)
+            self.assertEqual(json.loads(out_vf)["fitnessViolations"][0]["rule"], "no-dbg-macro")
+
+            # 4. --no-seed-fitness leaves .agents/fitness.json empty
+            target_ns = root / "unseeded_repo"
+            target_ns.mkdir()
+            rc_ns, out_ns = _run_cli(
+                "apply",
+                "--vars", str(vars_file),
+                "--target", str(target_ns),
+                "--kit-root", str(KIT_ROOT),
+                "--overlay", str(overlay),
+                "--no-seed-fitness",
+            )
+            self.assertEqual(rc_ns, 0, out_ns)
+            fdoc_ns = json.loads((target_ns / ".agents/fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(fdoc_ns["bannedPatterns"], [])
+
+    def test_v15_impact_blast_radius_and_test_selector_plus_mcp(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "impact_repo"
+            (repo / "src").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+
+            def git(*args: str) -> str:
+                res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+                return res.stdout
+
+            git("init", "-b", "main")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "Tester")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+
+            (repo / "src/auth.py").write_text("class AuthVerifier:\n    def check_token(self): return True\n", encoding="utf-8")
+            (repo / "src/service.py").write_text("from src.auth import AuthVerifier\ndef serve(): return AuthVerifier()\n", encoding="utf-8")
+            (repo / "src/api.py").write_text("from src.service import serve\ndef route(): return serve()\n", encoding="utf-8")
+            (repo / "tests/test_auth.py").write_text("def test_token(): assert True\n", encoding="utf-8")
+            (repo / "tests/test_api.py").write_text("from src.api import route\ndef test_route(): assert route()\n", encoding="utf-8")
+            (repo / "tests/test_unrelated.py").write_text("def test_other(): assert 1 == 1\n", encoding="utf-8")
+
+            # Establish co-change history between src/auth.py and src/auth_schema.py across 2 commits
+            for rev in (1, 2):
+                (repo / "src/auth.py").write_text(
+                    f"class AuthVerifier:\n    REV = {rev}\n    def check_token(self): return True\n",
+                    encoding="utf-8",
+                )
+                (repo / "src/auth_schema.py").write_text(f"SCHEMA_V = {rev}\n", encoding="utf-8")
+                git("add", ".")
+                git("commit", "-m", f"feat: auth rev {rev}")
+
+            # Modify ONLY src/auth.py in working tree
+            (repo / "src/auth.py").write_text(
+                "class AuthVerifier:\n    REV = 3\n    def check_token(self): return True\n",
+                encoding="utf-8",
+            )
+
+            # 1. Default git-diff impact at depth=2
+            rc_imp, out_imp = _run_cli("impact", "--target", str(repo), "--depth", "2", "--json")
+            self.assertEqual(rc_imp, 0, out_imp)
+            p_imp = json.loads(out_imp)
+            self.assertEqual(p_imp["targetFiles"], ["src/auth.py"])
+            self.assertEqual(p_imp["directDependents"], ["src/service.py"])
+            self.assertEqual(p_imp["transitiveDependents"], ["src/api.py"])
+            self.assertEqual(p_imp["cochangePartners"], ["src/auth_schema.py"])
+            self.assertIn("tests/test_auth.py", p_imp["affectedTests"])
+            self.assertNotIn("tests/test_unrelated.py", p_imp["affectedTests"])
+
+            # 2. Depth=3 reaches tests/test_api.py transitively!
+            rc_d3, out_d3 = _run_cli("impact", "--target", str(repo), "--files", "src/auth.py", "--depth", "3", "--json")
+            self.assertEqual(rc_d3, 0, out_d3)
+            self.assertIn("tests/test_api.py", json.loads(out_d3)["affectedTests"])
+
+            # 3. 14th MCP tool analyze_impact
+            mcp_req = {
+                "jsonrpc": "2.0",
+                "id": 88,
+                "method": "tools/call",
+                "params": {"name": "analyze_impact", "arguments": {"files": ["src/service.py"], "depth": 2}},
+            }
+            in_b = io.BytesIO((json.dumps(mcp_req) + "\n").encode("utf-8"))
+            out_b = io.BytesIO()
+            self.assertEqual(interlinked.run_mcp_server(KIT_ROOT, repo, in_stream=in_b, out_stream=out_b), 0)
+            resp = json.loads(out_b.getvalue().decode("utf-8").strip())
+            imp_mcp = json.loads(resp["result"]["content"][0]["text"])
+            self.assertEqual(imp_mcp["directDependents"], ["src/api.py"])
+            self.assertIn("tests/test_api.py", imp_mcp["affectedTests"])
+
+    def test_v15_disjoint_task_file_leases_and_guard_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "lease_repo"
+            (repo / "src/auth").mkdir(parents=True)
+            (repo / "src/billing").mkdir(parents=True)
+
+            def git(*args: str) -> str:
+                res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+                return res.stdout
+
+            git("init", "-b", "main")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "Tester")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.autocrlf", "false")
+            (repo / "src/auth/login.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "src/billing/charge.py").write_text("y = 2\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "chore: init")
+            git("checkout", "-b", "feat/parallel")
+
+            _run_cli("tasks", "--target", str(repo), "init")
+            _run_cli("tasks", "--target", str(repo), "add", "--id", "T-1", "--title", "Auth work")
+            _run_cli("tasks", "--target", str(repo), "add", "--id", "T-2", "--title", "Billing work")
+            _run_cli("tasks", "--target", str(repo), "add", "--id", "T-3", "--title", "Colliding auth edit")
+
+            # 1. Agent A claims T-1 with src/auth/**
+            rc1, out1 = _run_cli(
+                "tasks", "--target", str(repo), "claim", "--id", "T-1", "--owner", "agent-a", "--files", "src/auth/**", "--json"
+            )
+            self.assertEqual(rc1, 0, out1)
+            self.assertEqual(json.loads(out1)["task"]["files"], ["src/auth/**"])
+
+            # 2. Agent B claims T-2 with disjoint src/billing/** -> PASS
+            rc2, out2 = _run_cli(
+                "tasks", "--target", str(repo), "claim", "--id", "T-2", "--owner", "agent-b", "--files", "src/billing/**", "--json"
+            )
+            self.assertEqual(rc2, 0, out2)
+
+            # 3. Agent C attempts T-3 with overlapping file OR broad wildcard -> FAIL with exit 1 & clear message
+            for bad_glob in ("src/auth/login.py", "src/**", "**/*.py"):
+                rc3, out3 = _run_cli(
+                    "tasks", "--target", str(repo), "claim", "--id", "T-3", "--owner", "agent-c", "--files", bad_glob, "--json"
+                )
+                self.assertEqual(rc3, 1, f"Expected overlap failure for {bad_glob}: {out3}")
+                p3 = json.loads(out3)
+                self.assertFalse(p3["ok"])
+                self.assertIn("T-1", p3["error"])
+                self.assertIn("agent-a", p3["error"])
+
+            # 4. guard --staged --owner enforces active task leases!
+            (repo / "src/auth/login.py").write_text("x = 2\n", encoding="utf-8")
+            git("add", "src/auth/login.py")
+
+            # Wrong owner (agent-b) is blocked with task-lease-conflict
+            rc_gb, out_gb = _run_cli("guard", "--target", str(repo), "--staged", "--owner", "agent-b", "--json")
+            self.assertEqual(rc_gb, 1, out_gb)
+            v_kinds = [v["kind"] for v in json.loads(out_gb)["violations"]]
+            self.assertIn("task-lease-conflict", v_kinds)
+
+            # INTERLINKED_OWNER env var fallback also enforces lease
+            old_env = os.environ.get("INTERLINKED_OWNER")
+            try:
+                os.environ["INTERLINKED_OWNER"] = "agent-b"
+                rc_ge, out_ge = _run_cli("guard", "--target", str(repo), "--staged", "--json")
+                self.assertEqual(rc_ge, 1, out_ge)
+                self.assertTrue(any(v["kind"] == "task-lease-conflict" for v in json.loads(out_ge)["violations"]))
+            finally:
+                if old_env is None:
+                    os.environ.pop("INTERLINKED_OWNER", None)
+                else:
+                    os.environ["INTERLINKED_OWNER"] = old_env
+
+            # Lease holder (agent-a) passes guard --staged cleanly!
+            rc_ga, out_ga = _run_cli("guard", "--target", str(repo), "--staged", "--owner", "agent-a", "--json")
+            self.assertEqual(rc_ga, 0, out_ga)
+
+            # Once T-1 is done, lease is released and agent-b / agent-c can proceed
+            _run_cli("tasks", "--target", str(repo), "done", "--id", "T-1")
+            rc_free, out_free = _run_cli("guard", "--target", str(repo), "--staged", "--owner", "agent-b", "--json")
+            self.assertEqual(rc_free, 0, out_free)
+
+    def test_v15_emit_ci_sha_pinned_workflow_and_overwrite_protection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "ci_repo"
+            repo.mkdir()
+            wf_path = repo / ".github/workflows/interlinked.yml"
+
+            # 1. --dry-run writes nothing
+            rc_dry, out_dry = _run_cli("emit-ci", "--target", str(repo), "--dry-run", "--json")
+            self.assertEqual(rc_dry, 0, out_dry)
+            self.assertFalse(wf_path.exists())
+            self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262", json.loads(out_dry)["content"])
+
+            # 2. Normal write creates SHA-pinned minimal workflow
+            rc_w, out_w = _run_cli("emit-ci", "--target", str(repo), "--json")
+            self.assertEqual(rc_w, 0, out_w)
+            self.assertTrue(wf_path.is_file())
+            yml = wf_path.read_text(encoding="utf-8")
+            self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4", yml)
+            self.assertIn("permissions:\n  contents: read", yml)
+            self.assertIn("python3 .agents/interlinked.py doctor --target . --strict", yml)
+            self.assertIn("pull_request:", yml)
+            self.assertIn("branches: [main]", yml)
+
+            # 3. Refuses to overwrite without --force (exits 1)
+            wf_path.write_text("# custom workflow\n", encoding="utf-8")
+            rc_dup, out_dup = _run_cli("emit-ci", "--target", str(repo), "--json")
+            self.assertEqual(rc_dup, 1, out_dup)
+            self.assertFalse(json.loads(out_dup)["ok"])
+            self.assertEqual(wf_path.read_text(encoding="utf-8"), "# custom workflow\n")
+
+            # 4. --force overwrites cleanly
+            rc_f, out_f = _run_cli("emit-ci", "--target", str(repo), "--force", "--json")
+            self.assertEqual(rc_f, 0, out_f)
+            self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262", wf_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

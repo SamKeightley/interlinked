@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "14.0.1",
+  "version": "15.0.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
-  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: deterministic interlinked.py engine (apply, check, check-update, verify, budget, guard, posture, install-hooks, run backpressure + stuck-loop breaker, scan-skills supply-chain scanner, PageRank repo map, dependency-aware tasks DAG, doctor 0-100 health dashboard, upgrade Mode 3, --stealth Mode 4, declarative .agents/fitness.json, temporal cochange radar, agentskills.io validate-pack, extends org overlays, and 12-tool read-only MCP stdio server), 30 core items, 10 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, Ring 2 pack.schema.json, and empirical evals/ benchmark harness.",
+  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws: vendored zero-dep .agents/interlinked.py runtime (apply, inspect --emit-vars, check, check-update, verify --changed, budget, guard --owner, posture, install-hooks, run backpressure + stuck-loop breaker, scan-skills supply-chain scanner, PageRank repo map --changed, impact blast-radius & test selector, dependency-aware tasks DAG with file leases, emit-ci SHA-pinned workflow generator, doctor 0-100 health dashboard, upgrade Mode 3, --stealth Mode 4, pack-seeded .agents/fitness.json, temporal cochange radar, agentskills.io validate-pack, extends org overlays, and 14-tool read-only MCP stdio server), 30 core items, 10 thin agent shims, 14 language/compute stacks, 26 orthogonal domain packs, 12 presets, <=160-char skill frontmatter diet, Ring 2 pack.schema.json, and automated worktree evals/ benchmark harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "upstreamRepo": "https://github.com/SamKeightley/interlinked",
   "upstreamManifestUrl": "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json",

@@ -1,10 +1,6 @@
 ---
 name: sync-docs
-description: >-
-  Use this skill before opening a PR or after changing public APIs, CLI flags,
-  configuration, env vars, or user-visible behavior—as well as when writing new
-  guides, wikis, or READMEs—to guarantee code-to-docs parity, Diataxis clarity,
-  typographic polish, publication-grade visuals/charts, and working links.
+description: Use when changing public APIs, CLI flags, or configs before a PR, or writing guides, to sync docs, Diataxis lanes, and links.
 ---
 
 # Sync & Author Documentation

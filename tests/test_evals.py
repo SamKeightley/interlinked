@@ -1,0 +1,347 @@
+"""Stdlib unittest suite for evals/run_eval.py (3-arm worktree harness)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from evals import run_eval
+
+KIT_ROOT = Path(__file__).resolve().parent.parent
+TASKS_JSON = KIT_ROOT / "evals" / "tasks.json"
+
+
+def _rmtree_readonly(func, path, _exc_info) -> None:
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
+def _run_eval_cli(*argv: str) -> tuple[int, str, str]:
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+        rc = run_eval.main(list(argv))
+    return rc, out_buf.getvalue(), err_buf.getvalue()
+
+
+def _init_fixture_repo(repo_dir: Path) -> None:
+    (repo_dir / "src").mkdir(parents=True, exist_ok=True)
+    (repo_dir / "src" / "pagination.py").write_text(
+        "def paginate(items, page=1, page_size=10):\n"
+        "    start = max(0, (page - 1) * page_size - 1)\n"
+        "    return items[start:start + page_size]\n",
+        encoding="utf-8",
+    )
+    for args in (
+        ("init",),
+        ("config", "user.name", "test-eval"),
+        ("config", "user.email", "test@interlinked.local"),
+        ("config", "commit.gpgsign", "false"),
+        ("add", "-A"),
+        ("commit", "-m", "chore: seed pagination fixture"),
+    ):
+        res = subprocess.run(
+            ["git", "-C", str(repo_dir), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise AssertionError(f"git {' '.join(args)} failed: {res.stderr}")
+
+
+class TestEvalsHarness(unittest.TestCase):
+    def test_validate_cli_and_schema_checks(self) -> None:
+        rc, out, err = _run_eval_cli("--validate")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("VALID: 8 tasks, 3 arms validated cleanly.", out)
+        self.assertIn("`t1-localized-bugfix`", out)
+
+        # Backwards-compatible explicit --tasks path to a custom tasks.json
+        with tempfile.TemporaryDirectory() as td:
+            bad_path = Path(td) / "bad_tasks.json"
+            bad_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "suite": "bad-suite",
+                        "arms": [{"id": "bare"}],
+                        "tasks": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc_bad, _, err_bad = _run_eval_cli("--validate", "--tasks", str(bad_path))
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("Expected 3 distinct arms", err_bad)
+
+    def test_export_matrix_markdown_and_json(self) -> None:
+        rc_md, out_md, err_md = _run_eval_cli("--export-matrix", "--format", "markdown", "--trials", "2")
+        self.assertEqual(rc_md, 0, err_md)
+        self.assertIn("# Run Plan: interlinked-empirical-v1", out_md)
+        self.assertIn("**Total Scheduled Runs:** 48", out_md)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_file = Path(td) / "plan.json"
+            rc_js, out_js, err_js = _run_eval_cli(
+                "--export-matrix",
+                "--format",
+                "json",
+                "--trials",
+                "2",
+                "--out",
+                str(out_file),
+            )
+            self.assertEqual(rc_js, 0, err_js)
+            self.assertIn("Wrote run matrix (48 runs)", out_js)
+            plan = json.loads(out_file.read_text(encoding="utf-8"))
+            self.assertEqual(plan["totalRuns"], 48)
+            self.assertEqual(plan["trialsPerCell"], 2)
+            self.assertEqual(len(plan["runs"]), 48)
+
+    def test_score_markdown_and_json_metrics(self) -> None:
+        sample_runs = {
+            "runs": [
+                {
+                    "task_id": "t4-convergent-security-audit",
+                    "arm": "bare",
+                    "trial": 1,
+                    "solved": False,
+                    "tokens": 2000,
+                    "tool_calls": 6,
+                    "mutation_kill_rate": 0.50,
+                    "true_positives": 1,
+                    "false_positives": 2,
+                    "false_negatives": 1,
+                },
+                {
+                    "task_id": "t4-convergent-security-audit",
+                    "arm": "init-auto",
+                    "trial": 1,
+                    "solved": False,
+                    "tokens": 4000,
+                    "tool_calls": 9,
+                    "mutation_kill_rate": 60.0,
+                    "true_positives": 2,
+                    "false_positives": 1,
+                    "false_negatives": 0,
+                },
+                {
+                    "task_id": "t4-convergent-security-audit",
+                    "arm": "interlinked",
+                    "trial": 1,
+                    "solved": True,
+                    "tokens": 2400,
+                    "tool_calls": 5,
+                    "mutation_kill_rate": 0.90,
+                    "true_positives": 2,
+                    "false_positives": 0,
+                    "false_negatives": 0,
+                },
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            res_file = Path(td) / "results.json"
+            res_file.write_text(json.dumps(sample_runs), encoding="utf-8")
+
+            rc_js, out_js, err_js = _run_eval_cli("--score", str(res_file), "--format", "json")
+            self.assertEqual(rc_js, 0, err_js)
+            report = json.loads(out_js)
+            il = report["arms"]["interlinked"]
+            self.assertEqual(il["solveRatePct"], 100.0)
+            self.assertEqual(il["medianTokens"], 2400.0)
+            self.assertEqual(il["tokenDeltaVsBarePct"], 20.0)
+            self.assertEqual(il["tokenDeltaVsInitPct"], -40.0)
+            self.assertEqual(il["medianMutationKillPct"], 90.0)
+            self.assertEqual(il["auditF1Pct"], 100.0)
+
+            rc_md, out_md, err_md = _run_eval_cli("--score", str(res_file), "--format", "markdown")
+            self.assertEqual(rc_md, 0, err_md)
+            self.assertIn("# Evaluation Score Report:", out_md)
+            self.assertIn("| `interlinked` | 1 | 100.0% | 2,400 | +20.0% | -40.0% | 5.0 | 90.0% |", out_md)
+
+    def test_execute_three_arms_worktree_isolation_and_pruning(self) -> None:
+        tmp_root = Path(tempfile.mkdtemp(prefix="il-test-eval-exec-")).resolve()
+        try:
+            repo_dir = tmp_root / "repo"
+            repo_dir.mkdir()
+            _init_fixture_repo(repo_dir)
+            out_json = tmp_root / "exec_results.json"
+
+            # Cross-platform sys.executable -c mock agent checking arm files inside isolated worktree
+            agent_code = (
+                "import json, os, pathlib; "
+                "has_idx = pathlib.Path('.agents/INDEX.md').is_file(); "
+                "has_ag = pathlib.Path('AGENTS.md').is_file(); "
+                "ag_lines = len(pathlib.Path('AGENTS.md').read_text(encoding='utf-8').splitlines()) if has_ag else 0; "
+                "assert os.environ['INTERLINKED_EVAL_TASK_ID'] == 't1-localized-bugfix'; "
+                "assert pathlib.Path(os.environ['INTERLINKED_EVAL_PROMPT_FILE']).is_file(); "
+                "mode = ('interlinked' if (has_idx and 0 < ag_lines < 100) "
+                "else ('init-auto' if (not has_idx and ag_lines >= 180) else 'bare')); "
+                "tok = {'bare': 1100, 'init-auto': 2500, 'interlinked': 1250}[mode]; "
+                "tools = {'bare': 5, 'init-auto': 8, 'interlinked': 3}[mode]; "
+                "pathlib.Path('fix_result.txt').write_text(mode, encoding='utf-8'); "
+                "print('INTERLINKED_EVAL_METRICS: ' + json.dumps({'tokens': tok, 'tool_calls': tools, 'mutation_kill_rate': 0.95 if mode == 'interlinked' else 0.4}))"
+            )
+            verify_code = (
+                "import pathlib, sys; "
+                "p = pathlib.Path('fix_result.txt'); "
+                "sys.exit(0 if (p.is_file() and p.read_text(encoding='utf-8').strip() == 'interlinked') else 1)"
+            )
+            agent_cmd = f'"{sys.executable}" -c "{agent_code}"'
+            verify_cmd = f'"{sys.executable}" -c "{verify_code}"'
+
+            rc, out, err = _run_eval_cli(
+                "--execute",
+                "--repo",
+                str(repo_dir),
+                "--tasks",
+                "t1-localized-bugfix",
+                "--trials",
+                "1",
+                "--agent-cmd",
+                agent_cmd,
+                "--verify-cmd",
+                verify_cmd,
+                "--out",
+                str(out_json),
+                "--format",
+                "json",
+                "--kit-root",
+                str(KIT_ROOT),
+            )
+            self.assertEqual(rc, 0, f"stderr={err}\nstdout={out}")
+
+            score_report = json.loads(out)
+            self.assertEqual(score_report["arms"]["bare"]["solveRatePct"], 0.0)
+            self.assertEqual(score_report["arms"]["init-auto"]["solveRatePct"], 0.0)
+            self.assertEqual(score_report["arms"]["interlinked"]["solveRatePct"], 100.0)
+            self.assertEqual(score_report["arms"]["interlinked"]["medianTokens"], 1250.0)
+            self.assertEqual(score_report["arms"]["interlinked"]["tokenDeltaVsInitPct"], -50.0)
+
+            saved = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(len(saved["runs"]), 3)
+            by_arm = {r["arm"]: r for r in saved["runs"]}
+            self.assertFalse(by_arm["bare"]["solved"])
+            self.assertFalse(by_arm["init-auto"]["solved"])
+            self.assertTrue(by_arm["interlinked"]["solved"])
+            self.assertEqual(by_arm["interlinked"]["tool_calls"], 3)
+
+            # Confirm base repository remained 100% untouched and all trial worktrees were pruned
+            self.assertFalse((repo_dir / "fix_result.txt").exists())
+            self.assertFalse((repo_dir / "AGENTS.md").exists())
+            self.assertFalse((repo_dir / ".agents").exists())
+            wt_list = subprocess.run(
+                ["git", "-C", str(repo_dir), "worktree", "list", "--porcelain"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            worktree_headers = [ln for ln in wt_list.stdout.splitlines() if ln.startswith("worktree ")]
+            self.assertEqual(len(worktree_headers), 1, f"Expected 100% pruned worktrees, got:\n{wt_list.stdout}")
+        finally:
+            shutil.rmtree(tmp_root, onerror=_rmtree_readonly)
+
+    def test_execute_synthetic_repo_and_metrics_file_fallback(self) -> None:
+        # Omit --repo to exercise automatic synthetic git fixture repo + INTERLINKED_EVAL_METRICS_FILE
+        agent_code = (
+            "import json, os, pathlib; "
+            "mf = pathlib.Path(os.environ['INTERLINKED_EVAL_METRICS_FILE']); "
+            "mf.write_text(json.dumps({'tokens': 777, 'tool_calls': 2}), encoding='utf-8')"
+        )
+        agent_cmd = f'"{sys.executable}" -c "{agent_code}"'
+        rc, out, err = _run_eval_cli(
+            "--execute",
+            "--arms",
+            "interlinked",
+            "--tasks",
+            "t1-localized-bugfix",
+            "--trials",
+            "1",
+            "--agent-cmd",
+            agent_cmd,
+            "--format",
+            "markdown",
+            "--kit-root",
+            str(KIT_ROOT),
+        )
+        self.assertEqual(rc, 0, f"stderr={err}\nstdout={out}")
+        self.assertIn("| `interlinked` | 1 | 100.0% | 777 |", out)
+
+    def test_execute_placeholders_token_estimate_and_error_guards(self) -> None:
+        # Verify argv placeholders ({prompt_file}, {worktree}, {task_id}, {arm}, {trial})
+        # and default prompt+context+output token estimation when no explicit metrics are emitted
+        agent_code = (
+            "import pathlib, sys; "
+            "pf, wt, tid, arm, tr = sys.argv[1:6]; "
+            "assert tid == 't1-localized-bugfix' and tr == '1'; "
+            "assert arm in ('bare', 'init-auto'); "
+            "assert pathlib.Path(pf).is_file() and pathlib.Path(wt).is_dir()"
+        )
+        agent_cmd = (
+            f'"{sys.executable}" -c "{agent_code}" '
+            '"{prompt_file}" "{worktree}" "{task_id}" "{arm}" "{trial}"'
+        )
+        rc, out, err = _run_eval_cli(
+            "--execute",
+            "--arms",
+            "bare,init-auto",
+            "--tasks",
+            "t1-localized-bugfix",
+            "--trials",
+            "1",
+            "--agent-cmd",
+            agent_cmd,
+            "--format",
+            "json",
+            "--kit-root",
+            str(KIT_ROOT),
+        )
+        self.assertEqual(rc, 0, f"stderr={err}\nstdout={out}")
+        report = json.loads(out)
+        # 190-line init-auto AGENTS.md should yield strictly higher estimated tokens than bare
+        self.assertGreater(
+            report["arms"]["init-auto"]["medianTokens"],
+            report["arms"]["bare"]["medianTokens"],
+        )
+        self.assertEqual(report["arms"]["bare"]["medianToolCalls"], 1.0)
+
+        # Reject unknown arm or task ID cleanly
+        with self.assertRaises(SystemExit):
+            _run_eval_cli(
+                "--execute",
+                "--arms",
+                "unknown-arm",
+                "--tasks",
+                "t1-localized-bugfix",
+                "--trials",
+                "1",
+                "--agent-cmd",
+                agent_cmd,
+            )
+        with self.assertRaises(SystemExit):
+            _run_eval_cli(
+                "--execute",
+                "--tasks",
+                "nonexistent-task",
+                "--trials",
+                "1",
+                "--agent-cmd",
+                agent_cmd,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

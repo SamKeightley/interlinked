@@ -2,6 +2,22 @@
   "id": "architecture-health",
   "name": "Architecture Health, Modularization & Day-1 Ratchet",
   "description": "Enforces Ousterhout deep modules, Parnas/Connascence file splitting, design pattern selection, Functional Core / Imperative Shell, and Day-1 Quality Ratchets (cognitive complexity, jscpd clone detection, dead-code gates, fitness functions).",
+  "fitnessDefaults": {
+    "maxFileLines": [
+      {
+        "name": "source-god-file-ceiling",
+        "glob": "src/**/*",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/generated/**",
+          "**/*.lock",
+          "**/*.json",
+          "**/*.snap"
+        ],
+        "maxLines": 2000
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/domains/architecture-health/rules/architecture-health.md",

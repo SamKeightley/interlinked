@@ -1,9 +1,6 @@
 ---
 name: performance-audit
-description: >-
-  Use this skill when auditing code for efficiency, latency, throughput,
-  memory usage, or algorithmic bottlenecks—enforcing a measure-first
-  workflow that forbids speculative micro-optimizations.
+description: Use when auditing latency, throughput, memory, or algorithmic hotspots to enforce statistical baselines before any optimization.
 ---
 
 # Measure-First Performance Audit

@@ -18,6 +18,21 @@
     "typecheck": "pyright",
     "securityGate": "ruff check --select S . && pip-audit"
   },
+  "fitnessDefaults": {
+    "maxFileLines": [
+      {
+        "name": "python-module-line-cap",
+        "glob": "src/**/*.py",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/test_*.py",
+          "**/*_test.py",
+          "**/migrations/**"
+        ],
+        "maxLines": 1200
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/python/rules/python.md",

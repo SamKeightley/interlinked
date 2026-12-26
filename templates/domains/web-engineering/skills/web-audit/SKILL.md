@@ -1,9 +1,6 @@
 ---
 name: web-audit
-description: >-
-  Use this skill to run a bounded production audit of a web application or
-  website—verifying HTTP security headers (CSP, HSTS, CORS, cookies), caching
-  and compression, JS/media/font budgets, technical SEO, and network resilience.
+description: Use before shipping web apps or sites to audit CSP/HSTS/CORS headers, caching, JS/media/font budgets, technical SEO, and resilience.
 ---
 
 # Convergent Web Platform Audit
