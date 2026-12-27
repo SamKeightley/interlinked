@@ -1210,7 +1210,7 @@ def _apply_resolve_options(
     elif cfg.get("multiAgentDefault") is False:
         multi_agent_default = False
     else:
-        multi_agent_default = bool(cfg.get("multiAgentDefault", True))
+        multi_agent_default = bool(cfg.get("multiAgentDefault", False))
     if no_emit_agents_arg:
         emit_agents = False
     elif emit_agents_arg:
@@ -3395,7 +3395,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                 "upstreamManifestUrl", lock.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL)
             ),
             "posture": lock.get("posture", "standard"),
-            "multiAgentDefault": bool(lock.get("multiAgentDefault", True)),
+            "multiAgentDefault": bool(lock.get("multiAgentDefault", False)),
             "emitCommands": bool(lock.get("emitCommands", False)),
             "emitAgents": bool(lock.get("emitAgents", False)),
             "embedCli": embed_cli,
@@ -9288,7 +9288,7 @@ def _inspect_resolve_shims_and_options(
         "shims": shims,
         "posture": posture,
         "emit_glob": bool(user_defaults.get("emitGlobShims", False)),
-        "multi_agent_default": False if user_defaults.get("multiAgentDefault") is False else True,
+        "multi_agent_default": True if user_defaults.get("multiAgentDefault") is True else False,
         "emit_commands": bool(user_defaults.get("emitCommands", False)),
         "emit_agents": bool(user_defaults.get("emitAgents", False)),
     }
@@ -10712,7 +10712,7 @@ def _evaluate_init(
     elif multi_agent_override is not None:
         multi_agent = bool(multi_agent_override)
     else:
-        multi_agent = bool(vtpl.get("multiAgentDefault", True))
+        multi_agent = bool(vtpl.get("multiAgentDefault", False))
 
     eff_emit_commands = bool(emit_commands or vtpl.get("emitCommands", False))
     if no_emit_agents:
@@ -11792,7 +11792,7 @@ def _evaluate_orchestrate_status(target: Path) -> dict[str, Any]:
             pass
 
     installed = (target / "AGENTS.md").is_file() or lock_path.is_file()
-    multi_agent = False if lock.get("multiAgentDefault") is False else True
+    multi_agent = True if lock.get("multiAgentDefault") is True else False
     posture = _load_posture(target)
 
     tasks_info = _evaluate_tasks_read(target)
@@ -12133,7 +12133,7 @@ def run_tui(
         )
         choice = _tui_select_choice(
             [
-                ("1", "Apply recommended setup (Multi-Agent ON)"),
+                ("1", "Apply recommended setup (Multi-Agent OFF)"),
                 ("2", "Apply in Stealth Mode (.git/info/exclude, zero git diff)"),
                 ("3", "Apply + save as my global default (~/.interlinked.json)"),
                 ("q", "Quit without changes"),
@@ -12217,7 +12217,7 @@ def run_tui(
                 except (OSError, json.JSONDecodeError):
                     pass
             else:
-                lock_obj = {"interlinkedVersion": ver, "multiAgentDefault": True}
+                lock_obj = {"interlinkedVersion": ver, "multiAgentDefault": False}
             lock_obj["posture"] = nxt_p
             _write_text(lock_path, json.dumps(lock_obj, indent=2) + "\n", _detect_newline(target), dry_run=False)
             out.write(f"Posture cycled: {posture} -> {nxt_p}\n")
@@ -12442,7 +12442,7 @@ def _ui_api_state(
         "manifest": catalog,
         "lock": {
             "posture": _load_posture(target),
-            "multiAgentDefault": False if lock.get("multiAgentDefault") is False else True,
+            "multiAgentDefault": True if lock.get("multiAgentDefault") is True else False,
             "emitCommands": bool(lock.get("emitCommands", False)),
             "emitAgents": bool(lock.get("emitAgents", False)),
             "emitGlobShims": bool(lock.get("emitGlobShims", False)),
@@ -12774,7 +12774,7 @@ pre.brief {{
     <h2>One-Click Zero-JSON Bootstrap</h2>
     <p style="margin:0 0 10px;color:var(--muted);font-size:0.9rem;" id="inspectSummary"></p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;">
-      <button class="btn" type="button" onclick="runInit(false)">Bootstrap Recommended (Multi-Agent ON)</button>
+      <button class="btn" type="button" onclick="runInit(false)">Bootstrap Recommended (Multi-Agent OFF)</button>
       <button class="btn secondary" type="button" onclick="runInit(true)">Bootstrap Stealth (.git/info/exclude)</button>
     </div>
   </section>
@@ -13034,7 +13034,7 @@ async function addAllowCmd() {{
 }}
 
 async function runInit(stealth) {{
-  await api("POST", "/api/init", {{ stealth, multiAgentDefault: true }});
+  await api("POST", "/api/init", {{ stealth, multiAgentDefault: false }});
   toast("Bootstrapped repository");
   await refresh();
 }}

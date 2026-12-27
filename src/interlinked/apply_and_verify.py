@@ -479,7 +479,7 @@ def _apply_resolve_options(
     elif cfg.get("multiAgentDefault") is False:
         multi_agent_default = False
     else:
-        multi_agent_default = bool(cfg.get("multiAgentDefault", True))
+        multi_agent_default = bool(cfg.get("multiAgentDefault", False))
     if no_emit_agents_arg:
         emit_agents = False
     elif emit_agents_arg:

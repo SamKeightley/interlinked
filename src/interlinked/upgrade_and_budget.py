@@ -223,7 +223,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                 "upstreamManifestUrl", lock.get("upstreamManifestUrl", DEFAULT_UPSTREAM_MANIFEST_URL)
             ),
             "posture": lock.get("posture", "standard"),
-            "multiAgentDefault": bool(lock.get("multiAgentDefault", True)),
+            "multiAgentDefault": bool(lock.get("multiAgentDefault", False)),
             "emitCommands": bool(lock.get("emitCommands", False)),
             "emitAgents": bool(lock.get("emitAgents", False)),
             "embedCli": embed_cli,

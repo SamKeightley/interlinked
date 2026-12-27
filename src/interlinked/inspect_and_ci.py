@@ -705,7 +705,7 @@ def _inspect_resolve_shims_and_options(
         "shims": shims,
         "posture": posture,
         "emit_glob": bool(user_defaults.get("emitGlobShims", False)),
-        "multi_agent_default": False if user_defaults.get("multiAgentDefault") is False else True,
+        "multi_agent_default": True if user_defaults.get("multiAgentDefault") is True else False,
         "emit_commands": bool(user_defaults.get("emitCommands", False)),
         "emit_agents": bool(user_defaults.get("emitAgents", False)),
     }

@@ -276,7 +276,7 @@ def _evaluate_init(
     elif multi_agent_override is not None:
         multi_agent = bool(multi_agent_override)
     else:
-        multi_agent = bool(vtpl.get("multiAgentDefault", True))
+        multi_agent = bool(vtpl.get("multiAgentDefault", False))
 
     eff_emit_commands = bool(emit_commands or vtpl.get("emitCommands", False))
     if no_emit_agents:
@@ -1356,7 +1356,7 @@ def _evaluate_orchestrate_status(target: Path) -> dict[str, Any]:
             pass
 
     installed = (target / "AGENTS.md").is_file() or lock_path.is_file()
-    multi_agent = False if lock.get("multiAgentDefault") is False else True
+    multi_agent = True if lock.get("multiAgentDefault") is True else False
     posture = _load_posture(target)
 
     tasks_info = _evaluate_tasks_read(target)

@@ -739,7 +739,7 @@ class TestOrchestrateAndTasks(unittest.TestCase):
             rc_st, out_st = _run_cli("orchestrate", "status", "--target", str(repo), "--json")
             self.assertEqual(rc_st, 0, out_st)
             p_st = json.loads(out_st)
-            self.assertTrue(p_st["multiAgentDefault"])
+            self.assertFalse(p_st["multiAgentDefault"])
             self.assertEqual(p_st["readiness"], "wave-0-contracts")
             self.assertEqual([t["id"] for t in p_st["waves"]["wave0"]], ["O-0"])
             self.assertEqual([t["id"] for t in p_st["waves"]["wave2"]], ["O-VERIFY"])

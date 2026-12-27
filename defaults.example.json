@@ -6,7 +6,7 @@
   ],
   "gitPolicy": "pr-first-zero-ai-trailers",
   "posture": "standard",
-  "multiAgentDefault": true,
+  "multiAgentDefault": false,
   "emitCommands": true,
   "emitAgents": true,
   "shardedAgents": true,

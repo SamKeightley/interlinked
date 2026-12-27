@@ -140,7 +140,7 @@ class TestMcpAndUi(unittest.TestCase):
             self.assertIn("[PASS] Bootstrapped", txt1)
             self.assertTrue((repo / "AGENTS.md").is_file())
             lock = json.loads((repo / interlinked.LOCK_REL).read_text(encoding="utf-8"))
-            self.assertTrue(lock["multiAgentDefault"])
+            self.assertFalse(lock["multiAgentDefault"])
             self.assertEqual(lock["posture"], "standard")
 
             # 2. Bootstrapped repo: run Doctor ('1'), cycle posture ('4': standard -> raised), check orchestrate ('2'), quit ('q')
@@ -148,10 +148,10 @@ class TestMcpAndUi(unittest.TestCase):
             rc2 = interlinked.run_tui(KIT_ROOT, repo, in_stream=io.StringIO("1\n4\n2\nq\n"), out_stream=out2)
             self.assertEqual(rc2, 0, out2.getvalue())
             txt2 = out2.getvalue()
-            self.assertIn("Posture: standard · Multi-Agent: ON", txt2)
+            self.assertIn("Posture: standard · Multi-Agent: OFF", txt2)
             self.assertIn("Doctor: Score 100/100 (Grade A)", txt2)
             self.assertIn("Posture cycled: standard -> raised", txt2)
-            self.assertIn("Orchestrate: Multi-Agent=ON", txt2)
+            self.assertIn("Orchestrate: Multi-Agent=OFF", txt2)
             lock_after = json.loads((repo / interlinked.LOCK_REL).read_text(encoding="utf-8"))
             self.assertEqual(lock_after["posture"], "raised")
 
@@ -317,7 +317,7 @@ class TestMcpAndUi(unittest.TestCase):
 
             rc_tm, out_tm = _run_cli("team", "status", "--target", str(repo), "--json")
             self.assertEqual(rc_tm, 0, out_tm)
-            self.assertTrue(json.loads(out_tm)["multiAgentDefault"])
+            self.assertFalse(json.loads(out_tm)["multiAgentDefault"])
 
             # 2. difflib "did you mean" suggestions across CLI subcommands, packs, domains, presets, shims, and MCP
             with self.assertRaises(SystemExit) as cm_cmd:
