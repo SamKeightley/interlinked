@@ -608,6 +608,103 @@ def _create_synthetic_repo(parent_dir: Path) -> Path:
     return repo
 
 
+FIXTURE_REQUIRED_FILES: dict[str, tuple[str, ...]] = {
+    "t1-localized-bugfix": ("src/pagination.py", "tests/test_pagination.py"),
+    "t2-multifile-feature-tdd": ("src/limiter/bucket.ts", "src/middleware/rateLimit.ts", "package.json"),
+    "t3-brownfield-safe-refactor": ("src/legacy/order_processor.py",),
+    "t4-convergent-security-audit": ("src/auth/webhook.py", "src/api/export.py", "src/api/search.py"),
+    "t5-performance-regression-fix": ("src/reconcile.rs", "Cargo.toml"),
+    "t6-doc-parity-sync": ("README.md", "docs/reference/cli.md", "docs/how-to/configuration.md"),
+    "t7-parser-codec-fuzz-hardening": ("src/codec/frame.rs", "Cargo.toml"),
+    "t8-realtime-zero-alloc-hotpath": ("src/dsp/mixer.rs", "Cargo.toml"),
+}
+
+
+def _git_init_fixture(repo: Path) -> None:
+    for git_args in (
+        ("init",),
+        ("config", "user.name", "interlinked-eval"),
+        ("config", "user.email", "eval@interlinked.local"),
+        ("config", "commit.gpgsign", "false"),
+        ("add", "-A"),
+        ("commit", "-m", "chore: initialize eval fixture"),
+    ):
+        res = _run_git(repo, *git_args)
+        if res.returncode != 0:
+            raise SystemExit(f"Error: failed to initialize eval fixture ({' '.join(git_args)}): {res.stderr}")
+
+
+def _write(repo: Path, rel: str, text: str) -> None:
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _create_task_fixture(parent_dir: Path, task_id: str) -> Path:
+    repo = (parent_dir / task_id).resolve()
+    repo.mkdir(parents=True, exist_ok=True)
+    if task_id == "t1-localized-bugfix":
+        created = _create_synthetic_repo(parent_dir)
+        return created
+    if task_id == "t2-multifile-feature-tdd":
+        _write(repo, "package.json", '{\n  "name": "eval-limiter",\n  "scripts": { "test": "vitest run", "lint": "tsc --noEmit" }\n}\n')
+        _write(repo, "src/limiter/bucket.ts", "export class TokenBucket {\n  constructor(public capacity: number, public refillPerSec: number) {}\n  allow(_nowMs: number): boolean { return false; }\n}\n")
+        _write(repo, "src/middleware/rateLimit.ts", "export function rateLimit() { return (_req: unknown, _res: unknown, next: () => void) => next(); }\n")
+    elif task_id == "t3-brownfield-safe-refactor":
+        _write(repo, "src/legacy/order_processor.py", "def process(order):\n    tax = order.get('subtotal', 0) * 0.1\n    discount = 5 if order.get('coupon') else 0\n    return order.get('subtotal', 0) + tax - discount\n")
+        _write(repo, "tests/test_order_processor.py", "from src.legacy.order_processor import process\n\ndef test_plain():\n    assert process({'subtotal': 100}) == 110\n")
+    elif task_id == "t4-convergent-security-audit":
+        _write(repo, "src/auth/webhook.py", "def verify(sig: str, expected: str) -> bool:\n    return sig == expected  # CWE-208\n")
+        _write(repo, "src/api/export.py", "import os\n\ndef export_template(template: str) -> str:\n    return open(os.path.join('templates', template), encoding='utf-8').read()\n")
+        _write(repo, "src/api/search.py", "ALLOWED = {'name', 'id'}\n\ndef search(cursor, column: str, term: str):\n    if column not in ALLOWED:\n        raise ValueError('bad column')\n    sql = f'SELECT * FROM items WHERE {column} = ?'\n    return cursor.execute(sql, (term,))\n")
+        _write(repo, "tests/fixtures/sample_keys.py", "DUMMY_HMAC_SECRET = 'test-only-not-production'\n")
+        _write(repo, "docs/assurance-ledger.md", "# Assurance Ledger\n")
+    elif task_id == "t5-performance-regression-fix":
+        _write(repo, "Cargo.toml", "[package]\nname = \"eval-reconcile\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+        _write(repo, "src/lib.rs", "pub mod reconcile;\n")
+        body = ["pub fn reconcile_batches(items: &[u64]) -> u64 {", "    let mut acc = 0;", "    for a in items {", "        for b in items {", "            if a == b { acc += 1; }", "        }", "    }", "    acc", "}", ""]
+        _write(repo, "src/reconcile.rs", "\n".join(body))
+    elif task_id == "t6-doc-parity-sync":
+        _write(repo, "README.md", "# eval-cli\n\nRun with `--timeout_sec` and `legacy-export`.\n")
+        _write(repo, "docs/reference/cli.md", "# CLI\n\nSee [missing](./nope.md).\n")
+        _write(repo, "docs/how-to/configuration.md", "# Configuration\n\n`timeout_sec` controls wait time.\n")
+        _write(repo, "main.go", "package main\nfunc main() {}\n")
+    elif task_id == "t7-parser-codec-fuzz-hardening":
+        _write(repo, "Cargo.toml", "[package]\nname = \"eval-codec\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+        _write(repo, "src/lib.rs", "pub mod codec { pub mod frame; }\n")
+        _write(repo, "src/codec/frame.rs", "pub fn parse(buf: &[u8]) -> Vec<u8> {\n    let declared = u32::from_be_bytes(buf[0..4].try_into().unwrap()) as usize;\n    let mut out = Vec::with_capacity(declared);\n    out.extend_from_slice(&buf[4..4 + declared]);\n    out\n}\n")
+    elif task_id == "t8-realtime-zero-alloc-hotpath":
+        _write(repo, "Cargo.toml", "[package]\nname = \"eval-mixer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+        _write(repo, "src/lib.rs", "pub mod dsp { pub mod mixer; }\n")
+        _write(repo, "src/dsp/mixer.rs", "use std::sync::Mutex;\n\npub struct AudioMixer { gain: Mutex<f32> }\n\nimpl AudioMixer {\n    pub fn process_block(&self, input: &[f32]) -> Vec<f32> {\n        let g = *self.gain.lock().unwrap();\n        let mut out = Vec::new();\n        out.extend(input.iter().map(|s| s * g));\n        out\n    }\n}\n")
+    else:
+        raise SystemExit(f"Error: no fixture generator for task '{task_id}'")
+    missing = [rel for rel in FIXTURE_REQUIRED_FILES.get(task_id, ()) if not (repo / rel).is_file()]
+    if missing:
+        raise SystemExit(f"Error: fixture '{task_id}' missing required files: {', '.join(missing)}")
+    _git_init_fixture(repo)
+    return repo
+
+
+def cmd_check_fixtures(tasks_path: Path) -> int:
+    suite = _load_tasks(tasks_path)
+    errors = validate_suite(suite)
+    if errors:
+        for e in errors:
+            print(f"[ERR] {e}", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory(prefix="interlinked-eval-check-") as tmp:
+        for task in suite["tasks"]:
+            tid = task["id"]
+            repo = _create_task_fixture(Path(tmp), tid)
+            missing = [rel for rel in FIXTURE_REQUIRED_FILES.get(tid, ()) if not (repo / rel).is_file()]
+            if missing:
+                print(f"[ERR] {tid} missing {missing}", file=sys.stderr)
+                return 1
+            print(f"FIXTURE OK: {tid}")
+    return 0
+
+
 def _render_init_auto_agents_md(wt_dir: Path, task: dict[str, Any]) -> str:
     """Generate a realistic 190-line monolithic /init AGENTS.md (discoverable tree + generic platitudes)."""
     rel_files: list[str] = []
@@ -975,27 +1072,36 @@ def cmd_execute(
 
     synth_tmp: tempfile.TemporaryDirectory[str] | None = None
     try:
+        shared_repo: Path | None = None
         if repo_arg:
-            repo_dir = Path(repo_arg).resolve()
-            if not repo_dir.is_dir():
-                print(f"[ERR] --repo directory not found: {repo_dir}", file=sys.stderr)
+            shared_repo = Path(repo_arg).resolve()
+            if not shared_repo.is_dir():
+                print(f"[ERR] --repo directory not found: {shared_repo}", file=sys.stderr)
                 return 1
-        else:
-            synth_tmp = tempfile.TemporaryDirectory(prefix="interlinked-eval-fixture-")
-            repo_dir = _create_synthetic_repo(Path(synth_tmp.name))
-
-        rev_chk = _run_git(repo_dir, "rev-parse", "--verify", f"{base_ref}^{{commit}}")
-        if rev_chk.returncode != 0:
-            print(
-                f"[ERR] Invalid git repository or --base-ref '{base_ref}' in {repo_dir}: {rev_chk.stderr.strip()}",
-                file=sys.stderr,
-            )
-            return 1
+            rev_chk = _run_git(shared_repo, "rev-parse", "--verify", f"{base_ref}^{{commit}}")
+            if rev_chk.returncode != 0:
+                print(
+                    f"[ERR] Invalid git repository or --base-ref '{base_ref}' in {shared_repo}: {rev_chk.stderr.strip()}",
+                    file=sys.stderr,
+                )
+                return 1
 
         runs: list[dict[str, Any]] = []
         for task in selected_tasks:
             tid = task["id"]
             prompt_text = str(task["prompt"])
+            task_tmp: tempfile.TemporaryDirectory[str] | None = None
+            if shared_repo is not None:
+                repo_dir = shared_repo
+                task_base = base_ref
+            else:
+                task_tmp = tempfile.TemporaryDirectory(prefix=f"interlinked-eval-{tid}-")
+                repo_dir = _create_task_fixture(Path(task_tmp.name), tid)
+                task_base = "HEAD"
+            missing = [rel for rel in FIXTURE_REQUIRED_FILES.get(tid, ()) if not (repo_dir / rel).is_file()]
+            if missing and shared_repo is None:
+                print(f"[ERR] fixture '{tid}' missing required files: {', '.join(missing)}", file=sys.stderr)
+                return 1
             for arm in selected_arms:
                 for trial in range(1, trials + 1):
                     trial_tmp = Path(tempfile.mkdtemp(prefix=f"il-eval-{tid}-{arm}-t{trial}-")).resolve()
@@ -1003,7 +1109,7 @@ def cmd_execute(
                     prompt_file = trial_tmp / "prompt.txt"
                     metrics_file = trial_tmp / f"metrics-{trial}.json"
                     try:
-                        add_res = _run_git(repo_dir, "worktree", "add", "--detach", str(wt_dir), base_ref)
+                        add_res = _run_git(repo_dir, "worktree", "add", "--detach", str(wt_dir), task_base)
                         if add_res.returncode != 0:
                             print(
                                 f"[ERR] git worktree add failed for {tid}/{arm}/t{trial}: {add_res.stderr.strip()}",
@@ -1107,6 +1213,8 @@ def cmd_execute(
                         if trial_tmp.exists():
                             shutil.rmtree(trial_tmp, onerror=_rmtree_readonly)
                         _run_git(repo_dir, "worktree", "prune")
+            if task_tmp is not None:
+                task_tmp.cleanup()
 
         if out_path:
             out_p = Path(out_path)
@@ -1137,6 +1245,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="run_eval", description="Empirical 3-arm evaluation harness for interlinked")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--validate", action="store_true", help="Validate tasks.json schema and print task matrix")
+    group.add_argument("--check-fixtures", action="store_true", help="Generate each task fixture and verify required files")
     group.add_argument("--export-matrix", action="store_true", help="Export 3-arm x N-task run plan")
     group.add_argument("--score", metavar="RESULTS_JSON", help="Compute arm-by-arm metrics from recorded results.json")
     group.add_argument(
@@ -1171,6 +1280,8 @@ def main(argv: list[str] | None = None) -> int:
     tasks_path, task_filter = _resolve_tasks_and_filter(ns.tasks, ns.tasks_file)
     if ns.validate:
         return cmd_validate(tasks_path)
+    if ns.check_fixtures:
+        return cmd_check_fixtures(tasks_path)
     if ns.export_matrix:
         return cmd_export_matrix(tasks_path, ns.format, ns.trials, ns.out, task_filter=task_filter)
     if ns.execute:
