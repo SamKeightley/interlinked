@@ -487,7 +487,7 @@ def _apply_resolve_options(
     else:
         emit_agents = bool(cfg.get("emitAgents", False))
     stealth = stealth_arg or bool(cfg.get("stealth", False))
-    embed_cli = not no_embed_cli and bool(cfg.get("embedCli", True))
+    embed_cli = (not no_embed_cli) and bool(cfg.get("embedCli", False) or cfg.get("vendorFallback", False))
     seed_fitness = not no_seed_fitness and bool(cfg.get("seedFitness", True))
     posture = (posture_arg or cfg.get("posture") or "standard").strip().lower()
     if posture not in VALID_POSTURES:
@@ -711,6 +711,7 @@ def _apply_finalize_lock_and_extras(
         "emitCommands": plan["emit_commands"],
         "emitAgents": plan["emit_agents"],
         "embedCli": plan["embed_cli"],
+        "engine": "python-fallback" if plan["embed_cli"] else "native",
         "seedFitness": plan["seed_fitness"],
         "stealth": plan["stealth"],
         "skipPaths": plan["skip_patterns"],
@@ -785,6 +786,9 @@ def cmd_apply(args: argparse.Namespace) -> int:
     kit_root, target = Path(args.kit_root).resolve(), Path(args.target).resolve()
     vars_path = Path(args.vars)
     cfg = json.loads(vars_path.read_text(encoding="utf-8"))
+    if bool(getattr(args, "vendor_fallback", False)):
+        cfg["embedCli"] = True
+        cfg["vendorFallback"] = True
     rc, _ = _apply_from_config(
         kit_root,
         target,
@@ -799,7 +803,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         emit_commands_arg=bool(getattr(args, "emit_commands", False)),
         emit_agents_arg=bool(getattr(args, "emit_agents", False)),
         no_emit_agents_arg=bool(getattr(args, "no_emit_agents", False)),
-        no_embed_cli=bool(getattr(args, "no_embed_cli", False)),
+        no_embed_cli=bool(getattr(args, "no_embed_cli", False)) and not bool(getattr(args, "vendor_fallback", False)),
         no_seed_fitness=bool(getattr(args, "no_seed_fitness", False)),
         force_arg=bool(args.force),
         quiet=False,

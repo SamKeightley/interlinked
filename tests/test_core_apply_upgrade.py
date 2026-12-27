@@ -1011,9 +1011,9 @@ class TestCoreApplyUpgrade(unittest.TestCase):
                 },
             )
 
-            # 1. Default apply embeds .agents/interlinked.py and records embedCli + managedFiles entry
+            # 1. --vendor-fallback embeds .agents/interlinked.py and records embedCli + managedFiles entry
             rc, out = _run_cli(
-                "apply", "--vars", str(vars_file), "--target", str(repo), "--kit-root", str(kit_copy)
+                "apply", "--vars", str(vars_file), "--target", str(repo), "--kit-root", str(kit_copy), "--vendor-fallback"
             )
             self.assertEqual(rc, 0, out)
             vendored = repo / ".agents/interlinked.py"
@@ -1111,15 +1111,14 @@ class TestCoreApplyUpgrade(unittest.TestCase):
             lock_ne = json.loads((repo_no_embed / ".agents/interlinked.lock.json").read_text(encoding="utf-8"))
             self.assertFalse(lock_ne["embedCli"])
 
-            # Simulate pre-v15 lockfile (no "embedCli" key) -> upgrade automatically ADDs .agents/interlinked.py!
+            # Missing embedCli now means native/PATH engine; upgrade must not re-vendor by default.
             del lock_ne["embedCli"]
             (repo_no_embed / ".agents/interlinked.lock.json").write_text(
                 json.dumps(lock_ne, indent=2) + "\n", encoding="utf-8"
             )
             rc_up_pre, out_up_pre = _run_cli("upgrade", "--target", str(repo_no_embed), "--kit-root", str(kit_copy))
             self.assertEqual(rc_up_pre, 0, out_up_pre)
-            self.assertIn("ADD: .agents/interlinked.py", out_up_pre)
-            self.assertTrue((repo_no_embed / ".agents/interlinked.py").is_file())
+            self.assertFalse((repo_no_embed / ".agents/interlinked.py").is_file())
 
     def test_v15_inspect_auto_discovery_emit_vars_defaults_umbrella_and_mcp(self) -> None:
         with tempfile.TemporaryDirectory() as td:

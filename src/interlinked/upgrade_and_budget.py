@@ -70,7 +70,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     newline, dry_run = _detect_newline(target), args.dry_run
     skip_github = (target / ".github" / ".git").exists() and not (target / ".git").exists()
     skip_patterns = list(lock.get("skipPaths", []))
-    embed_cli = bool(lock.get("embedCli", True))
+    embed_cli = bool(lock.get("embedCli", False))
     seed_fitness = bool(lock.get("seedFitness", True))
 
     upstream, index_entries, _ = _collect_spokes(

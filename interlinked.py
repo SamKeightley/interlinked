@@ -1218,7 +1218,7 @@ def _apply_resolve_options(
     else:
         emit_agents = bool(cfg.get("emitAgents", False))
     stealth = stealth_arg or bool(cfg.get("stealth", False))
-    embed_cli = not no_embed_cli and bool(cfg.get("embedCli", True))
+    embed_cli = (not no_embed_cli) and bool(cfg.get("embedCli", False) or cfg.get("vendorFallback", False))
     seed_fitness = not no_seed_fitness and bool(cfg.get("seedFitness", True))
     posture = (posture_arg or cfg.get("posture") or "standard").strip().lower()
     if posture not in VALID_POSTURES:
@@ -1442,6 +1442,7 @@ def _apply_finalize_lock_and_extras(
         "emitCommands": plan["emit_commands"],
         "emitAgents": plan["emit_agents"],
         "embedCli": plan["embed_cli"],
+        "engine": "python-fallback" if plan["embed_cli"] else "native",
         "seedFitness": plan["seed_fitness"],
         "stealth": plan["stealth"],
         "skipPaths": plan["skip_patterns"],
@@ -1516,6 +1517,9 @@ def cmd_apply(args: argparse.Namespace) -> int:
     kit_root, target = Path(args.kit_root).resolve(), Path(args.target).resolve()
     vars_path = Path(args.vars)
     cfg = json.loads(vars_path.read_text(encoding="utf-8"))
+    if bool(getattr(args, "vendor_fallback", False)):
+        cfg["embedCli"] = True
+        cfg["vendorFallback"] = True
     rc, _ = _apply_from_config(
         kit_root,
         target,
@@ -1530,7 +1534,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         emit_commands_arg=bool(getattr(args, "emit_commands", False)),
         emit_agents_arg=bool(getattr(args, "emit_agents", False)),
         no_emit_agents_arg=bool(getattr(args, "no_emit_agents", False)),
-        no_embed_cli=bool(getattr(args, "no_embed_cli", False)),
+        no_embed_cli=bool(getattr(args, "no_embed_cli", False)) and not bool(getattr(args, "vendor_fallback", False)),
         no_seed_fitness=bool(getattr(args, "no_seed_fitness", False)),
         force_arg=bool(args.force),
         quiet=False,
@@ -3242,7 +3246,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     newline, dry_run = _detect_newline(target), args.dry_run
     skip_github = (target / ".github" / ".git").exists() and not (target / ".git").exists()
     skip_patterns = list(lock.get("skipPaths", []))
-    embed_cli = bool(lock.get("embedCli", True))
+    embed_cli = bool(lock.get("embedCli", False))
     seed_fitness = bool(lock.get("seedFitness", True))
 
     upstream, index_entries, _ = _collect_spokes(
@@ -10641,6 +10645,7 @@ def _evaluate_init(
     dry_run: bool = False,
     force: bool = False,
     quiet: bool = False,
+    vendor_fallback: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     target = target.resolve()
     kit_root = kit_root.resolve()
@@ -10778,6 +10783,8 @@ def _evaluate_init(
         "emitGlobShims": eff_emit_glob,
         "stealth": eff_stealth,
         "placeholders": placeholders,
+        "embedCli": bool(vendor_fallback),
+        "vendorFallback": bool(vendor_fallback),
     }
 
     saved_defaults_str: str | None = None
@@ -10872,6 +10879,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         dry_run=bool(args.dry_run),
         force=bool(args.force),
         quiet=bool(args.json),
+        vendor_fallback=bool(getattr(args, "vendor_fallback", False)),
     )
     if args.json:
         print(json.dumps(payload, indent=2))
@@ -13442,6 +13450,7 @@ def main(argv: list[str] | None = None) -> int:
     pinit.add_argument("--defaults-path", default=None, help="Custom personal defaults file path (default: ~/.interlinked.json)")
     pinit.add_argument("--dry-run", action="store_true")
     pinit.add_argument("--force", action="store_true")
+    pinit.add_argument("--vendor-fallback", action="store_true", help="Vendor .agents/interlinked.py for airgap/stealth fallback")
     pinit.add_argument("--json", action="store_true")
     pinit.set_defaults(func=cmd_init)
 
@@ -13459,6 +13468,7 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("--no-emit-agents", action="store_true", help="Disable emitting native subagent role shims")
     pa.add_argument("--emit-glob-shims", action="store_true")
     pa.add_argument("--no-embed-cli", action="store_true", help="Do not vendor interlinked.py into .agents/interlinked.py")
+    pa.add_argument("--vendor-fallback", action="store_true", help="Vendor .agents/interlinked.py for airgap/stealth fallback")
     pa.add_argument("--no-seed-fitness", action="store_true", help="Do not seed pack fitnessDefaults into .agents/fitness.json")
     pa.add_argument("--force", action="store_true")
     pa.set_defaults(func=cmd_apply)

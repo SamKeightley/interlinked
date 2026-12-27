@@ -266,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     pinit.add_argument("--defaults-path", default=None, help="Custom personal defaults file path (default: ~/.interlinked.json)")
     pinit.add_argument("--dry-run", action="store_true")
     pinit.add_argument("--force", action="store_true")
+    pinit.add_argument("--vendor-fallback", action="store_true", help="Vendor .agents/interlinked.py for airgap/stealth fallback")
     pinit.add_argument("--json", action="store_true")
     pinit.set_defaults(func=cmd_init)
 
@@ -283,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("--no-emit-agents", action="store_true", help="Disable emitting native subagent role shims")
     pa.add_argument("--emit-glob-shims", action="store_true")
     pa.add_argument("--no-embed-cli", action="store_true", help="Do not vendor interlinked.py into .agents/interlinked.py")
+    pa.add_argument("--vendor-fallback", action="store_true", help="Vendor .agents/interlinked.py for airgap/stealth fallback")
     pa.add_argument("--no-seed-fitness", action="store_true", help="Do not seed pack fitnessDefaults into .agents/fitness.json")
     pa.add_argument("--force", action="store_true")
     pa.set_defaults(func=cmd_apply)

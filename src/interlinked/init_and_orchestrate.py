@@ -205,6 +205,7 @@ def _evaluate_init(
     dry_run: bool = False,
     force: bool = False,
     quiet: bool = False,
+    vendor_fallback: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     target = target.resolve()
     kit_root = kit_root.resolve()
@@ -342,6 +343,8 @@ def _evaluate_init(
         "emitGlobShims": eff_emit_glob,
         "stealth": eff_stealth,
         "placeholders": placeholders,
+        "embedCli": bool(vendor_fallback),
+        "vendorFallback": bool(vendor_fallback),
     }
 
     saved_defaults_str: str | None = None
@@ -436,6 +439,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         dry_run=bool(args.dry_run),
         force=bool(args.force),
         quiet=bool(args.json),
+        vendor_fallback=bool(getattr(args, "vendor_fallback", False)),
     )
     if args.json:
         print(json.dumps(payload, indent=2))
