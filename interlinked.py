@@ -5178,6 +5178,20 @@ def _autonomy_hard_deny_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
     )
 
 
+def _unwrap_shell_wrapper(cmd_line: str) -> str:
+    text = cmd_line.strip()
+    m = re.match(
+        r"""(?is)^(?:bash|sh|zsh|dash|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-c|/c|-Command)\s+(['"]?)(.+)\1$""",
+        text,
+    )
+    if not m:
+        return text
+    inner = m.group(2).strip()
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("'", '"'):
+        inner = inner[1:-1]
+    return inner
+
+
 def _split_shell_segments(cmd_line: str) -> tuple[list[str], bool]:
     """Split a shell command string on &&, ||, ;, |, newline while respecting quotes.
 
@@ -5645,8 +5659,12 @@ def _evaluate_autonomy_command(target: Path, cmd_line: str) -> dict[str, Any]:
             "permissionOverrides": [],
         }
 
+    hard_deny_targets = [cmd_line]
+    unwrapped = _unwrap_shell_wrapper(cmd_line)
+    if unwrapped and unwrapped != cmd_line:
+        hard_deny_targets.append(unwrapped)
     for rule_name, pat in _autonomy_hard_deny_patterns():
-        if pat.search(cmd_line):
+        if any(pat.search(candidate) for candidate in hard_deny_targets):
             return {
                 "ok": True,
                 "decision": "deny",
