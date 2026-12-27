@@ -20,16 +20,16 @@ Apply the simplest deterministic workflow that fits the task—keep Tier 1 local
 Runs identically across **N parallel subagents / git worktrees** OR **1 phase-isolated sequential agent**:
 
 1. **Phase 1 — Conductor & Wave 0 Contracts:**
-   - Run `python .agents/interlinked.py orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition work into non-overlapping worker glob leases (respecting `impact` + temporal `cochange` coupling so coupled files stay in the same shard).
+   - Run `interlinked orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition work into non-overlapping worker glob leases (respecting `impact` + temporal `cochange` coupling so coupled files stay in the same shard).
    - Lock narrow public types/traits/schemas and Given/When/Then acceptance criteria (`spec-feature`), author red-gate spec/attack tests where applicable, and commit/land **Wave 0 shared contracts first** before fanning out so workers never fight over shared interfaces or lockfiles.
 2. **Phase 2 — Wave 1 Parallel Disjoint Workers:**
    - Spawn isolated fresh-context subagents (or `.claude/agents/interlinked-worker.md`) using the generated `<25`-line Worker Briefs.
-   - Each worker edits **strictly inside its leased globs** (enforced via `tasks claim --id <id> --owner <agent> --owner-pid <pid> --files "<globs>"` so process-coupled lease liveness prevents crashed workers from orphaning leases), iterates `Single → Affected` checks under backpressure via `python .agents/interlinked.py run --target . -- <cmd>`, and closes its shard with `python .agents/interlinked.py tasks done --id <id> --evidence "<commands & pass summary>"`.
+   - Each worker edits **strictly inside its leased globs** (enforced via `tasks claim --id <id> --owner <agent> --owner-pid <pid> --files "<globs>"` so process-coupled lease liveness prevents crashed workers from orphaning leases), iterates `Single → Affected` checks under backpressure via `interlinked run --target . -- <cmd>`, and closes its shard with `interlinked tasks done --id <id> --evidence "<commands & pass summary>"`.
    - **Parallel Build-Lock Isolation:** In compiled workspaces (Cargo, CMake, Gradle, Bazel), assign each worker a private build directory (e.g., `CARGO_TARGET_DIR=build/wN-target`) OR enforce a **Single-Writer Build Lock** (workers run format/static hygiene while the Conductor runs unified compile/test verification).
-   - **Conflict-Free Parallel Recording:** Log per-shard notes or decisions via `python .agents/interlinked.py fragment new --title "..."` instead of shared append-only markdown files.
+   - **Conflict-Free Parallel Recording:** Log per-shard notes or decisions via `interlinked fragment new --title "..."` instead of shared append-only markdown files.
 3. **Phase 3 — Explicit Merge & Deterministic Fan-In Gate:**
    - **Explicit Merge Over Auto-Merge:** For isolated worker worktrees, inspect a pre-merge diff preview (`git diff --stat` / conflict check) and explicitly merge verified shards into the integration branch—never auto-merge worker branches blindly.
-   - Run `python .agents/interlinked.py orchestrate verify --target .` to mechanically enforce zero lease escapes, all worker tasks completed with evidence, `verify --changed`, `guard`, `cochange`, and `pr-check`.
+   - Run `interlinked orchestrate verify --target .` to mechanically enforce zero lease escapes, all worker tasks completed with evidence, `verify --changed`, `guard`, `cochange`, and `pr-check`.
 4. **Phase 4 — Wave 2 Fresh-Context Two-Stage Verifier (Hard Cap `<= 2` Cycles):**
    - Spawn an independent Verifier subagent (or `.claude/agents/interlinked-verifier.md`, given *only* `git diff`, `AGENTS.md`, the contract/spec, and gate output—zero builder confirmation bias). **Honest Read-Only Boundary:** hiding `edit_file` from a Reviewer/Scout does not create a read-only sandbox while shell access is enabled—enforce read-only constraints via tool/sandbox policy, not prompt wording alone:
      - **Stage 1 — Binary Spec Compliance (`PASS` / `FAIL` per requirement):** Audit every requirement, edge case, and invariant against the spec. Stop immediately on any gap before Stage 2.
@@ -40,10 +40,10 @@ Runs identically across **N parallel subagents / git worktrees** OR **1 phase-is
 
 For multi-task or long-horizon work, prevent context rot by executing one atomic DAG node per clean context window—scale-invariant across **1 looping agent** or **N parallel worktree agents**:
 
-1. **Query Unblocked Work:** Run `python .agents/interlinked.py tasks ready --target .` to list tasks in `.agents/tasks.json` whose dependencies are satisfied.
-2. **Claim 1 Atomic Task & Process-Coupled Lease in a Fresh Session:** Run `python .agents/interlinked.py tasks claim --id <id> --owner <agent> --owner-pid <pid> --files "<globs>"` to enforce mechanical disjoint file leases with crash-safe liveness across parallel agents, then start a clean session (or isolated worktree) scoped strictly to that task's owned files and acceptance criteria.
-3. **Implement & Verify Under Backpressure:** Implement the slice and run deterministic checks via `python .agents/interlinked.py run --target . -- <cmd>` (Silent Pass / Loud Fail + stuck-loop guard).
-4. **Atomic Commit & Record Evidence:** Land one focused commit, then close the node with `python .agents/interlinked.py tasks done --id <id> --evidence "<commands & observed pass summary>"`.
+1. **Query Unblocked Work:** Run `interlinked tasks ready --target .` to list tasks in `.agents/tasks.json` whose dependencies are satisfied.
+2. **Claim 1 Atomic Task & Process-Coupled Lease in a Fresh Session:** Run `interlinked tasks claim --id <id> --owner <agent> --owner-pid <pid> --files "<globs>"` to enforce mechanical disjoint file leases with crash-safe liveness across parallel agents, then start a clean session (or isolated worktree) scoped strictly to that task's owned files and acceptance criteria.
+3. **Implement & Verify Under Backpressure:** Implement the slice and run deterministic checks via `interlinked run --target . -- <cmd>` (Silent Pass / Loud Fail + stuck-loop guard).
+4. **Atomic Commit & Record Evidence:** Land one focused commit, then close the node with `interlinked tasks done --id <id> --evidence "<commands & observed pass summary>"`.
 5. **Repeat:** Discard the spent context window and loop from Step 1 until no ready tasks remain.
 
 ## Frontier Patterns (Use on High-Assurance & Critical Subsystems)

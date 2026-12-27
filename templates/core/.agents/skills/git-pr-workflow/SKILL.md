@@ -20,7 +20,7 @@ Produce clean, bisectable commit histories and fast-to-review Draft PRs that max
    - Inspect `git diff --cached --stat` before committing to ensure no secrets, scratch files, or `.agents/handoff.md` are staged.
    - Write a Conventional Commit subject (`<type>(<scope>): <imperative summary <=72 chars>`) plus a brief *why* body for non-trivial changes. Never use `--no-verify`.
 3. **Check PR scope isolation & invariant review cost (`<= 400` LOC heuristic):**
-   - Run `python .agents/interlinked.py pr-check --target .` and `git diff --stat <upstream-default>...HEAD` before opening a Draft PR to verify scope isolation (no mixed `.github/workflows/*` edits, mixed pure renames/pin bumps, mixed test deletions/quarantines, or modified committed migrations alongside behavioral changes) and the non-lockfile LOC heuristic (`<= 400` LOC).
+   - Run `interlinked pr-check --target .` and `git diff --stat <upstream-default>...HEAD` before opening a Draft PR to verify scope isolation (no mixed `.github/workflows/*` edits, mixed pure renames/pin bumps, mixed test deletions/quarantines, or modified committed migrations alongside behavioral changes) and the non-lockfile LOC heuristic (`<= 400` LOC).
    - Frame true review cost by **invariant and reasoning complexity** (state machines, concurrency, auth/data boundaries) rather than raw LOC alone. If logic exceeds ~400 lines, packs multiple tricky invariants, or mixes isolated concerns, split into dedicated or **Stacked PRs** along vertical slices (e.g., PR 1: schema/types → PR 2: core logic + tests → PR 3: UI/CLI wiring).
 4. **Push & open a Draft PR (Change Guide format):**
    - Push to the discovered fork/target remote (`git push -u <remote> <branch>` or `jj git push -b <bookmark>`).
