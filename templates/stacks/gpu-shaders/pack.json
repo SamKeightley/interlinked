@@ -34,9 +34,18 @@
     {
       "source": "templates/stacks/gpu-shaders/rules/gpu-shaders.md",
       "target": ".agents/rules/gpu-shaders.md"
+    },
+    {
+      "source": "templates/stacks/gpu-shaders/skills/shader-validate/SKILL.md",
+      "target": ".agents/skills/shader-validate/SKILL.md"
+    },
+    {
+      "source": "templates/stacks/gpu-shaders/skills/shader-validate/references/shader-gates.md",
+      "target": ".agents/skills/shader-validate/references/shader-gates.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`gpu-shaders.md`](./rules/gpu-shaders.md) — GPU/shader validation gates (naga, spirv-val, dxc, slangc, nvcc), warp/memory/barrier kill-list, host-shader ABI parity, and differential testing."
+    "- Stack Rule: [`gpu-shaders.md`](./rules/gpu-shaders.md) — GPU/shader validation gates (naga, spirv-val, dxc, slangc, nvcc), warp/memory/barrier kill-list, host-shader ABI parity, and differential testing.",
+    "- Stack Skill: [`shader-validate`](./skills/shader-validate/SKILL.md) — Validate shaders with naga, spirv-val, dxc, or slangc plus ABI, dispatch, and differential checks."
   ]
 }

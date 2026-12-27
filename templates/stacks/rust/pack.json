@@ -45,9 +45,18 @@
     {
       "source": "templates/stacks/rust/rules/rust.md",
       "target": ".agents/rules/rust.md"
+    },
+    {
+      "source": "templates/stacks/rust/skills/unsafe-review/SKILL.md",
+      "target": ".agents/skills/unsafe-review/SKILL.md"
+    },
+    {
+      "source": "templates/stacks/rust/skills/unsafe-review/references/unsafe-checklist.md",
+      "target": ".agents/skills/unsafe-review/references/unsafe-checklist.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`rust.md`](./rules/rust.md) — Rust deterministic gates (Clippy, Miri, cargo-audit), unsafe/panic kill-list, fitness functions, and fuzz/PBT standards."
+    "- Stack Rule: [`rust.md`](./rules/rust.md) — Rust deterministic gates (Clippy, Miri, cargo-audit), unsafe/panic kill-list, fitness functions, and fuzz/PBT standards.",
+    "- Stack Skill: [`unsafe-review`](./skills/unsafe-review/SKILL.md) — Review Rust unsafe and FFI for SAFETY proofs, aliasing, layout, and Miri."
   ]
 }

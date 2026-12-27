@@ -42,9 +42,18 @@
     {
       "source": "templates/stacks/typescript-node/rules/typescript-node.md",
       "target": ".agents/rules/typescript-node.md"
+    },
+    {
+      "source": "templates/stacks/typescript-node/skills/bundle-budget/SKILL.md",
+      "target": ".agents/skills/bundle-budget/SKILL.md"
+    },
+    {
+      "source": "templates/stacks/typescript-node/skills/bundle-budget/references/budget-checklist.md",
+      "target": ".agents/skills/bundle-budget/references/budget-checklist.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`typescript-node.md`](./rules/typescript-node.md) — TypeScript/Node strict typecheck, boundary schemas, security kill-list, fitness functions, and PBT standards."
+    "- Stack Rule: [`typescript-node.md`](./rules/typescript-node.md) — TypeScript/Node strict typecheck, boundary schemas, security kill-list, fitness functions, and PBT standards.",
+    "- Stack Skill: [`bundle-budget`](./skills/bundle-budget/SKILL.md) — Measure production JS/CSS bundles against route budgets, splitting, and unused client code."
   ]
 }
