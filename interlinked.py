@@ -2666,8 +2666,8 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
-                    "maxAlwaysTokens": {"type": "integer", "description": "Warning threshold for always-loaded floor tokens (default 2500)."},
-                    "maxSkillDescChars": {"type": "integer", "description": "Warning threshold for SKILL.md description length (default 300)."},
+                    "maxAlwaysTokens": {"type": "integer", "description": "Warning threshold for always-loaded floor tokens (default 6000)."},
+                    "maxSkillDescChars": {"type": "integer", "description": "Warning threshold for SKILL.md description length (default 160)."},
                 },
                 "additionalProperties": False,
             },
@@ -2952,8 +2952,8 @@ def _mcp_handle_analysis_tool(
         tgt = _mcp_resolve_target(arguments, default_target)
         payload = _evaluate_budget(
             tgt,
-            max_always_tokens=int(arguments.get("maxAlwaysTokens", 2500)),
-            max_skill_desc_chars=int(arguments.get("maxSkillDescChars", 300)),
+            max_always_tokens=int(arguments.get("maxAlwaysTokens", 6000)),
+            max_skill_desc_chars=int(arguments.get("maxSkillDescChars", 160)),
         )
         return _mcp_ok_result(json.dumps(payload, indent=2))
 
@@ -3673,8 +3673,8 @@ def _read_stealth_entries(target: Path) -> list[str]:
 
 def _evaluate_budget(
     target: Path,
-    max_always_tokens: int = 2500,
-    max_skill_desc_chars: int = 300,
+    max_always_tokens: int = 6000,
+    max_skill_desc_chars: int = 160,
     max_sharded_lines: int = 40,
 ) -> dict[str, Any]:
     target = target.resolve()
@@ -3700,6 +3700,10 @@ def _evaluate_budget(
     agents_root = target / "AGENTS.md"
     if agents_root.is_file():
         always_items.append({**measure_file(agents_root), "category": "root-hub"})
+
+    idx_path = target / INDEX_REL
+    if idx_path.is_file():
+        always_items.append({**measure_file(idx_path), "category": "index-catalog"})
 
     always_shim_candidates = [target / rel for rel in THIN_ROOT_SHIMS]
     for sp in always_shim_candidates:
@@ -3744,9 +3748,6 @@ def _evaluate_budget(
                         f"Sharded {rec['path']} has {rec['lines']} lines (recommended <= {max_sharded_lines})"
                     )
 
-    idx_path = target / INDEX_REL
-    if idx_path.is_file():
-        on_demand_rules.append({**measure_file(idx_path), "category": "index"})
     if (target / ".agents/rules").is_dir():
         for rf in sorted((target / ".agents/rules").glob("*.md")):
             on_demand_rules.append({**measure_file(rf), "category": "rule"})
@@ -13094,7 +13095,7 @@ async function refresh() {{
 
   const floor = st.budget.summary.alwaysLoadedFloor.estimatedTokens;
   document.getElementById("tokFloor").textContent = "~" + floor + " tok";
-  document.getElementById("tokBar").style.width = Math.min(100, (floor / 2500) * 100).toFixed(1) + "%";
+  document.getElementById("tokBar").style.width = Math.min(100, (floor / 6000) * 100).toFixed(1) + "%";
   document.getElementById("tokBreakdown").textContent =
     "Conditional: ~" + st.budget.summary.conditionalAndSharded.estimatedTokens + " tok · " +
     "Rules: ~" + st.budget.summary.onDemandRules.estimatedTokens + " tok · " +
@@ -13627,8 +13628,8 @@ def main(argv: list[str] | None = None) -> int:
 
     pb = sub.add_parser("budget", help="Measure always-loaded vs. on-demand context token rent")
     pb.add_argument("--target", required=True)
-    pb.add_argument("--max-always-tokens", type=int, default=2500)
-    pb.add_argument("--max-skill-desc-chars", type=int, default=300)
+    pb.add_argument("--max-always-tokens", type=int, default=6000)
+    pb.add_argument("--max-skill-desc-chars", type=int, default=160)
     pb.add_argument("--strict", action="store_true", help="Exit non-zero if any context budget threshold is exceeded")
     pb.add_argument("--json", action="store_true")
     pb.set_defaults(func=cmd_budget)

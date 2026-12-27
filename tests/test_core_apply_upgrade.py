@@ -782,22 +782,37 @@ class TestCoreApplyUpgrade(unittest.TestCase):
             self.assertGreater(payload["summary"]["onDemandSkillBodies"]["files"], 0)
             categories = {i["category"] for i in payload["alwaysLoadedItems"]}
             self.assertIn("root-hub", categories)
+            self.assertIn("index-catalog", categories)
             self.assertIn("always-shim", categories)
             self.assertIn("skill-frontmatter-tax", categories)
+            always_paths = {i["path"] for i in payload["alwaysLoadedItems"]}
+            self.assertIn(".agents/INDEX.md", always_paths)
+            direct = interlinked._evaluate_budget(target)
+            self.assertEqual(direct["thresholds"]["maxSkillDescChars"], 160)
+            self.assertIn("index-catalog", {i["category"] for i in direct["alwaysLoadedItems"]})
+            self.assertIn(".agents/INDEX.md", {i["path"] for i in direct["alwaysLoadedItems"]})
 
-            # Add oversized sharded AGENTS.md (>40 lines) and verbose SKILL.md description (>300 chars)
+            # Add oversized sharded AGENTS.md (>40 lines) and verbose SKILL.md description (>160 chars)
             sub = target / "pkg"
             sub.mkdir()
             (sub / "AGENTS.md").write_text("# Sub\n" + ("- rule\n" * 45), encoding="utf-8")
             bad_skill = target / ".agents/skills/verbose-skill"
             bad_skill.mkdir(parents=True)
             (bad_skill / "SKILL.md").write_text(
-                f"---\nname: verbose-skill\ndescription: {'x' * 340}\n---\n# Verbose\n",
+                f"---\nname: verbose-skill\ndescription: {'x' * 200}\n---\n# Verbose\n",
                 encoding="utf-8",
             )
 
             rc_strict, out_strict = _run_cli(
-                "budget", "--target", str(target), "--max-always-tokens", "50", "--strict", "--json"
+                "budget",
+                "--target",
+                str(target),
+                "--max-always-tokens",
+                "50",
+                "--max-skill-desc-chars",
+                "160",
+                "--strict",
+                "--json",
             )
             self.assertEqual(rc_strict, 1)
             p2 = json.loads(out_strict)

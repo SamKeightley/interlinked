@@ -349,8 +349,8 @@ def main(argv: list[str] | None = None) -> int:
 
     pb = sub.add_parser("budget", help="Measure always-loaded vs. on-demand context token rent")
     pb.add_argument("--target", required=True)
-    pb.add_argument("--max-always-tokens", type=int, default=2500)
-    pb.add_argument("--max-skill-desc-chars", type=int, default=300)
+    pb.add_argument("--max-always-tokens", type=int, default=6000)
+    pb.add_argument("--max-skill-desc-chars", type=int, default=160)
     pb.add_argument("--strict", action="store_true", help="Exit non-zero if any context budget threshold is exceeded")
     pb.add_argument("--json", action="store_true")
     pb.set_defaults(func=cmd_budget)

@@ -169,8 +169,8 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "target": {"type": "string", "description": "Target repository directory (defaults to server --target)."},
-                    "maxAlwaysTokens": {"type": "integer", "description": "Warning threshold for always-loaded floor tokens (default 2500)."},
-                    "maxSkillDescChars": {"type": "integer", "description": "Warning threshold for SKILL.md description length (default 300)."},
+                    "maxAlwaysTokens": {"type": "integer", "description": "Warning threshold for always-loaded floor tokens (default 6000)."},
+                    "maxSkillDescChars": {"type": "integer", "description": "Warning threshold for SKILL.md description length (default 160)."},
                 },
                 "additionalProperties": False,
             },
@@ -455,8 +455,8 @@ def _mcp_handle_analysis_tool(
         tgt = _mcp_resolve_target(arguments, default_target)
         payload = _evaluate_budget(
             tgt,
-            max_always_tokens=int(arguments.get("maxAlwaysTokens", 2500)),
-            max_skill_desc_chars=int(arguments.get("maxSkillDescChars", 300)),
+            max_always_tokens=int(arguments.get("maxAlwaysTokens", 6000)),
+            max_skill_desc_chars=int(arguments.get("maxSkillDescChars", 160)),
         )
         return _mcp_ok_result(json.dumps(payload, indent=2))
 

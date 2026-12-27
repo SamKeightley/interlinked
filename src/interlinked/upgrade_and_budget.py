@@ -498,8 +498,8 @@ def _read_stealth_entries(target: Path) -> list[str]:
 
 def _evaluate_budget(
     target: Path,
-    max_always_tokens: int = 2500,
-    max_skill_desc_chars: int = 300,
+    max_always_tokens: int = 6000,
+    max_skill_desc_chars: int = 160,
     max_sharded_lines: int = 40,
 ) -> dict[str, Any]:
     target = target.resolve()
@@ -525,6 +525,10 @@ def _evaluate_budget(
     agents_root = target / "AGENTS.md"
     if agents_root.is_file():
         always_items.append({**measure_file(agents_root), "category": "root-hub"})
+
+    idx_path = target / INDEX_REL
+    if idx_path.is_file():
+        always_items.append({**measure_file(idx_path), "category": "index-catalog"})
 
     always_shim_candidates = [target / rel for rel in THIN_ROOT_SHIMS]
     for sp in always_shim_candidates:
@@ -569,9 +573,6 @@ def _evaluate_budget(
                         f"Sharded {rec['path']} has {rec['lines']} lines (recommended <= {max_sharded_lines})"
                     )
 
-    idx_path = target / INDEX_REL
-    if idx_path.is_file():
-        on_demand_rules.append({**measure_file(idx_path), "category": "index"})
     if (target / ".agents/rules").is_dir():
         for rf in sorted((target / ".agents/rules").glob("*.md")):
             on_demand_rules.append({**measure_file(rf), "category": "rule"})

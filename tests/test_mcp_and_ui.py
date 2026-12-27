@@ -123,6 +123,27 @@ class TestMcpAndUi(unittest.TestCase):
         self.assertLessEqual(len(capped.encode("utf-8")), interlinked.MCP_MAX_OUTPUT_BYTES)
         self.assertIn("[truncated at 16 KB limit]", capped)
 
+        budget_spec = [t for t in tools if t["name"] == "context_budget"][0]
+        self.assertIn("default 160", budget_spec["inputSchema"]["properties"]["maxSkillDescChars"]["description"])
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "budget_repo"
+            repo.mkdir()
+            (repo / "AGENTS.md").write_text("# Hub\n", encoding="utf-8")
+            (repo / ".agents").mkdir()
+            (repo / ".agents" / "INDEX.md").write_text("# Index\n", encoding="utf-8")
+            mcp_budget = {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {"name": "context_budget", "arguments": {"target": str(repo)}},
+            }
+            in_budget = io.BytesIO((json.dumps(mcp_budget) + "\n").encode("utf-8"))
+            out_budget = io.BytesIO()
+            self.assertEqual(interlinked.run_mcp_server(KIT_ROOT, repo, in_stream=in_budget, out_stream=out_budget), 0)
+            budget_payload = json.loads(json.loads(out_budget.getvalue().decode("utf-8").strip())["result"]["content"][0]["text"])
+            self.assertEqual(budget_payload["thresholds"]["maxSkillDescChars"], 160)
+            self.assertIn(".agents/INDEX.md", {i["path"] for i in budget_payload["alwaysLoadedItems"]})
+
     def test_v16_zero_arg_tui_wizard_unbootstrapped_and_bootstrapped(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td) / "tui_repo"

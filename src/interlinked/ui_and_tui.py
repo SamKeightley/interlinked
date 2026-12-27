@@ -1122,7 +1122,7 @@ async function refresh() {{
 
   const floor = st.budget.summary.alwaysLoadedFloor.estimatedTokens;
   document.getElementById("tokFloor").textContent = "~" + floor + " tok";
-  document.getElementById("tokBar").style.width = Math.min(100, (floor / 2500) * 100).toFixed(1) + "%";
+  document.getElementById("tokBar").style.width = Math.min(100, (floor / 6000) * 100).toFixed(1) + "%";
   document.getElementById("tokBreakdown").textContent =
     "Conditional: ~" + st.budget.summary.conditionalAndSharded.estimatedTokens + " tok · " +
     "Rules: ~" + st.budget.summary.onDemandRules.estimatedTokens + " tok · " +
