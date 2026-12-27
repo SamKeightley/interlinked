@@ -9183,7 +9183,7 @@ def _inspect_extract_commands(
         "CMD_INSTALL", "CMD_DEV", "CMD_TEST_SINGLE", "CMD_TEST_AFFECTED",
         "CMD_TEST", "CMD_LINT", "CMD_TYPECHECK", "CMD_BUILD",
     ):
-        commands.setdefault(cmd_key, "N/A")
+        commands.setdefault(cmd_key, "TBD — populate after first module/test is added")
     return commands
 
 
@@ -10744,7 +10744,23 @@ def _evaluate_init(
         landmines.append("- Production code enforces `#![forbid(unsafe_code)]`.")
     if ins.get("topology") == "multi-repo-umbrella":
         landmines.append("- `.github/` is a separate git repository; keep root commits outside `.github/`.")
-    landmines.append("- Keep `AGENTS.md` under 100 lines; register new rules and skills in `.agents/INDEX.md`.")
+    cmd_vals = [
+        str(placeholders.get(k, ""))
+        for k in (
+            "CMD_INSTALL",
+            "CMD_DEV",
+            "CMD_TEST_SINGLE",
+            "CMD_TEST_AFFECTED",
+            "CMD_TEST",
+            "CMD_LINT",
+            "CMD_TYPECHECK",
+            "CMD_BUILD",
+        )
+    ]
+    if any(v.startswith("TBD") or v == "N/A" for v in cmd_vals):
+        landmines.append("- Project test/lint commands are TBD; populate `AGENTS.md` Commands after the first module lands.")
+    if not landmines:
+        landmines.append("- None recorded yet.")
     placeholders["KNOWN_LANDMINES"] = "\n".join(landmines)
 
     for ph_k, ph_v in list(placeholders.items()):

@@ -600,7 +600,7 @@ def _inspect_extract_commands(
         "CMD_INSTALL", "CMD_DEV", "CMD_TEST_SINGLE", "CMD_TEST_AFFECTED",
         "CMD_TEST", "CMD_LINT", "CMD_TYPECHECK", "CMD_BUILD",
     ):
-        commands.setdefault(cmd_key, "N/A")
+        commands.setdefault(cmd_key, "TBD — populate after first module/test is added")
     return commands
 
 
