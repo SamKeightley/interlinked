@@ -869,11 +869,22 @@ def _install_claude_hooks(target: Path, script_path: Path, dry_run: bool, uninst
     return _merge_event_hook_map(target / ".claude" / "settings.json", target, events, dry_run=dry_run, uninstall=uninstall)
 
 
+def _cursor_fail_closed(target: Path) -> bool:
+    auto_path = target / ".agents" / "autonomy.json"
+    if not auto_path.is_file():
+        return False
+    try:
+        doc = json.loads(auto_path.read_text(encoding="utf-8"))
+        return int(doc.get("level", 2)) <= 1
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return True
+
+
 def _install_cursor_hooks(target: Path, script_path: Path, dry_run: bool, uninstall: bool) -> list[str]:
     eff_script = EMBED_CLI_REL if (target / EMBED_CLI_REL).is_file() else script_path.resolve().as_posix()
     events = {
         "beforeShellExecution": [
-            {"command": _hook_cmd_str(eff_script, "cursor", "pre-tool"), "timeout": 10, "failClosed": False}
+            {"command": _hook_cmd_str(eff_script, "cursor", "pre-tool"), "timeout": 10, "failClosed": _cursor_fail_closed(target)}
         ],
         "afterShellExecution": [
             {"command": _hook_cmd_str(eff_script, "cursor", "post-tool"), "timeout": 10}
