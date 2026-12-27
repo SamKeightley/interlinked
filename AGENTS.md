@@ -23,7 +23,7 @@ If the user asked you to edit, extend, or improve this boilerplate itself:
 - **Keep `manifest.json` authoritative:** Whenever you add, rename, or remove a template, shim, placeholder, stack pack, or domain pack, update `manifest.json` in the same change.
 - **Placeholder convention:** Use `{{UPPER_SNAKE_CASE}}` placeholders consistently across templates and list every core placeholder in `manifest.json`.
 - **Cross-agent compatibility:** Keep Markdown standard and portable. Every `SKILL.md` must include YAML frontmatter with lowercase hyphenated `name` and third-person `description` stating *what* and *when* to use it.
-- **Modular source & maintainer dogfooding:** Edit native Rust crates in `crates/` (zero third-party deps, `unsafe_code = "forbid"` in 6/7 crates) and Python fallback modules in `src/interlinked/`, rebuilding `interlinked.py` via `python scripts/build_bundle.py` (verify parity with `python scripts/build_bundle.py --check`); `.agents/fitness.json` and `.agents/autonomy.json` are Mode-B maintainer dogfooding configs.
+- **Modular source & maintainer dogfooding:** Edit native Rust crates in `crates/` (zero third-party deps, `unsafe_code = "forbid"` in 6/7 crates) and Python fallback modules in `src/interlinked/`, rebuilding `interlinked.py` via `python scripts/build_bundle.py` (verify parity with `python scripts/build_bundle.py --check`). This repo keeps the Mode A/B router in this file and dogfoods the consumer catalog under `.agents/` (`INDEX.md`, rules, skills). `.agents/fitness.json` and `.agents/autonomy.json` remain maintainer configs.
 
 ### Verification After Edits
 1. Confirm `manifest.json` and all stack/domain `pack.json` files are valid JSON.
@@ -33,3 +33,4 @@ If the user asked you to edit, extend, or improve this boilerplate itself:
 5. Confirm every relative link inside `templates/core/`, `templates/stacks/README.md`, and `templates/domains/README.md` resolves cleanly.
 6. Confirm 100% parity between `{{PLACEHOLDERS}}` used in `templates/core/` and keys documented in `manifest.json`.
 7. Run `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` whenever modifying Rust crates or `manifest.json`.
+8. On-demand catalog: [`.agents/INDEX.md`](./.agents/INDEX.md).
