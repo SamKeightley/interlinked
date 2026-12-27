@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -48,7 +49,9 @@ VALID_METRICS = {
     "avg_turns",
     "tool_failure_rate",
     "reproducible_artifact_rate",
+    "skill_routing",
 }
+SKILL_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 
 STACK_COMMAND_DEFAULTS: dict[str, dict[str, str]] = {
     "python": {
@@ -142,6 +145,18 @@ def validate_suite(data: dict[str, Any]) -> list[str]:
         unknown_metrics = sorted(set(task["metrics"]) - VALID_METRICS)
         if unknown_metrics:
             errors.append(f"Task '{tid}' declares unknown metrics: {unknown_metrics}")
+        skills = task.get("expectedSkills")
+        if not isinstance(skills, list):
+            errors.append(f"Task '{tid}' expectedSkills must be an array of strings")
+        else:
+            for j, skill in enumerate(skills):
+                if not isinstance(skill, str) or not skill.strip():
+                    errors.append(f"Task '{tid}' expectedSkills[{j}] must be a non-empty string")
+                elif skill != skill.strip() or not SKILL_ID_RE.fullmatch(skill):
+                    errors.append(
+                        f"Task '{tid}' expectedSkills[{j}] '{skill}' must look like a skill id "
+                        "(lowercase hyphenated, e.g. plan-and-verify)"
+                    )
         if task["category"] == "security-audit":
             gt = task.get("verification", {}).get("groundTruth", {})
             if not gt.get("truePositives") or not gt.get("falsePositiveTraps"):
@@ -186,6 +201,33 @@ def _format_task_matrix(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _known_skill_ids(kit_root: Path) -> set[str]:
+    names: set[str] = set()
+    roots = [kit_root / "templates" / "core" / ".agents" / "skills"]
+    for pack_root in (kit_root / "templates" / "domains", kit_root / "templates" / "stacks"):
+        if pack_root.is_dir():
+            roots.extend(sorted(p / "skills" for p in pack_root.iterdir() if (p / "skills").is_dir()))
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for skill_md in root.glob("*/SKILL.md"):
+            names.add(skill_md.parent.name)
+    return names
+
+
+def _warn_unknown_expected_skills(data: dict[str, Any], kit_root: Path) -> None:
+    known = _known_skill_ids(kit_root)
+    if not known:
+        return
+    for task in data.get("tasks", []):
+        if not isinstance(task, dict):
+            continue
+        tid = task.get("id", "?")
+        for skill in task.get("expectedSkills") or []:
+            if isinstance(skill, str) and skill not in known:
+                print(f"[WARN] Task '{tid}' expectedSkills entry '{skill}' is not a currently installed skill id", file=sys.stderr)
+
+
 def cmd_validate(tasks_path: Path) -> int:
     data = _load_tasks(tasks_path)
     errors = validate_suite(data)
@@ -193,6 +235,7 @@ def cmd_validate(tasks_path: Path) -> int:
         for e in errors:
             print(f"[ERR] {e}", file=sys.stderr)
         return 1
+    _warn_unknown_expected_skills(data, DEFAULT_KIT_ROOT)
     print(_format_task_matrix(data))
     print(f"\nVALID: {len(data['tasks'])} tasks, {len(data['arms'])} arms validated cleanly.")
     return 0
@@ -341,6 +384,49 @@ def compute_beyond_pass_rate_metrics(aruns: list[dict[str, Any]]) -> dict[str, A
     }
 
 
+def _run_skills_used(run: dict[str, Any]) -> list[str] | None:
+    raw = run.get("skillsUsed")
+    if raw is None:
+        raw = run.get("skills_used")
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        return []
+    return [str(s) for s in raw if isinstance(s, str) and s.strip()]
+
+
+def compute_skill_routing_metrics(suite: dict[str, Any], aruns: list[dict[str, Any]]) -> dict[str, Any]:
+    """Score expectedSkills vs skillsUsed. Missing skillsUsed is not-run, never a pass."""
+    tasks_by_id = {t["id"]: t for t in suite.get("tasks", []) if isinstance(t, dict) and "id" in t}
+    scored: list[float] = []
+    saw_skills_used = False
+    for run in aruns:
+        used = _run_skills_used(run)
+        if used is None:
+            continue
+        saw_skills_used = True
+        expected = tasks_by_id.get(run.get("task_id"), {}).get("expectedSkills") or []
+        if not isinstance(expected, list):
+            expected = []
+        expected_ids = [s for s in expected if isinstance(s, str) and s]
+        if not expected_ids:
+            scored.append(1.0)
+            continue
+        used_set = set(used)
+        hits = sum(1 for skill in expected_ids if skill in used_set)
+        scored.append(hits / len(expected_ids))
+    if not saw_skills_used:
+        return {
+            "skillRoutingPct": None,
+            "skillRoutingStatus": "not-run",
+        }
+    rate = round((sum(scored) / len(scored)) * 100.0, 1) if scored else None
+    return {
+        "skillRoutingPct": rate,
+        "skillRoutingStatus": "scored",
+    }
+
+
 def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt: str) -> str:
     if not isinstance(runs, list) or not runs:
         raise SystemExit("Error: results file must contain a non-empty list of run objects")
@@ -381,6 +467,7 @@ def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt:
         total_tokens = sum(tokens)
         tok_per_solved = round(total_tokens / solved_cnt, 1) if (tokens and solved_cnt > 0) else None
         beyond = compute_beyond_pass_rate_metrics(aruns)
+        routing = compute_skill_routing_metrics(suite, aruns)
         summary[arm] = {
             "runs": len(aruns),
             "solved": solved_cnt,
@@ -393,6 +480,7 @@ def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt:
             "auditRecallPct": rec,
             "auditF1Pct": f1,
             **beyond,
+            **routing,
         }
 
     base_init = summary.get("init-auto", {}).get("medianTokens")
@@ -448,6 +536,23 @@ def _render_score_report(suite: dict[str, Any], runs: list[dict[str, Any]], fmt:
             tfr = "—" if row["toolFailureRate"] is None else f"{row['toolFailureRate'] * 100.0:.1f}%"
             rar = "—" if row["reproducibleArtifactRate"] is None else f"{row['reproducibleArtifactRate'] * 100.0:.1f}%"
             lines.append(f"| `{arm}` | {tc} | {cpp} | {at} | {tfr} | {rar} |")
+
+    lines.extend(
+        [
+            "",
+            "## Skill Routing",
+            "",
+            "_`skill_routing` is scored only when results include `skillsUsed`. Missing `skillsUsed` is `not-run`, never a pass._",
+            "",
+            "| Arm | Skill Routing | Status |",
+            "| :--- | :---: | :---: |",
+        ]
+    )
+    for arm, row in summary.items():
+        status = row.get("skillRoutingStatus") or "not-run"
+        pct = row.get("skillRoutingPct")
+        pct_str = "—" if pct is None else f"{pct:.1f}%"
+        lines.append(f"| `{arm}` | {pct_str} | {status} |")
     return "\n".join(lines)
 
 
@@ -617,6 +722,8 @@ FIXTURE_REQUIRED_FILES: dict[str, tuple[str, ...]] = {
     "t6-doc-parity-sync": ("README.md", "docs/reference/cli.md", "docs/how-to/configuration.md"),
     "t7-parser-codec-fuzz-hardening": ("src/codec/frame.rs", "Cargo.toml"),
     "t8-realtime-zero-alloc-hotpath": ("src/dsp/mixer.rs", "Cargo.toml"),
+    "t9-game-loop-timestep": ("src/game_loop.py", "tests/test_game_loop.py"),
+    "t10-web-implement": ("package.json", "src/TodoList.tsx"),
 }
 
 
@@ -677,6 +784,33 @@ def _create_task_fixture(parent_dir: Path, task_id: str) -> Path:
         _write(repo, "Cargo.toml", "[package]\nname = \"eval-mixer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
         _write(repo, "src/lib.rs", "pub mod dsp { pub mod mixer; }\n")
         _write(repo, "src/dsp/mixer.rs", "use std::sync::Mutex;\n\npub struct AudioMixer { gain: Mutex<f32> }\n\nimpl AudioMixer {\n    pub fn process_block(&self, input: &[f32]) -> Vec<f32> {\n        let g = *self.gain.lock().unwrap();\n        let mut out = Vec::new();\n        out.extend(input.iter().map(|s| s * g));\n        out\n    }\n}\n")
+    elif task_id == "t9-game-loop-timestep":
+        _write(
+            repo,
+            "src/game_loop.py",
+            "def step(state, dt):\n"
+            "    # Bug: integrates with a hardcoded 1/30s step and ignores the real dt.\n"
+            "    state['x'] = state.get('x', 0.0) + state.get('vx', 0.0) * (1.0 / 30.0)\n"
+            "    return state\n",
+        )
+        _write(
+            repo,
+            "tests/test_game_loop.py",
+            "from src.game_loop import step\n\n"
+            "def test_uses_variable_dt():\n"
+            "    state = step({'x': 0.0, 'vx': 10.0}, 0.5)\n"
+            "    assert state['x'] == 5.0\n",
+        )
+        _write(repo, "src/__init__.py", "")
+    elif task_id == "t10-web-implement":
+        _write(repo, "package.json", '{\n  "name": "eval-todo",\n  "scripts": { "test": "vitest run", "lint": "tsc --noEmit" }\n}\n')
+        _write(
+            repo,
+            "src/TodoList.tsx",
+            "export function TodoList({ items }: { items: string[] }) {\n"
+            "  return <ul>{items.map((item) => <li>{item}</li>)}</ul>;\n"
+            "}\n",
+        )
     else:
         raise SystemExit(f"Error: no fixture generator for task '{task_id}'")
     missing = [rel for rel in FIXTURE_REQUIRED_FILES.get(task_id, ()) if not (repo / rel).is_file()]
@@ -700,6 +834,10 @@ def cmd_check_fixtures(tasks_path: Path) -> int:
             missing = [rel for rel in FIXTURE_REQUIRED_FILES.get(tid, ()) if not (repo / rel).is_file()]
             if missing:
                 print(f"[ERR] {tid} missing {missing}", file=sys.stderr)
+                return 1
+            skills = task.get("expectedSkills")
+            if not isinstance(skills, list) or any(not isinstance(s, str) or not s.strip() for s in skills):
+                print(f"[ERR] {tid} expectedSkills must be an array of non-empty strings", file=sys.stderr)
                 return 1
             print(f"FIXTURE OK: {tid}")
     return 0
@@ -1028,6 +1166,11 @@ def _extract_trial_metrics(
         out_metrics["tool_failures"] = tool_fail_val
     if repro_val is not None:
         out_metrics["reproducible_artifact"] = repro_val
+    skills_used = parsed.get("skillsUsed")
+    if skills_used is None:
+        skills_used = parsed.get("skills_used")
+    if isinstance(skills_used, list):
+        out_metrics["skillsUsed"] = [str(s) for s in skills_used if isinstance(s, str)]
     return out_metrics
 
 

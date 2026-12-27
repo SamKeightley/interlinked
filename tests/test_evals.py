@@ -67,8 +67,10 @@ class TestEvalsHarness(unittest.TestCase):
     def test_validate_cli_and_schema_checks(self) -> None:
         rc, out, err = _run_eval_cli("--validate")
         self.assertEqual(rc, 0, err)
-        self.assertIn("VALID: 8 tasks, 3 arms validated cleanly.", out)
+        self.assertIn("VALID: 10 tasks, 3 arms validated cleanly.", out)
         self.assertIn("`t1-localized-bugfix`", out)
+        self.assertIn("`t9-game-loop-timestep`", out)
+        self.assertIn("`t10-web-implement`", out)
 
         # Backwards-compatible explicit --tasks path to a custom tasks.json
         with tempfile.TemporaryDirectory() as td:
@@ -92,7 +94,7 @@ class TestEvalsHarness(unittest.TestCase):
         rc_md, out_md, err_md = _run_eval_cli("--export-matrix", "--format", "markdown", "--trials", "2")
         self.assertEqual(rc_md, 0, err_md)
         self.assertIn("# Run Plan: interlinked-empirical-v1", out_md)
-        self.assertIn("**Total Scheduled Runs:** 48", out_md)
+        self.assertIn("**Total Scheduled Runs:** 60", out_md)
 
         with tempfile.TemporaryDirectory() as td:
             out_file = Path(td) / "plan.json"
@@ -106,11 +108,11 @@ class TestEvalsHarness(unittest.TestCase):
                 str(out_file),
             )
             self.assertEqual(rc_js, 0, err_js)
-            self.assertIn("Wrote run matrix (48 runs)", out_js)
+            self.assertIn("Wrote run matrix (60 runs)", out_js)
             plan = json.loads(out_file.read_text(encoding="utf-8"))
-            self.assertEqual(plan["totalRuns"], 48)
+            self.assertEqual(plan["totalRuns"], 60)
             self.assertEqual(plan["trialsPerCell"], 2)
-            self.assertEqual(len(plan["runs"]), 48)
+            self.assertEqual(len(plan["runs"]), 60)
 
     def test_score_markdown_and_json_metrics(self) -> None:
         sample_runs = {
@@ -167,11 +169,15 @@ class TestEvalsHarness(unittest.TestCase):
             self.assertEqual(il["tokenDeltaVsInitPct"], -40.0)
             self.assertEqual(il["medianMutationKillPct"], 90.0)
             self.assertEqual(il["auditF1Pct"], 100.0)
+            self.assertEqual(il["skillRoutingStatus"], "not-run")
+            self.assertIsNone(il["skillRoutingPct"])
 
             rc_md, out_md, err_md = _run_eval_cli("--score", str(res_file), "--format", "markdown")
             self.assertEqual(rc_md, 0, err_md)
             self.assertIn("# Evaluation Score Report:", out_md)
             self.assertIn("| `interlinked` | 1 | 100.0% | 2,400 | +20.0% | -40.0% | 5.0 | 90.0% |", out_md)
+            self.assertIn("## Skill Routing", out_md)
+            self.assertIn("not-run", out_md)
 
     def test_execute_three_arms_worktree_isolation_and_pruning(self) -> None:
         tmp_root = Path(tempfile.mkdtemp(prefix="il-test-eval-exec-")).resolve()
@@ -461,6 +467,59 @@ class TestEvalsHarness(unittest.TestCase):
             self.assertIn("total cost across ALL runs (including failures) divided by solved tasks", out_md)
             self.assertIn("$3.0000", out_md)
             self.assertIn("$0.6000", out_md)
+
+    def test_validate_expected_skills_and_skill_routing_score(self) -> None:
+        rc_fix, out_fix, err_fix = _run_eval_cli("--check-fixtures")
+        self.assertEqual(rc_fix, 0, err_fix)
+        self.assertIn("FIXTURE OK: t9-game-loop-timestep", out_fix)
+        self.assertIn("FIXTURE OK: t10-web-implement", out_fix)
+
+        suite = json.loads(TASKS_JSON.read_text(encoding="utf-8"))
+        t1 = next(t for t in suite["tasks"] if t["id"] == "t1-localized-bugfix")
+        self.assertEqual(t1["expectedSkills"], [])
+        t3 = next(t for t in suite["tasks"] if t["id"] == "t3-brownfield-safe-refactor")
+        self.assertIn("review-change", t3["expectedSkills"])
+        self.assertIn("safe-refactor", t3["expectedSkills"])
+
+        with tempfile.TemporaryDirectory() as td:
+            bad = json.loads(TASKS_JSON.read_text(encoding="utf-8"))
+            bad["tasks"][0]["expectedSkills"] = ["", "Not A Skill"]
+            bad_path = Path(td) / "bad_skills.json"
+            bad_path.write_text(json.dumps(bad), encoding="utf-8")
+            rc_bad, _, err_bad = _run_eval_cli("--validate", "--tasks", str(bad_path))
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("expectedSkills", err_bad)
+
+            scored_runs = {
+                "runs": [
+                    {
+                        "task_id": "t4-convergent-security-audit",
+                        "arm": "interlinked",
+                        "trial": 1,
+                        "solved": True,
+                        "tokens": 1000,
+                        "tool_calls": 4,
+                        "skillsUsed": ["convergent-audit", "protocol-audit"],
+                    },
+                    {
+                        "task_id": "t4-convergent-security-audit",
+                        "arm": "bare",
+                        "trial": 1,
+                        "solved": False,
+                        "tokens": 1000,
+                        "tool_calls": 4,
+                    },
+                ]
+            }
+            res_file = Path(td) / "routing.json"
+            res_file.write_text(json.dumps(scored_runs), encoding="utf-8")
+            rc_js, out_js, err_js = _run_eval_cli("--score", str(res_file), "--format", "json")
+            self.assertEqual(rc_js, 0, err_js)
+            report = json.loads(out_js)
+            self.assertEqual(report["arms"]["interlinked"]["skillRoutingStatus"], "scored")
+            self.assertEqual(report["arms"]["interlinked"]["skillRoutingPct"], 100.0)
+            self.assertEqual(report["arms"]["bare"]["skillRoutingStatus"], "not-run")
+            self.assertIsNone(report["arms"]["bare"]["skillRoutingPct"])
 
 
 if __name__ == "__main__":

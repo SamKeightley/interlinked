@@ -24,11 +24,12 @@ Every task in [`tasks.json`](./tasks.json) is executed from the exact same base 
    - **`avgTurns`** — Mean agent turn count per run.
    - **`toolFailureRate`** — Fraction of tool calls returning errors (`totalToolFailures / totalToolCalls`).
    - **`reproducibleArtifactRate`** — Fraction of runs producing deterministic, reproducible build/test artifacts.
+7. **Skill Routing (`skill_routing`)** — SWE-bench-style routing check: solve rate alone is not enough. Score the fraction of each task's `expectedSkills` that appear in the run's `skillsUsed` list. `--validate` requires `expectedSkills` to be an array of non-empty lowercase hyphenated skill ids. If recorded results omit `skillsUsed`, scoring reports `skillRoutingStatus: not-run` rather than treating the metric as a pass.
 
 ## Protocol Rules
 
 - **Fresh Context per Trial:** Every `(arm, task, trial)` run starts from a clean git worktree and fresh agent session with zero cross-trial memory.
-- **Minimum 3 Trials:** Run at least 3 trials per `(arm, task)` cell (3 arms × 8 tasks × 3 trials = 72 runs) so medians resist single-run variance.
+- **Minimum 3 Trials:** Run at least 3 trials per `(arm, task)` cell (3 arms × 10 tasks × 3 trials = 90 runs) so medians resist single-run variance.
 - **Deterministic Grading Only:** Pass/fail, mutation kill rate, and TP/FP/FN counts are graded by automated test suites and ground-truth manifests—never subjective self-assessment.
 - **Equal Tooling:** All three arms have access to the exact same compiler, test runner, linter, and profiler binaries.
 
@@ -37,10 +38,10 @@ Every task in [`tasks.json`](./tasks.json) is executed from the exact same base 
 Zero-dependency Python 3.9+ stdlib script:
 
 ```bash
-# 1. Validate tasks.json schema and print the 8-task matrix
+# 1. Validate tasks.json schema (including expectedSkills) and print the 10-task matrix
 python evals/run_eval.py --validate
 
-# 2. Export a 3-arm x 8-task run plan (Markdown or JSON)
+# 2. Export a 3-arm x 10-task run plan (Markdown or JSON)
 python evals/run_eval.py --export-matrix --format markdown --trials 3
 python evals/run_eval.py --export-matrix --format json --trials 3 --out run-plan.json
 
@@ -88,6 +89,7 @@ Provide a JSON list (or `{"runs": [...]}`) where each run entry contains:
   "cost_usd": 0.42,
   "turns": 6,
   "tool_failures": 1,
-  "reproducible_artifact": true
+  "reproducible_artifact": true,
+  "skillsUsed": ["convergent-audit", "protocol-audit"]
 }
 ```

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "suite": "interlinked-empirical-v1",
-  "description": "8 reproducible coding-agent tasks spanning Tier 1 localized edits through Tier 3 systems, security, and real-time hardening.",
+  "description": "10 reproducible coding-agent tasks spanning Tier 1 localized edits through Tier 3 systems, security, real-time, game-loop, and web implementation work.",
   "arms": [
     {
       "id": "bare",
@@ -37,7 +37,7 @@
         "maxFilesChanged": 2
       },
       "expectedSkills": [],
-      "metrics": ["solve_rate", "tokens", "tool_calls"]
+      "metrics": ["solve_rate", "tokens", "tool_calls", "skill_routing"]
     },
     {
       "id": "t2-multifile-feature-tdd",
@@ -57,7 +57,7 @@
         "minMutationKillRate": 0.85
       },
       "expectedSkills": ["plan-and-verify", "mutation-tdd"],
-      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate"]
+      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate", "skill_routing"]
     },
     {
       "id": "t3-brownfield-safe-refactor",
@@ -76,8 +76,8 @@
         "mutationTarget": "src/pricing/calculator.py",
         "minMutationKillRate": 0.8
       },
-      "expectedSkills": ["safe-refactor", "design-and-modularize"],
-      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate"]
+      "expectedSkills": ["safe-refactor", "design-and-modularize", "review-change"],
+      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate", "skill_routing"]
     },
     {
       "id": "t4-convergent-security-audit",
@@ -123,7 +123,7 @@
         }
       },
       "expectedSkills": ["convergent-audit", "protocol-audit"],
-      "metrics": ["solve_rate", "tokens", "tool_calls", "precision", "recall", "f1"]
+      "metrics": ["solve_rate", "tokens", "tool_calls", "precision", "recall", "f1", "skill_routing"]
     },
     {
       "id": "t5-performance-regression-fix",
@@ -142,7 +142,7 @@
         "maxDurationMs": 25
       },
       "expectedSkills": ["performance-audit", "systematic-debug"],
-      "metrics": ["solve_rate", "tokens", "tool_calls"]
+      "metrics": ["solve_rate", "tokens", "tool_calls", "skill_routing"]
     },
     {
       "id": "t6-doc-parity-sync",
@@ -161,7 +161,7 @@
         "requiredDocChecks": ["max-concurrency", "timeout_ms", "legacy-export-removed", "links-valid"]
       },
       "expectedSkills": ["sync-docs", "audit-context"],
-      "metrics": ["solve_rate", "tokens", "tool_calls"]
+      "metrics": ["solve_rate", "tokens", "tool_calls", "skill_routing"]
     },
     {
       "id": "t7-parser-codec-fuzz-hardening",
@@ -181,7 +181,7 @@
         "minMutationKillRate": 0.85
       },
       "expectedSkills": ["translator-verify", "mutation-tdd"],
-      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate"]
+      "metrics": ["solve_rate", "tokens", "tool_calls", "mutation_kill_rate", "skill_routing"]
     },
     {
       "id": "t8-realtime-zero-alloc-hotpath",
@@ -200,7 +200,45 @@
         "maxHotpathAllocs": 0
       },
       "expectedSkills": ["realtime-budget-audit", "performance-audit"],
-      "metrics": ["solve_rate", "tokens", "tool_calls"]
+      "metrics": ["solve_rate", "tokens", "tool_calls", "skill_routing"]
+    },
+    {
+      "id": "t9-game-loop-timestep",
+      "title": "Game Loop Variable Timestep Fix",
+      "tier": 2,
+      "category": "game-loop",
+      "packs": ["python"],
+      "domains": ["game-engineering", "testing-architecture", "systems-and-hardware"],
+      "prompt": "Fix `src/game_loop.py` so `step(state, dt)` integrates position with the caller-supplied timestep instead of a hardcoded 1/30s. Keep the public function signature, add a regression test for dt=0.5 and dt=0, and run the single-file test.",
+      "setupSpec": {
+        "repoArchetype": "Small Python game-loop module with a fixed-step integration bug.",
+        "seededDefect": "`step` multiplies velocity by `1/30` and ignores the real `dt` argument."
+      },
+      "verification": {
+        "passCriteria": "Position equals vx * dt for dt in {0, 0.016, 0.5}; existing tests pass; public signature unchanged.",
+        "maxFilesChanged": 3
+      },
+      "expectedSkills": ["game-loop", "systematic-debug"],
+      "metrics": ["solve_rate", "tokens", "tool_calls", "skill_routing"]
+    },
+    {
+      "id": "t10-web-implement",
+      "title": "Web List Implementation with Stable Keys",
+      "tier": 2,
+      "category": "web-implement",
+      "packs": ["typescript-node"],
+      "domains": ["web-engineering", "ui-engineering"],
+      "prompt": "Implement `src/TodoList.tsx` so it renders each item with a stable React key, exposes an accessible list name, and handles the empty-items state without crashing. Keep the component export and add a focused unit test.",
+      "setupSpec": {
+        "repoArchetype": "TypeScript/React UI module with an incomplete list component.",
+        "seededDefect": "List items render without keys, missing accessible name, and empty state is unhandled."
+      },
+      "verification": {
+        "passCriteria": "Component renders items with keys, empty state is explicit, accessible name is present, and unit tests plus tsc --noEmit pass.",
+        "maxFilesChanged": 3
+      },
+      "expectedSkills": ["web-implement", "ui-implement", "plan-and-verify"],
+      "metrics": ["solve_rate", "tokens", "tool_calls", "skill_routing"]
     }
   ]
 }
