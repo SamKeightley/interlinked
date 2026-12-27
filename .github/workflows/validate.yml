@@ -250,6 +250,7 @@ jobs:
           python3 interlinked.py scan-skills --target templates/core
           python3 -m unittest discover -s tests -v
           python3 evals/run_eval.py --validate
+          python3 evals/run_eval.py --check-fixtures
 
   test-matrix:
     runs-on: ${{ matrix.os }}
@@ -274,6 +275,7 @@ jobs:
           python -m unittest discover -s tests -v
           python interlinked.py scan-skills --target templates/core
           python evals/run_eval.py --validate
+          python evals/run_eval.py --check-fixtures
 
   lint:
     runs-on: ubuntu-latest
