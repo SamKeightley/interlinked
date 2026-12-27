@@ -590,6 +590,31 @@ def cmd_tasks(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _doctor_catalog_issues(target: Path) -> list[str]:
+    issues: list[str] = []
+    agents = target / "AGENTS.md"
+    index = target / ".agents" / "INDEX.md"
+    skills_dir = target / ".agents" / "skills"
+    if agents.is_file() and not index.is_file():
+        issues.append("Missing .agents/INDEX.md catalog")
+    skill_files = list(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []
+    if index.is_file() and not skill_files:
+        issues.append("Catalog INDEX exists but no .agents/skills/*/SKILL.md files are installed")
+    if agents.is_file():
+        text = agents.read_text(encoding="utf-8", errors="ignore")
+        if re.search(r"(?im)^\|\s*Single Test\s*\|\s*`interlinked (verify|doctor)`", text):
+            issues.append("AGENTS.md uses harness commands as the project test suite")
+        if "TBD — populate" in text and "TBD" not in text.split("Known Landmines", 1)[-1]:
+            issues.append("AGENTS.md has TBD commands without a matching landmine")
+    bootstrapped = (target / ".agents" / "interlinked.lock.json").is_file() or (
+        target / ".agents" / "interlinked.toml"
+    ).is_file()
+    has_policy = (target / ".agents" / "autonomy.json").is_file() or (target / ".agents" / "interlinked.toml").is_file()
+    if bootstrapped and not has_policy:
+        issues.append("Bootstrapped catalog is missing autonomy.json or interlinked.toml")
+    return issues
+
+
 def _score_to_grade(score: int) -> str:
     if score >= 90:
         return "A"
@@ -682,6 +707,12 @@ def _evaluate_doctor(
         score -= pts
         deductions.append({"category": "warnings", "count": n_warnings, "points": -pts})
 
+    catalog_issues = _doctor_catalog_issues(target)
+    if catalog_issues:
+        pts = 10 * len(catalog_issues)
+        score -= pts
+        deductions.append({"category": "catalog-or-layout", "count": len(catalog_issues), "points": -pts})
+
     score = max(0, min(100, score))
     grade = _score_to_grade(score)
 
@@ -696,6 +727,8 @@ def _evaluate_doctor(
         )
     for err in check_res["errors"] + verify_only_errors:
         remediations.append({"priority": 2, "category": "check", "action": err})
+    for issue in catalog_issues:
+        remediations.append({"priority": 2, "category": "catalog", "action": issue})
     for gv in guard_res["violations"]:
         remediations.append({"priority": 2, "category": "guard", "action": gv["message"]})
     for fv in verify_res["fitnessViolations"]:
@@ -713,7 +746,7 @@ def _evaluate_doctor(
             }
         )
 
-    has_critical = bool(n_check_err or n_threats or n_fitness or n_guard)
+    has_critical = bool(n_check_err or n_threats or n_fitness or n_guard or catalog_issues)
     ok = (not has_critical) and (not strict or score == 100)
     return {
         "ok": ok,

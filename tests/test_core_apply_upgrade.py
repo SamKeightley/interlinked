@@ -913,6 +913,11 @@ class TestCoreApplyUpgrade(unittest.TestCase):
                 json.dumps({"interlinkedVersion": manifest_ver, "posture": "standard"}, indent=2) + "\n",
                 encoding="utf-8",
             )
+            (repo / ".agents/autonomy.json").write_text(
+                json.dumps({"schemaVersion": "1.0.0", "level": 2, "profile": "standard", "allow": [], "deny": [], "stopGate": "warn"}, indent=2)
+                + "\n",
+                encoding="utf-8",
+            )
             # Add the 3 new thin shims (.roorules, .continuerules, .junie/guidelines.md)
             (repo / ".roorules").write_text("Read AGENTS.md and .agents/INDEX.md.\n", encoding="utf-8")
             (repo / ".continuerules").write_text("Read AGENTS.md and .agents/INDEX.md.\n", encoding="utf-8")
