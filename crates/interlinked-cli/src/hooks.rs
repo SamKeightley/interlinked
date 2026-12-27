@@ -1,6 +1,7 @@
 //! Ultra-fast 8-runtime lifecycle hook engine for `interlinked` v20.
 
 use std::collections::BTreeMap;
+use std::env;
 use std::path::Path;
 
 use interlinked_core::config::{AutonomyLevel, RepoConfig, SandboxMode, StopGateMode};
@@ -440,6 +441,37 @@ fn format_context_json(runtime: RuntimeKind, text: &str) -> String {
     JsonValue::Object(root).to_compact_string()
 }
 
+fn cursor_host_can_prompt_for_approval() -> bool {
+    let conv = env::var("CURSOR_CONVERSATION_ID")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if conv.starts_with("bc-") {
+        return false;
+    }
+    if env::var_os("CURSOR_AGENT_WORKER_ID").is_some()
+        || env::var_os("CURSOR_WORKER_POOL_NAME").is_some()
+    {
+        return false;
+    }
+    true
+}
+
+fn cursor_hook_permission(decision: Decision, reason: &str) -> (&'static str, String) {
+    if decision != Decision::Ask || cursor_host_can_prompt_for_approval() {
+        return (decision_label(decision), reason.to_string());
+    }
+    let mut mapped = if reason.trim().is_empty() {
+        "Command requires approval.".to_string()
+    } else {
+        reason.trim_end().to_string()
+    };
+    mapped.push_str(
+        " This Cursor host cannot present an approval prompt, so the command was denied. Allow the command family with `python .agents/interlinked.py autonomy allow \"<family>\"` if it should run unattended.",
+    );
+    ("deny", mapped)
+}
+
 fn format_pre_tool_response(
     runtime: RuntimeKind,
     decision: Decision,
@@ -491,15 +523,17 @@ fn format_pre_tool_response(
             0
         }
         RuntimeKind::Cursor => {
+            let (cursor_dec, cursor_reason) = cursor_hook_permission(decision, reason);
             root.insert(
                 "permission".to_string(),
-                JsonValue::Str(dec_str.to_string()),
+                JsonValue::Str(cursor_dec.to_string()),
             );
             root.insert(
-                "userMessage".to_string(),
-                JsonValue::Str(reason.to_string()),
+                "user_message".to_string(),
+                JsonValue::Str(cursor_reason.clone()),
             );
-            0
+            root.insert("agent_message".to_string(), JsonValue::Str(cursor_reason));
+            if cursor_dec == "deny" { 2 } else { 0 }
         }
         RuntimeKind::Copilot => {
             root.insert(

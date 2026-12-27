@@ -5098,6 +5098,7 @@ AUTONOMY_L1_FAMILIES: tuple[str, ...] = AUTONOMY_L0_FAMILIES + (
     "dekker0 build",
 )
 AUTONOMY_L2_FAMILIES: tuple[str, ...] = AUTONOMY_L1_FAMILIES + (
+    "python",
     "git fetch",
     "git pull",
     "git add",
@@ -6382,6 +6383,33 @@ def _extract_tool_action(runtime: str, payload: dict[str, Any]) -> tuple[str, st
     return "other", "", "", tname
 
 
+def _cursor_host_can_prompt_for_approval() -> bool:
+    """Return False when this Cursor host cannot present a hook approval prompt.
+
+    Cloud/background agents auto-run tools and reject `permission: ask` with a
+    hard block. Local IDE sessions can still prompt, so they keep `ask`.
+    """
+    conv = str(os.environ.get("CURSOR_CONVERSATION_ID") or "").strip().lower()
+    if conv.startswith("bc-"):
+        return False
+    if os.environ.get("CURSOR_AGENT_WORKER_ID") or os.environ.get("CURSOR_WORKER_POOL_NAME"):
+        return False
+    return True
+
+
+def _cursor_hook_permission(decision: str, reason: str) -> tuple[str, str]:
+    """Map Cursor hook decisions onto permissions this host can enforce."""
+    if decision != "ask" or _cursor_host_can_prompt_for_approval():
+        return decision, reason
+    mapped = (reason or "Command requires approval.").rstrip()
+    mapped += (
+        " This Cursor host cannot present an approval prompt, so the command was denied. "
+        'Allow the command family with `python .agents/interlinked.py autonomy allow "<family>"` '
+        "if it should run unattended."
+    )
+    return "deny", mapped
+
+
 def _dispatch_runtime_hook(target: Path, runtime: str, event_name: str, stdin_text: str) -> tuple[int, dict[str, Any], str]:
     """Unified multi-runtime hook dispatcher returning (exit_code, stdout_json_dict, stderr_msg)."""
     target = target.resolve()
@@ -6442,6 +6470,7 @@ def _dispatch_runtime_hook(target: Path, runtime: str, event_name: str, stdin_te
             }, ""
 
         if rt == "cursor":
+            dec, reason = _cursor_hook_permission(dec, reason)
             out_c = {"permission": dec, "user_message": reason, "agent_message": reason}
             return (2 if dec == "deny" else 0), out_c, (reason if dec == "deny" else "")
 

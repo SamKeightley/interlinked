@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 try:
     from tests.helpers import KIT_ROOT, _run_cli, _sample_placeholders, _write_vars
@@ -811,6 +812,129 @@ class TestAutonomyAndHooks(unittest.TestCase):
             rc_ok, out_ok = _run_cli("autonomy", "simulate", "git status", "--target", str(repo), "--json")
             self.assertEqual(rc_ok, 0, out_ok)
             self.assertEqual(json.loads(out_ok)["decision"], "allow")
+
+    def test_l2_python_scripts_and_cursor_hook_noninteractive_ask(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "py_l2_repo"
+            repo.mkdir()
+            (repo / ".agents").mkdir()
+            (repo / "AGENTS.md").write_text("# Hub\n", encoding="utf-8")
+            (repo / ".agents/autonomy.json").write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "level": 2,
+                        "profile": "standard",
+                        "allow": [],
+                        "deny": [],
+                        "stopGate": "warn",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            rc_py, out_py = _run_cli(
+                "autonomy", "simulate", "python prototype/bck_ll1.py", "--target", str(repo), "--json"
+            )
+            self.assertEqual(rc_py, 0, out_py)
+            sim_py = json.loads(out_py)
+            self.assertEqual(sim_py["decision"], "allow", out_py)
+            self.assertEqual(sim_py["families"], ["python"])
+
+            rc_doc, out_doc = _run_cli(
+                "autonomy",
+                "simulate",
+                "python .agents/interlinked.py doctor --target .",
+                "--target",
+                str(repo),
+                "--json",
+            )
+            self.assertEqual(rc_doc, 0, out_doc)
+            self.assertEqual(json.loads(out_doc)["decision"], "allow")
+
+            rc_wrap, out_wrap = _run_cli(
+                "autonomy", "simulate", 'python -c "print(1)"', "--target", str(repo), "--json"
+            )
+            self.assertEqual(rc_wrap, 0, out_wrap)
+            self.assertEqual(json.loads(out_wrap)["decision"], "ask")
+
+            rc_deny, out_deny = _run_cli(
+                "autonomy", "simulate", "git reset --hard HEAD~1", "--target", str(repo), "--json"
+            )
+            self.assertEqual(rc_deny, 1, out_deny)
+            self.assertEqual(json.loads(out_deny)["decision"], "deny")
+
+            rc_l1, _ = _run_cli("autonomy", "set", "1", "--target", str(repo), "--json")
+            self.assertEqual(rc_l1, 0)
+            rc_l1_py, out_l1_py = _run_cli(
+                "autonomy", "simulate", "python prototype/bck_ll1.py", "--target", str(repo), "--json"
+            )
+            self.assertEqual(rc_l1_py, 0, out_l1_py)
+            self.assertEqual(json.loads(out_l1_py)["decision"], "ask")
+            _run_cli("autonomy", "set", "2", "--target", str(repo), "--json")
+
+            prompt_env = {
+                "CURSOR_CONVERSATION_ID": "ide-session",
+                "CURSOR_AGENT_WORKER_ID": "",
+                "CURSOR_WORKER_POOL_NAME": "",
+            }
+            cloud_env = {
+                "CURSOR_CONVERSATION_ID": "bc-test-noninteractive",
+                "CURSOR_AGENT_WORKER_ID": "",
+                "CURSOR_WORKER_POOL_NAME": "",
+            }
+            cursor_payload = json.dumps(
+                {"hook_event_name": "beforeShellExecution", "command": "python prototype/bck_ll1.py"}
+            )
+            with patch.dict("os.environ", prompt_env, clear=False):
+                rc_cur, body_cur, err_cur = interlinked._dispatch_runtime_hook(
+                    repo, "cursor", "pre-tool", cursor_payload
+                )
+            self.assertEqual(rc_cur, 0, err_cur)
+            self.assertEqual(body_cur["permission"], "allow")
+
+            merge_payload = json.dumps(
+                {"hook_event_name": "beforeShellExecution", "command": "git merge feat/foo"}
+            )
+            with patch.dict("os.environ", prompt_env, clear=False):
+                rc_ask, body_ask, _ = interlinked._dispatch_runtime_hook(
+                    repo, "cursor", "pre-tool", merge_payload
+                )
+            self.assertEqual(rc_ask, 0)
+            self.assertEqual(body_ask["permission"], "ask")
+
+            with patch.dict("os.environ", cloud_env, clear=False):
+                rc_cloud, body_cloud, err_cloud = interlinked._dispatch_runtime_hook(
+                    repo, "cursor", "pre-tool", merge_payload
+                )
+            self.assertEqual(rc_cloud, 2)
+            self.assertEqual(body_cloud["permission"], "deny")
+            self.assertIn("cannot present an approval prompt", body_cloud["agent_message"])
+            self.assertTrue(err_cloud.strip())
+
+            hard_payload = json.dumps(
+                {"hook_event_name": "beforeShellExecution", "command": "git reset --hard HEAD~1"}
+            )
+            with patch.dict("os.environ", cloud_env, clear=False):
+                rc_hard, body_hard, err_hard = interlinked._dispatch_runtime_hook(
+                    repo, "cursor", "pre-tool", hard_payload
+                )
+            self.assertEqual(rc_hard, 2)
+            self.assertEqual(body_hard["permission"], "deny")
+            self.assertTrue(err_hard.strip())
+
+            rc_cp, out_cp = _run_cli(
+                "autonomy",
+                "simulate",
+                "echo evil >> .git/hooks/pre-commit",
+                "--target",
+                str(repo),
+                "--json",
+            )
+            self.assertEqual(rc_cp, 0, out_cp)
+            self.assertEqual(json.loads(out_cp)["matchedRule"], "control-plane-protection")
+            self.assertIn(json.loads(out_cp)["decision"], ("ask", "deny"))
 
 if __name__ == "__main__":
     unittest.main()

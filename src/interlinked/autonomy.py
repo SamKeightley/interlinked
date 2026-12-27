@@ -106,6 +106,7 @@ AUTONOMY_L1_FAMILIES: tuple[str, ...] = AUTONOMY_L0_FAMILIES + (
     "dekker0 build",
 )
 AUTONOMY_L2_FAMILIES: tuple[str, ...] = AUTONOMY_L1_FAMILIES + (
+    "python",
     "git fetch",
     "git pull",
     "git add",
