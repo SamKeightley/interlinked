@@ -5388,6 +5388,9 @@ def _fail_closed_autonomy_doc(err_msg: str) -> dict[str, Any]:
 def _load_autonomy_config(target: Path) -> dict[str, Any]:
     path = target / AUTONOMY_REL
     if not path.is_file():
+        bootstrapped = (target / LOCK_REL).is_file() or (target / ".agents" / "interlinked.toml").is_file()
+        if bootstrapped:
+            return _fail_closed_autonomy_doc("Missing .agents/autonomy.json after bootstrap")
         return _default_autonomy_doc()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
