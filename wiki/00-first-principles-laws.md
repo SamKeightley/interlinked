@@ -14,7 +14,7 @@
 | **2** | **Ashby's Law of Requisite Variety** | Variety-Matched Oracles | `mutation-tdd`, `convergent-audit` |
 | **3** | **Curry-Howard, Typestate & Capabilities** | Proof-Carrying Internal APIs | `engineering.md`, `threat-model` |
 | **4** | **Rice's Theorem & Decidability Boundary** | Decidable-Subset Bias | `engineering.md` |
-| **5** | **Relational Parametricity & Metamorphic Relations** | Metamorphic Oracles | `mutation-tdd`, `testing.md` |
+| **5** | **Relational Parametricity & Metamorphic Relations** | Metamorphic Oracles | `mutation-tdd`, `verification.md` |
 | **6** | **Lehman's Second Law & Structural Entropy** | Subtractive Engineering Quotas | `engineering.md`, `plan-and-verify` |
 | **7** | **Kalman Observability/Controllability & Nyquist Delay** | Kalman-Closed Delivery Loops | `compound-and-prune`, `plan-and-verify` |
 | **8** | **Amdahl's Law & Gunther's USL** | Zero-Crosstalk Decomposition | `spec-feature`, `plan-and-verify` |
