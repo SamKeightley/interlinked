@@ -1,6 +1,6 @@
 ---
 name: systematic-debug
-description: Use on unclear bugs, flaky tests, or failures surviving 2 hypotheses to reproduce, binary-bisect root causes, and lock a test.
+description: Use on unclear bugs or failures surviving 2 hypotheses to bisect causes and lock a test. Skip when the first targeted fix works.
 ---
 
 # Systematic Debug

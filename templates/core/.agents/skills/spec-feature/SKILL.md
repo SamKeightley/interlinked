@@ -1,6 +1,6 @@
 ---
 name: spec-feature
-description: Use before coding ambiguous or Tier 3 features to lock actors, non-goals, failure modes, and Given/When/Then criteria in 1 page.
+description: Use before coding ambiguous or Tier 3 features to lock actors, non-goals, and acceptance criteria. Skip for clear Tier 1 fixes.
 ---
 
 # Lean Feature Spec Discovery

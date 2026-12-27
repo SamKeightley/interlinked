@@ -1,6 +1,6 @@
 ---
 name: safe-refactor
-description: Use when refactoring legacy or high-blast-radius code to map impact, lock behavior with characterization tests, and slice safely.
+description: Use when refactoring legacy or high-blast-radius code with characterization tests. Skip for greenfield or well-tested local edits.
 ---
 
 # Safe Brownfield Refactoring

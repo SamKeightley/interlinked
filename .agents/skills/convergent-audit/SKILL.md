@@ -1,6 +1,6 @@
 ---
 name: convergent-audit
-description: Use for bounded security and fault audits with deterministic gates, quote-first reachability, retractions, and ledger sign-off.
+description: Use for bounded security and fault audits with gates, reachability, and ledger sign-off. Skip for routine feature implementation.
 ---
 
 # Convergent Security & Fault Audit

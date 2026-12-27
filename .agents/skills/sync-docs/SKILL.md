@@ -1,6 +1,6 @@
 ---
 name: sync-docs
-description: Use when changing public APIs, CLI flags, or configs before a PR, or writing guides, to sync docs, Diataxis lanes, and links.
+description: Use when public APIs, CLI flags, or configs change, or when writing guides. Skip for internal refactors with no docs surface.
 ---
 
 # Sync & Author Documentation
