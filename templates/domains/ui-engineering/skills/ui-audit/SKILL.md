@@ -1,6 +1,6 @@
 ---
 name: ui-audit
-description: Use when auditing web or desktop UIs to verify design tokens, view/logic separation, 5 UI states, WCAG 2.2 a11y, and frame/CWV budgets.
+description: Use when auditing UIs for tokens, 5 states, WCAG, and frame budgets. Skip when implementing a new view.
 ---
 
 # Convergent UI Engineering Audit

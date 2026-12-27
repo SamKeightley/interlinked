@@ -1,6 +1,6 @@
 ---
 name: web-audit
-description: Use before shipping web apps or sites to audit CSP/HSTS/CORS headers, caching, JS/media/font budgets, technical SEO, and resilience.
+description: Use before shipping web apps to audit headers, caching, budgets, SEO, and resilience. Skip when implementing a feature.
 ---
 
 # Convergent Web Platform Audit

@@ -33,10 +33,19 @@
     {
       "source": "templates/domains/web-engineering/skills/web-audit/SKILL.md",
       "target": ".agents/skills/web-audit/SKILL.md"
+    },
+    {
+      "source": "templates/domains/web-engineering/skills/web-implement/SKILL.md",
+      "target": ".agents/skills/web-implement/SKILL.md"
+    },
+    {
+      "source": "templates/domains/web-engineering/skills/web-implement/references/web-checks.md",
+      "target": ".agents/skills/web-implement/references/web-checks.md"
     }
   ],
   "indexEntries": [
     "- Rule: [`web-engineering.md`](./rules/web-engineering.md) — Progressive enhancement, rendering modes, CSP/HSTS/CORS security, caching/assets, & technical SEO.",
-    "- Skill: [`web-audit`](./skills/web-audit/SKILL.md) — Convergent web platform audit (security headers, caching, bundles, media, SEO, & resilience)."
+    "- Skill: [`web-audit`](./skills/web-audit/SKILL.md) — Convergent web platform audit (security headers, caching, bundles, media, SEO, & resilience).",
+    "- Skill: [`web-implement`](./skills/web-implement/SKILL.md) — Implement and verify web changes with platform HTML, headers, caching, and browser checks."
   ]
 }
