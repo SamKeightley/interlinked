@@ -48,8 +48,8 @@ Frameworks like `BMAD` and `superpowers` fail on large repos when they force hea
 
 ### 1. Adaptive Task-Tier Routing
 - **Tier 1 (Localized fix, 1–2 files):** Edit directly, run single test + lint, atomic commit. Zero subagent ceremony.
-- **Tier 2 (Multi-file feature/refactor):** **Multi-Agent Default (`agent-orchestration`)** — Conductor freezes contracts (`orchestrate plan`) → parallel disjoint-lease Workers → `orchestrate verify` + Fresh-Context Two-Stage Verifier, affected suite, `sync-docs`, Draft PR *(phase-isolated sequential fallback on single-agent runtimes)*.
-- **Tier 3 (Schema, auth, infra, protocol, architecture):** Explicit approval + **Mandatory Multi-Agent Pipeline** — `spec-feature`/`threat-model` + Wave 0 contracts → parallel isolated Workers → `orchestrate verify` + Fresh-Context Two-Stage Verifier, full suite, Draft PR, ADR (`record-decision`).
+- **Tier 2 (Multi-file feature/refactor):** Use `plan-and-verify`. `sync-docs` if the public surface changed. Orchestrate only when opted in and shards are disjoint.
+- **Tier 3 (Schema, auth, infra, protocol, architecture):** Explicit approval, `spec-feature`/`threat-model`, full suite, Draft PR, ADR (`record-decision`). Orchestrate only when opted in and shards are disjoint.
 
 ### 2. Rule Graduation & Pruning (`compound-and-prune` + `audit-context`)
 

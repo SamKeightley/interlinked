@@ -53,7 +53,7 @@ Maintainers author modular Python fallback code under `src/interlinked/` (compil
 | Component | Location | Responsibility |
 | :--- | :--- | :--- |
 | Native Rust Workspace | [`Cargo.toml`](../Cargo.toml), `crates/` | 7-crate zero-dependency Rust engine (`core`, `policy`, `jit`, `gates`, `sandbox`, `mcp`, `cli`) powering `setup-global`, `init --compile-gates`, `sync`, native hooks, 12 JIT micro-cards, OS sandbox HAL, and native MCP + `distill`. |
-| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version, 32 core items, 10 shims, 14 stacks, 26 domains, 12 presets, and 16 core placeholders. |
+| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version, 34 core items, 10 shims, 14 stacks, 28 domains, 14 presets, and 16 core placeholders. |
 | Modular Python Fallback | `src/interlinked/`, `scripts/build_bundle.py`, [`interlinked.py`](../interlinked.py) | Deterministic bundler compiling modular stdlib Python into the single-file fallback (30 CLI subcommands, 0-arg TUI, CSRF-guarded localhost `ui`, 18-tool MCP). Default apply does not vendor this file into target repos. |
 | Lifecycle Hooks | `interlinked-cli` / `interlinked-policy` / `interlinked.py` | Non-destructive hook installers and dispatchers across agent CLIs and Git, writing Proof-of-Use receipts to `.agents/.receipt.json`. |
 | Pack Schema & Templates | `templates/`, [`pack.schema.json`](../pack.schema.json) | Portable Markdown rules, skills, thin cross-agent shims (`<= 15` lines), and JSON Schema Draft 2020-12 pack validation. |

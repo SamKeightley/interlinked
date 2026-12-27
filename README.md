@@ -39,7 +39,7 @@ interlinked sync                              # Keep compiled gates, shims, and 
 
 ### Option A — 1-Click Agent Bootstrap (Zero Typing) or Terminal TUI / Browser UI
 
-Paste this short prompt into your coding agent (Antigravity, Claude Code, Codex, Cursor, Copilot) inside your **target repository**—the agent auto-inspects your repo and presents **clickable multiple-choice buttons** (`Multi-Agent ON` by default):
+Paste this short prompt into your coding agent (Antigravity, Claude Code, Codex, Cursor, Copilot) inside your **target repository**—the agent auto-inspects your repo and presents **clickable multiple-choice buttons** (`Multi-Agent OFF` by default):
 
 > Bootstrap this repo from `https://github.com/SamKeightley/interlinked.git` (`BOOTSTRAP.md`).
 
@@ -122,7 +122,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ## 3-Ring Modular Pack Catalog
 
-- **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
+- **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 17 core lifecycle skills (including `review-change` and `garbage-collect`), living docs + `TOMBSTONES.md`.
 - **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v20.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
@@ -131,36 +131,38 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 - **Compute, Native, Enterprise & Data:** [`gpu-shaders`](./templates/stacks/gpu-shaders/pack.json) · [`zig`](./templates/stacks/zig/pack.json) · [`csharp-dotnet`](./templates/stacks/csharp-dotnet/pack.json) · [`java-kotlin-jvm`](./templates/stacks/java-kotlin-jvm/pack.json) · [`sql`](./templates/stacks/sql/pack.json)
 - **Automation, Mobile & Functional Concurrency:** [`shell-and-automation`](./templates/stacks/shell-and-automation/pack.json) · [`swift-apple`](./templates/stacks/swift-apple/pack.json) · [`dart-flutter`](./templates/stacks/dart-flutter/pack.json) · [`elixir-beam`](./templates/stacks/elixir-beam/pack.json)
 
-### Orthogonal Domain Packs (`templates/domains/` — 26 Packs)
+### Orthogonal Domain Packs (`templates/domains/` — 28 Packs)
 
 | Category | Pack | Key Capabilities |
 | :--- | :--- | :--- |
 | **Testing & Design** | [`testing-architecture`](./templates/domains/testing-architecture/pack.json) | Red-Green TDD, `mutation-tdd` (+ zero-tool fallback & Metamorphic Oracles), PBT/oracles, adversarial suites |
 | **Testing & Design** | [`architecture-health`](./templates/domains/architecture-health/pack.json) | Delta-only Parnas/Connascence splitting, `design-and-modularize`, `architecture-review` (complexity, clones, dead code, suppression ratchet) |
 | **Testing & Design** | [`domain-driven-design`](./templates/domains/domain-driven-design/pack.json) | Ubiquitous Language, Bounded Contexts, Aggregates, Anti-Corruption Layers, `domain-model` skill |
-| **Web, Mobile, APIs & SDKs** | [`ui-engineering`](./templates/domains/ui-engineering/pack.json) | HCI craft, 3-tier tokens, 5 UI states, WCAG 2.2 AA (`axe-core` + Tab Test), `ui-audit` |
-| **Web, Mobile, APIs & SDKs** | [`web-engineering`](./templates/domains/web-engineering/pack.json) | Progressive enhancement, rendering modes, CSP/HSTS/CORS/SRI, caching, SEO, `web-audit` |
-| **Web, Mobile, APIs & SDKs** | [`mobile-and-client`](./templates/domains/mobile-and-client/pack.json) | OS process-death restoration, offline-first sync, battery/UI frame budgets, multi-year client compat |
+| **Web, Mobile, APIs & SDKs** | [`ui-engineering`](./templates/domains/ui-engineering/pack.json) | HCI craft, 3-tier tokens, 5 UI states, WCAG 2.2 AA (`axe-core` + Tab Test), `ui-audit`, `ui-implement` |
+| **Web, Mobile, APIs & SDKs** | [`web-engineering`](./templates/domains/web-engineering/pack.json) | Progressive enhancement, rendering modes, CSP/HSTS/CORS/SRI, caching, SEO, `web-audit`, `web-implement` |
+| **Web, Mobile, APIs & SDKs** | [`mobile-and-client`](./templates/domains/mobile-and-client/pack.json) | Process-death restoration, offline-first sync, desktop/rich clients, `client-implement` |
 | **Web, Mobile, APIs & SDKs** | [`api-design`](./templates/domains/api-design/pack.json) | RFC 9457 errors, idempotency keys, cursor pagination, `N`/`N-1` schema diff gates, `contract-and-compat` |
-| **Web, Mobile, APIs & SDKs** | [`library-and-sdk-craft`](./templates/domains/library-and-sdk-craft/pack.json) | SemVer public-surface minimalism, additive feature flags, MSRV, C-ABI/SONAME stability, SPDX |
+| **Web, Mobile, APIs & SDKs** | [`library-and-sdk-craft`](./templates/domains/library-and-sdk-craft/pack.json) | SemVer, Hyrum's Law, additive feature flags, MSRV, C-ABI/SONAME stability, SPDX, `sdk-compat` |
 | **Data, Storage & AI** | [`ai-and-agent-systems`](./templates/domains/ai-and-agent-systems/pack.json) | Eval-Driven Dev, SHA-256 weight pinning, quantization drift, `safetensors`/GGUF safety, Lethal Trifecta & MCP UX, `eval-and-tool-audit` |
-| **Data, Storage & AI** | [`data-migrations`](./templates/domains/data-migrations/pack.json) | Expand-and-Contract zero-downtime schemas, lock-safe DDL, additive wire contracts |
+| **Data, Storage & AI** | [`data-migrations`](./templates/domains/data-migrations/pack.json) | Expand-and-Contract zero-downtime schemas, lock-safe DDL, additive wire contracts, `migration-plan` |
 | **Data, Storage & AI** | [`data-and-storage`](./templates/domains/data-and-storage/pack.json) | Transaction isolation anomalies, `EXPLAIN (ANALYZE, BUFFERS)` gates, RLS proofs, WAL checksums, `storage-and-query-audit` |
-| **Data, Storage & AI** | [`data-pipelines-and-analytics`](./templates/domains/data-pipelines-and-analytics/pack.json) | Idempotent partition ETL, event-time watermarks, Write-Audit-Publish gates, Arrow/Parquet evolution |
+| **Data, Storage & AI** | [`data-pipelines-and-analytics`](./templates/domains/data-pipelines-and-analytics/pack.json) | Idempotent partition ETL, event-time watermarks, Write-Audit-Publish gates, Arrow/Parquet evolution, `pipeline-audit` |
 | **DevOps, Cloud, SRE & Compliance** | [`observability`](./templates/domains/observability/pack.json) | OTel spans, cardinality caps, multi-burn SLOs, `operability-and-slo` & Mitigate-First `incident-and-forensics` |
-| **DevOps, Cloud, SRE & Compliance** | [`devops-release`](./templates/domains/devops-release/pack.json) | Hardened containers, SHA-pinned CI, `SOURCE_DATE_EPOCH`/SBOM/SLSA, `cicd-and-build-hardening` & `release-and-supply-chain` |
+| **DevOps, Cloud, SRE & Compliance** | [`devops-release`](./templates/domains/devops-release/pack.json) | Hardened containers, SHA-pinned CI, SBOM/SLSA, `cicd-and-build-hardening`, `release-and-supply-chain`, `dependency-upgrade` |
 | **DevOps, Cloud, SRE & Compliance** | [`cloud-iac-and-finops`](./templates/domains/cloud-iac-and-finops/pack.json) | Terraform/OpenTofu/Pulumi/K8s `.tfstate` safety, least-privilege IAM, FinOps circuit breakers, `iac-and-finops-audit` |
-| **DevOps, Cloud, SRE & Compliance** | [`privacy-and-compliance`](./templates/domains/privacy-and-compliance/pack.json) | PII minimization/classification, GDPR crypto-shredding, double-entry conservation, tamper-evident audit trails |
+| **DevOps, Cloud, SRE & Compliance** | [`privacy-and-compliance`](./templates/domains/privacy-and-compliance/pack.json) | PII minimization/classification, GDPR crypto-shredding, tamper-evident audit trails, `privacy-audit` |
 | **DevOps, Cloud, SRE & Compliance** | [`legacy-migration`](./templates/domains/legacy-migration/pack.json) | Risk-stratified Git history alignment, CI ratchets, churn × complexity hotspots, `legacy-modernize` |
 | **High-Assurance Systems & CS** | [`crypto-and-protocols`](./templates/domains/crypto-and-protocols/pack.json) | Constant-time + LLVM compiler barriers (`subtle`/`dudect`), zeroization, NIST/RFC vectors, Sans-I/O determinism, `protocol-audit` |
 | **High-Assurance Systems & CS** | [`networking-and-transport`](./templates/domains/networking-and-transport/pack.json) | Sans-I/O networking, pre-auth DoS/amplification bounds, Eclipse/Sybil diversity, `N`/`N-1` wire tests, Seeded DST, `network-audit` |
 | **High-Assurance Systems & CS** | [`systems-and-hardware`](./templates/domains/systems-and-hardware/pack.json) | Zero-alloc hot paths, 64B/128B cache/SoA/SIMD Mechanical Sympathy, flat arenas, HAL/ABI parity, `realtime-budget-audit` |
-| **High-Assurance Systems & CS** | [`embedded-and-bare-metal`](./templates/domains/embedded-and-bare-metal/pack.json) | ISR reentrancy, MMIO `volatile`, WCET bounds, stack high-watermarks, watchdog/brownout, flash wear-leveling |
+| **High-Assurance Systems & CS** | [`embedded-and-bare-metal`](./templates/domains/embedded-and-bare-metal/pack.json) | ISR reentrancy, MMIO `volatile`, WCET bounds, stack high-watermarks, watchdog/brownout, `firmware-audit` |
 | **High-Assurance Systems & CS** | [`numerical-and-dsp`](./templates/domains/numerical-and-dsp/pack.json) | IEEE 754 traps, FTZ/DAZ subnormals, Kahan/Welford conditioning, cross-ISA fixed-point determinism, DSP filter stability, `numerical-audit` |
-| **High-Assurance Systems & CS** | [`units-and-spatial`](./templates/domains/units-and-spatial/pack.json) | Dimensional unit newtypes, coordinate frames/handedness, GIS/SRID projections, geometric tolerances |
+| **High-Assurance Systems & CS** | [`units-and-spatial`](./templates/domains/units-and-spatial/pack.json) | Dimensional unit newtypes, coordinate frames/handedness, GIS/SRID projections, geometric tolerances, `spatial-audit` |
 | **High-Assurance Systems & CS** | [`parsers-compilers-and-provers`](./templates/domains/parsers-compilers-and-provers/pack.json) | Fail-closed soundness, solver/directive injection guards, safe binary cursors/decompression ceilings, differential/fixpoint laws, `translator-verify` |
 | **High-Assurance Systems & CS** | [`formal-methods`](./templates/domains/formal-methods/pack.json) | Executable Hoare DbC (`check_rep()`), Bounded Model Checking (Kani/CBMC/CrossHair), TLA+/Quint/Stateright, `model-check` |
-| **High-Assurance Systems & CS** | [`concurrency-and-resilience`](./templates/domains/concurrency-and-resilience/pack.json) | Single-Writer, 128B padding, `Acquire`/`Release` ordering, Little's Law/CoDel queues, CALM/HLC/CRDTs, POSIX & Windows NTFS atomic persistence |
+| **High-Assurance Systems & CS** | [`concurrency-and-resilience`](./templates/domains/concurrency-and-resilience/pack.json) | Single-Writer, 128B padding, bounded queues, crash-safe persistence, `concurrency-audit` |
+| **High-Assurance Systems & CS** | [`game-engineering`](./templates/domains/game-engineering/pack.json) | Fixed-timestep sim, variable present, pools, spatial queries, deterministic replay, `game-loop` |
+| **High-Assurance Systems & CS** | [`graphics-rendering`](./templates/domains/graphics-rendering/pack.json) | Frame graphs, resource lifetimes, color, culling/LOD, SoA submit, GPU capture, `frame-audit` |
 
 ---
 
@@ -183,7 +185,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── interlinked.py                  # Legacy built single-file zero-dep Python fallback (30 CLI commands + 18-tool MCP)
 ├── src/interlinked/                # Modular Python source modules compiled into interlinked.py
 ├── scripts/build_bundle.py         # Deterministic bundler compiling src/interlinked/ -> interlinked.py (--check in CI)
-├── manifest.json                   # Authoritative catalog (32 core, 10 shims, 14 stacks, 26 domains, 12 presets)
+├── manifest.json                   # Authoritative catalog (34 core, 10 shims, 14 stacks, 28 domains, 14 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io + fitnessDefaults Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
 ├── docs/                           # Living architecture, assurance ledger, ADRs, and Tombstone failure memory

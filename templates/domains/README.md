@@ -2,7 +2,7 @@
 
 Domain packs add specialized engineering standards and on-demand skills for orthogonal engineering traits **without bloating root `AGENTS.md`**. Install only the packs matching your repository's real traits—either during initial bootstrap or incrementally on Day N via `BOOTSTRAP.md` (**Add Pack Mode**).
 
-## Included Domain Packs (26 Packs)
+## Included Domain Packs (28 Packs)
 
 ### Application, Web, Mobile, AI & Delivery Engineering
 
@@ -11,20 +11,20 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | `testing-architecture` | Spec-First TDD & Mutation Hardening | Rule + `mutation-tdd` skill | [`testing-architecture/pack.json`](./testing-architecture/pack.json) |
 | `architecture-health` | Structural Health, Modularization & Pattern Selection | Rule + `architecture-review`, `design-and-modularize` | [`architecture-health/pack.json`](./architecture-health/pack.json) |
 | `domain-driven-design` | Strategic & Tactical DDD | Rule + `domain-model` skill | [`domain-driven-design/pack.json`](./domain-driven-design/pack.json) |
-| `ui-engineering` | UI/UX, HCI, Tokens & WCAG 2.2 AA | Rule + `ui-audit` skill | [`ui-engineering/pack.json`](./ui-engineering/pack.json) |
-| `web-engineering` | Web Platform, Security Headers, Caching & SEO | Rule + `web-audit` skill | [`web-engineering/pack.json`](./web-engineering/pack.json) |
-| `mobile-and-client` | Mobile & Offline-First Client Engineering | Rule | [`mobile-and-client/pack.json`](./mobile-and-client/pack.json) |
+| `ui-engineering` | UI/UX, HCI, Tokens & WCAG 2.2 AA | Rule + `ui-audit`, `ui-implement` | [`ui-engineering/pack.json`](./ui-engineering/pack.json) |
+| `web-engineering` | Web Platform, Security Headers, Caching & SEO | Rule + `web-audit`, `web-implement` | [`web-engineering/pack.json`](./web-engineering/pack.json) |
+| `mobile-and-client` | Mobile, Desktop & Offline-First Client Engineering | Rule + `client-implement` skill | [`mobile-and-client/pack.json`](./mobile-and-client/pack.json) |
 | `api-design` | API, Protocol & CLI Contract Design | Rule + `contract-and-compat` skill | [`api-design/pack.json`](./api-design/pack.json) |
-| `library-and-sdk-craft` | Public Library, Crate, Package & SDK Craft | Rule | [`library-and-sdk-craft/pack.json`](./library-and-sdk-craft/pack.json) |
+| `library-and-sdk-craft` | Public Library, Crate, Package & SDK Craft | Rule + `sdk-compat` skill | [`library-and-sdk-craft/pack.json`](./library-and-sdk-craft/pack.json) |
 | `ai-and-agent-systems` | Local AI, Inference Evals & Agentic MCP Tooling | Rule + `eval-and-tool-audit` skill | [`ai-and-agent-systems/pack.json`](./ai-and-agent-systems/pack.json) |
 | `legacy-migration` | Legacy Codebase & Git History Migration | Rule + `legacy-modernize` skill | [`legacy-migration/pack.json`](./legacy-migration/pack.json) |
-| `data-migrations` | Zero-Downtime DB & Data Contracts | Rule | [`data-migrations/pack.json`](./data-migrations/pack.json) |
+| `data-migrations` | Zero-Downtime DB & Data Contracts | Rule + `migration-plan` skill | [`data-migrations/pack.json`](./data-migrations/pack.json) |
 | `data-and-storage` | Storage Engines, Isolation & Query Plans | Rule + `storage-and-query-audit` skill | [`data-and-storage/pack.json`](./data-and-storage/pack.json) |
-| `data-pipelines-and-analytics` | Data Pipelines, Streaming ETL & Columnar Analytics | Rule | [`data-pipelines-and-analytics/pack.json`](./data-pipelines-and-analytics/pack.json) |
+| `data-pipelines-and-analytics` | Data Pipelines, Streaming ETL & Columnar Analytics | Rule + `pipeline-audit` skill | [`data-pipelines-and-analytics/pack.json`](./data-pipelines-and-analytics/pack.json) |
 | `observability` | Logging, Tracing, Metrics, SLOs & Incident Forensics | Rule + `operability-and-slo`, `incident-and-forensics` | [`observability/pack.json`](./observability/pack.json) |
-| `devops-release` | Containers, Hermetic Builds, SLSA & Releases | Rule + `cicd-and-build-hardening`, `release-and-supply-chain` | [`devops-release/pack.json`](./devops-release/pack.json) |
+| `devops-release` | Containers, Hermetic Builds, SLSA & Releases | Rule + `cicd-and-build-hardening`, `release-and-supply-chain`, `dependency-upgrade` | [`devops-release/pack.json`](./devops-release/pack.json) |
 | `cloud-iac-and-finops` | Cloud IaC, Kubernetes & FinOps | Rule + `iac-and-finops-audit` skill | [`cloud-iac-and-finops/pack.json`](./cloud-iac-and-finops/pack.json) |
-| `privacy-and-compliance` | Privacy, PII Minimization, Erasure & Audit Trails | Rule | [`privacy-and-compliance/pack.json`](./privacy-and-compliance/pack.json) |
+| `privacy-and-compliance` | Privacy, PII Minimization, Erasure & Audit Trails | Rule + `privacy-audit` skill | [`privacy-and-compliance/pack.json`](./privacy-and-compliance/pack.json) |
 
 ### High-Assurance Systems, Embedded, Numerical & Formal Foundations
 
@@ -32,13 +32,15 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | :--- | :--- | :--- | :--- |
 | `crypto-and-protocols` | Cryptography, Wire Protocols & Deterministic State | Rule + `protocol-audit` skill | [`crypto-and-protocols/pack.json`](./crypto-and-protocols/pack.json) |
 | `systems-and-hardware` | Real-Time Loops, GPU, Audio DSP, Embedded, Drivers & FFI | Rule + `realtime-budget-audit` skill | [`systems-and-hardware/pack.json`](./systems-and-hardware/pack.json) |
-| `embedded-and-bare-metal` | Embedded Firmware, ISRs, MMIO & WCET | Rule | [`embedded-and-bare-metal/pack.json`](./embedded-and-bare-metal/pack.json) |
+| `embedded-and-bare-metal` | Embedded Firmware, ISRs, MMIO & WCET | Rule + `firmware-audit` skill | [`embedded-and-bare-metal/pack.json`](./embedded-and-bare-metal/pack.json) |
 | `numerical-and-dsp` | IEEE 754, FTZ/DAZ, Conditioning, Fixed-Point & DSP Stability | Rule + `numerical-audit` skill | [`numerical-and-dsp/pack.json`](./numerical-and-dsp/pack.json) |
-| `units-and-spatial` | Dimensional Units, Coordinate Frames & Spatial Geometry | Rule | [`units-and-spatial/pack.json`](./units-and-spatial/pack.json) |
+| `units-and-spatial` | Dimensional Units, Coordinate Frames & Spatial Geometry | Rule + `spatial-audit` skill | [`units-and-spatial/pack.json`](./units-and-spatial/pack.json) |
 | `parsers-compilers-and-provers` | Parsers, Binary Formats, Codecs, Compilers & Provers | Rule + `translator-verify` skill | [`parsers-compilers-and-provers/pack.json`](./parsers-compilers-and-provers/pack.json) |
 | `formal-methods` | Hoare DbC, Bounded Model Checking & Protocol Specs | Rule + `model-check` skill | [`formal-methods/pack.json`](./formal-methods/pack.json) |
-| `concurrency-and-resilience` | Concurrency, Memory Ordering, Backpressure, CRDTs & Crash Safety | Rule | [`concurrency-and-resilience/pack.json`](./concurrency-and-resilience/pack.json) |
+| `concurrency-and-resilience` | Concurrency, Memory Ordering, Backpressure, CRDTs & Crash Safety | Rule + `concurrency-audit` skill | [`concurrency-and-resilience/pack.json`](./concurrency-and-resilience/pack.json) |
 | `networking-and-transport` | Networking, P2P, DoS Defense, Rolling Wire & Seeded DST | Rule + `network-audit` skill | [`networking-and-transport/pack.json`](./networking-and-transport/pack.json) |
+| `game-engineering` | Game Loop, Simulation, Assets & Replay | Rule + `game-loop` skill | [`game-engineering/pack.json`](./game-engineering/pack.json) |
+| `graphics-rendering` | Frame Graphs, Color, Culling & GPU Capture | Rule + `frame-audit` skill | [`graphics-rendering/pack.json`](./graphics-rendering/pack.json) |
 
 ## How to Register a New Domain Pack
 

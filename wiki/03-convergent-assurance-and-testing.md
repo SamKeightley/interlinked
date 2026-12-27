@@ -48,9 +48,9 @@ Raw pass rate alone hides runaway retry spend, brittle tool loops, and non-repro
 
 ---
 
-## Default-On Conductor → Disjoint Workers → Two-Stage Gatekeeper (`agent-orchestration`)
+## Opt-In Conductor → Disjoint Workers → Fan-In (`agent-orchestration`)
 
-Following Anthropic's *Building Effective Agents*, deterministic stage gates beat open-ended multi-agent chatter. With `multiAgentDefault: true` (and `--emit-agents` native `.claude/agents/interlinked-{explorer,worker,verifier}.md` roles), Tier 2 and Tier 3 tasks automatically run the **Conductor → Disjoint Workers → Two-Stage Gatekeeper** pipeline whenever subagents are available—while Tier 1 stays fast single-agent execution and single-agent CLI tools degrade seamlessly to phase-isolated sequential passes:
+Following Anthropic's *Building Effective Agents*, deterministic stage gates beat open-ended multi-agent chatter. `multiAgentDefault` defaults to `false`. Fan out only when the lockfile enables it, the host supports subagents, and shards are disjoint. Otherwise Tier 2/3 stay on `plan-and-verify`, and review uses `review-change`:
 
 ```mermaid
 flowchart LR
@@ -60,10 +60,10 @@ flowchart LR
     P4 -- "Defect -> owning shard (<= 2 cycles)" --> P2
 ```
 
-1. **Phase 1 — Conductor & Wave 0 Contracts (`orchestrate plan`):** Run `python .agents/interlinked.py orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition work into non-overlapping worker glob leases using `impact` + temporal `cochange` coupling so historically coupled files stay in the same shard. Freeze and commit Wave 0 shared interfaces/schemas and red-gate spec tests first.
-2. **Phase 2 — Wave 1 Leased Parallel Workers:** Spawn isolated fresh-context Workers (`interlinked-worker`) from `<25`-line Worker Briefs. Each worker edits strictly inside its leased globs (`tasks claim --files`), runs `Single → Affected` checks under backpressure (`interlinked.py run -- <cmd>`), logs conflict-free notes (`fragment new`), and records evidence (`tasks done --evidence "..."`).
-3. **Phase 3 — Deterministic Fan-In Gate (`orchestrate verify`):** Run `python .agents/interlinked.py orchestrate verify --target .` to mechanically enforce zero lease escapes, completed worker tasks, `verify --changed`, `guard`, `cochange`, and `pr-check`.
-4. **Phase 4 — Wave 2 Fresh-Context Two-Stage Gatekeeper (Cap `<= 2` Cycles):** An independent read-only Verifier (`interlinked-verifier`, given *only* `git diff`, `AGENTS.md`, the spec, and gate results) runs **Stage 1: Binary Spec Compliance (`PASS`/`FAIL` per requirement)** followed by **Stage 2: Engineering, Security & Test Oracle Quality**. Any defect routes back to the owning worker shard; once both stages pass, run full checks + `sync-docs` + `compound-and-prune` and open a Draft PR.
+1. **Phase 1 — Conductor & Wave 0 Contracts (`orchestrate plan`):** Run `interlinked orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition work into non-overlapping worker glob leases using `impact` + temporal `cochange` coupling so historically coupled files stay in the same shard. Freeze and commit Wave 0 shared interfaces/schemas and red-gate spec tests first.
+2. **Phase 2 — Wave 1 Leased Parallel Workers:** Spawn isolated fresh-context Workers (`interlinked-worker`) from `<25`-line Worker Briefs. Each worker edits strictly inside its leased globs (`tasks claim --files`), runs `Single → Affected` checks under backpressure (`interlinked run -- <cmd>`), logs conflict-free notes (`fragment new`), and records evidence (`tasks done --evidence "..."`).
+3. **Phase 3 — Deterministic Fan-In Gate (`orchestrate verify`):** Run `interlinked orchestrate verify --target .` to mechanically enforce zero lease escapes, completed worker tasks, `verify --changed`, `guard`, `cochange`, and `pr-check`.
+4. **Phase 4 — Review (`review-change`):** After fan-in, review the integrated diff for spec fit, risk, tests, and docs. Route blocking defects to the owning shard. Once review passes, run full checks + `sync-docs` + `compound-and-prune` and open a Draft PR.
 
 ### 5 Frontier Patterns for Critical Subsystems
 - **Clean-Room Blind Test vs. Implementation:** One pass writes spec + attack tests *without seeing the implementation*; another implements *without seeing internal test assertions* (only pass/fail output)—eliminating tautological AI tests.
