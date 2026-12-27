@@ -85,7 +85,9 @@ INSPECT_MANIFEST_NAMES = {
 @functools.lru_cache(maxsize=1)
 def _inspect_signal_patterns() -> tuple[tuple[re.Pattern[str], tuple[str, ...]], ...]:
     return (
-        (re.compile(r"(?<![a-z0-9])(?:wgpu|vulkan|ash|metal|webgl|cuda|opencl|simd)(?![a-z0-9])", re.I), ("systems-and-hardware",)),
+        (re.compile(r"(?<![a-z0-9])(?:wgpu|ash|webgl|cuda|opencl|simd)(?![a-z0-9])", re.I), ("systems-and-hardware",)),
+        (re.compile(r"(?<![a-z0-9])(?:vulkan|directx|metal|shader|renderer)(?![a-z0-9])", re.I), ("graphics-rendering", "systems-and-hardware")),
+        (re.compile(r"(?<![a-z0-9])(?:unity|unreal|godot|bevy|pygame|monogame)(?![a-z0-9])", re.I), ("game-engineering",)),
         (re.compile(r"(?<![a-z0-9])(?:tokio|libp2p|grpc|tonic|ws|websocket|quinn|quic|hyper)(?![a-z0-9])", re.I), ("networking-and-transport",)),
         (re.compile(r"(?<![a-z0-9])(?:sha2|ed25519|subtle|ring|rustls|crypto|cryptography|blake3|hmac|aead|chacha20|x25519)(?![a-z0-9])", re.I), ("crypto-and-protocols",)),
         (re.compile(r"(?<![a-z0-9])(?:react|next|vite|svelte|vue|tailwind|tailwindcss|astro|nuxt|remix)(?![a-z0-9])", re.I), ("web-engineering", "ui-engineering")),
@@ -329,8 +331,19 @@ def _inspect_detect_path_domain_signals(
     seen_exts: set[str],
 ) -> tuple[list[str], bool, bool]:
     domains: list[str] = []
-    if seen_exts & {".wgsl", ".glsl", ".slang", ".hlsl", ".cu"}:
+    shader_exts = {".wgsl", ".glsl", ".slang", ".hlsl", ".cu"}
+    if seen_exts & shader_exts:
         domains.append("systems-and-hardware")
+    if seen_exts & {".wgsl", ".glsl", ".slang", ".hlsl"}:
+        domains.append("graphics-rendering")
+    game_names = {"project.godot"}
+    game_exts = {".unity", ".godot", ".uproject", ".tscn", ".pck"}
+    if (
+        seen_exts & game_exts
+        or any(Path(f).name.lower() in game_names for f in all_files)
+        or bool(dir_names_set & {"godot", "unity", "unreal"})
+    ):
+        domains.append("game-engineering")
     has_cloud_iac = bool(seen_exts & {".tf", ".tfvars"}) or any(
         Path(f).name in ("Chart.yaml", "Pulumi.yaml", "Pulumi.yml")
         or bool(set(Path(f).parts[:-1]) & {"k8s", "kubernetes", "helm", "terraform"})

@@ -1291,6 +1291,46 @@ class TestCoreApplyUpgrade(unittest.TestCase):
             ins_spec = [t for t in interlinked._mcp_tools_spec() if t["name"] == "inspect_repo"][0]
             self.assertNotIn("emitVars", ins_spec["inputSchema"]["properties"])
 
+    def test_inspect_game_and_graphics_domain_signals(self) -> None:
+        patterns = interlinked._inspect_signal_patterns()
+        graphics = next(domains for sig, domains in patterns if "vulkan" in sig.pattern)
+        self.assertEqual(graphics, ("graphics-rendering", "systems-and-hardware"))
+        games = next(domains for sig, domains in patterns if "godot" in sig.pattern)
+        self.assertEqual(games, ("game-engineering",))
+        wgpu = next(domains for sig, domains in patterns if "wgpu" in sig.pattern)
+        self.assertEqual(wgpu, ("systems-and-hardware",))
+        self.assertTrue(any(sig.search("wgpu") for sig, _ in patterns))
+        self.assertTrue(any(sig.search("vulkan renderer") for sig, domains in patterns if "graphics-rendering" in domains))
+        self.assertTrue(any(sig.search("pygame") for sig, domains in patterns if domains == ("game-engineering",)))
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "game_gfx"
+            repo.mkdir()
+            (repo / "Cargo.toml").write_text(
+                '[package]\nname = "arena"\nversion = "0.1.0"\n\n[dependencies]\nbevy = "0.14"\nvulkan = "0.1"\n',
+                encoding="utf-8",
+            )
+            (repo / "src").mkdir()
+            (repo / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+            (repo / "shaders").mkdir()
+            (repo / "shaders" / "lit.wgsl").write_text("@fragment fn main() {}\n", encoding="utf-8")
+            (repo / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+            rc, out = _run_cli("inspect", "--target", str(repo), "--kit-root", str(KIT_ROOT), "--json")
+            self.assertEqual(rc, 0, out)
+            pins = json.loads(out)
+            self.assertIn("systems-and-hardware", pins["domains"])
+            manifest_ids = {
+                d["id"] for d in json.loads((KIT_ROOT / "manifest.json").read_text(encoding="utf-8")).get("domains", [])
+            }
+            if "game-engineering" in manifest_ids:
+                self.assertIn("game-engineering", pins["domains"])
+            else:
+                self.assertNotIn("game-engineering", pins["domains"])
+            if "graphics-rendering" in manifest_ids:
+                self.assertIn("graphics-rendering", pins["domains"])
+            else:
+                self.assertNotIn("graphics-rendering", pins["domains"])
+
     def test_v15_git_diff_incremental_verify_changed_and_map_changed(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
