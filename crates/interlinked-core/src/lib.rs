@@ -1,0 +1,44 @@
+//! Core zero-dependency primitives for `interlinked` v20.
+//!
+//! Provides strict depth-bounded JSON, fail-closed `.agents/interlinked.toml`
+//! configuration, compiled-in + global live-synced pack registry, tamper-evident
+//! `.agents/.receipt.json` telemetry, and confined filesystem utilities.
+
+pub mod config;
+pub mod json;
+pub mod receipt;
+pub mod registry;
+pub mod util;
+
+use std::fmt;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug)]
+pub enum CoreError {
+    Io(std::io::Error),
+    InvalidJson(String),
+    MalformedConfig(String),
+    PathEscape(String),
+    NotFound(String),
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(err) => write!(f, "I/O error: {err}"),
+            Self::InvalidJson(msg) => write!(f, "Invalid JSON: {msg}"),
+            Self::MalformedConfig(msg) => write!(f, "Malformed config: {msg}"),
+            Self::PathEscape(msg) => write!(f, "Path escape rejected: {msg}"),
+            Self::NotFound(msg) => write!(f, "Not found: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+impl From<std::io::Error> for CoreError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io(err)
+    }
+}

@@ -16,6 +16,9 @@ defaults.json
 __pycache__/
 *.py[cod]
 
+# Rust build artifacts
+/target/
+
 # Agent ephemeral state
 .agents/handoff.md
 .agents/.receipt.json

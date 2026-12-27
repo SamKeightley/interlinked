@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/interlinked-core",
+    "crates/interlinked-policy",
+    "crates/interlinked-jit",
+    "crates/interlinked-gates",
+    "crates/interlinked-sandbox",
+    "crates/interlinked-mcp",
+    "crates/interlinked-cli",
+]
+
+[workspace.package]
+version = "20.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+interlinked-core = { path = "crates/interlinked-core" }
+interlinked-policy = { path = "crates/interlinked-policy" }
+interlinked-jit = { path = "crates/interlinked-jit" }
+interlinked-gates = { path = "crates/interlinked-gates" }
+interlinked-sandbox = { path = "crates/interlinked-sandbox" }
+interlinked-mcp = { path = "crates/interlinked-mcp" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+redundant_clone = "deny"
+
+[profile.dev]
+split-debuginfo = "unpacked"
+incremental = true
+debug = "limited"
+
+[profile.dbg]
+inherits = "dev"
+debug = "full"
+
+[profile.release]
+overflow-checks = true
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = "s"

@@ -1,0 +1,75 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .collect();
+    paths.sort();
+
+    for path in paths {
+        if path.is_dir() {
+            collect_files(root, &path, out);
+        } else if path.is_file() {
+            let Ok(rel) = path.strip_prefix(root) else {
+                continue;
+            };
+            let rel_posix = rel.to_string_lossy().replace('\\', "/");
+            if rel_posix.ends_with(".md")
+                || rel_posix.ends_with(".json")
+                || rel_posix.ends_with(".toml")
+                || rel_posix.ends_with(".mdc")
+                || rel_posix.ends_with(".yml")
+                || rel_posix.ends_with(".js")
+                || rel_posix.ends_with(".sh")
+                || rel_posix.ends_with(".ps1")
+                || rel_posix.ends_with("rules")
+            {
+                out.push((rel_posix, path));
+            }
+        }
+    }
+}
+
+fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let repo_root = manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or(manifest_dir);
+
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let manifest_json = repo_root.join("manifest.json");
+    if manifest_json.is_file() {
+        println!("cargo:rerun-if-changed={}", manifest_json.display());
+        files.push(("manifest.json".to_string(), manifest_json));
+    }
+
+    let templates_dir = repo_root.join("templates");
+    if templates_dir.is_dir() {
+        println!("cargo:rerun-if-changed={}", templates_dir.display());
+        collect_files(&repo_root, &templates_dir, &mut files);
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
+    let dest = out_dir.join("embedded_assets.rs");
+
+    let mut code = String::from("pub static EMBEDDED_FILES: &[(&str, &str)] = &[\n");
+    for (rel, abs) in &files {
+        println!("cargo:rerun-if-changed={}", abs.display());
+        let abs_str = abs.to_string_lossy().replace('\\', "/");
+        code.push_str(&format!("    ({rel:?}, include_str!({abs_str:?})),\n"));
+    }
+    code.push_str("];\n");
+
+    if let Err(err) = fs::write(&dest, code) {
+        eprintln!("failed to write embedded_assets.rs: {err}");
+        std::process::exit(1);
+    }
+}

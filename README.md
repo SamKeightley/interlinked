@@ -4,7 +4,26 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-**`interlinked` (`v19.1.0`)** is a 3-Ring Hub-and-Spoke engineering harness that equips any repository with a permanently lean `AGENTS.md` hub (`< 100` lines), on-demand rules and skills, 10 cross-agent shims, and native lifecycle hooks across 9 runtimes. It ships a vendored, zero-dependency Python runtime (`.agents/interlinked.py`) with 30 CLI commands, an interactive terminal TUI, a localhost Visual Control Center, fail-closed `L0`–`L4` autonomy guards, and an 18-tool read-only MCP server.
+**`interlinked` (`v20.0.0`)** is a 3-Ring Hub-and-Spoke engineering harness powered by a **zero-dependency 7-crate Rust binary (`interlinked`)** that equips any repository with a thin 2-file layout (`AGENTS.md` + `.agents/interlinked.toml`), ~1–2 ms native hooks across 8 agent runtimes with 12 JIT 3-line micro-cards, deterministic `compile-gates`, an OS-level sandbox HAL, and native MCP + `distill`. For environments without a compiled binary, it also ships the legacy vendored, zero-dependency Python fallback (`.agents/interlinked.py`) with 30 CLI commands, an interactive terminal TUI, a localhost Visual Control Center, fail-closed `L0`–`L4` autonomy guards, and an 18-tool read-only MCP server.
+
+---
+
+## v20 Native Rust Engine (`interlinked`)
+
+Install the single self-contained native binary from [GitHub Releases](https://github.com/SamKeightley/interlinked/releases) (Linux `x86_64`, Windows `x86_64`, macOS `arm64`) or build locally with Cargo (zero third-party crates):
+
+```bash
+cargo install --path crates/interlinked-cli   # Or download a prebuilt binary from GitHub Releases
+interlinked setup-global                      # Wire ~1-2 ms global hooks once across 8 agent runtimes
+interlinked init --compile-gates              # Write thin 2-file layout (AGENTS.md + .agents/interlinked.toml) + deterministic gates
+interlinked sync                              # Keep compiled gates, shims, and receipts in sync on Day N
+```
+
+- **Thin 2-File Repo Layout:** Keeps repositories clean with only root `AGENTS.md` (`< 100` lines) and fail-closed `.agents/interlinked.toml`, compiling rules and packs into the binary at build time.
+- **~1–2 ms 8-Runtime Hooks & 12 JIT Micro-Cards:** Dispatches `PreToolUse`, `PostToolUse`, `SessionStart`, and `Stop` hooks in ~1–2 ms while injecting only the matching 3-line JIT micro-card for the file or command in flight.
+- **OS-Level Sandbox HAL (`interlinked-sandbox`):** Quarantined OS FFI containment using Windows Job Objects, macOS Seatbelt, and Linux `NO_NEW_PRIVS` + Landlock with secret environment scrubbing, deadlock-free pipe draining, and hard wall-clock timeouts.
+- **Native MCP + `distill`:** Serves read-only repo maps, task leases, verification, and `distill` context compression over stdio JSON-RPC 2.0 without spinning up Python.
+- **Zero-Install Python Fallback (`interlinked.py`):** When you cannot install a native binary (e.g., restricted environments or one-off repo bootstraps), `interlinked.py` remains fully supported with all 30 CLI commands, arrow-key TUI, and localhost `ui`.
 
 ---
 
@@ -104,7 +123,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 16 core lifecycle skills (including `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v19.1.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v20.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
@@ -149,14 +168,19 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ```text
 .
-├── .github/workflows/validate.yml  # SHA-pinned CI: manifest/pack/link validation, bundle check, 3-OS test matrix & ruff lint
+├── .github/workflows/validate.yml  # SHA-pinned CI: manifest/pack/link validation, bundle check, 3-OS Python & Rust workspace matrices, ruff lint
+├── .github/workflows/release.yml   # Tagged release pipeline building cross-OS interlinked binaries + SHA256SUMS
 ├── .github/pull_request_template.md# Reviewer-first 5-section Pull Request template
-├── README.md                       # Quickstart, wiki map, & 3-Ring pack catalog
+├── Cargo.toml                      # Zero-dependency 7-crate Rust 2024 workspace (unsafe_code = "forbid" across 6/7 crates)
+├── clippy.toml                     # Strict workspace Clippy configuration
+├── rustfmt.toml                    # Workspace Rust formatting rules
+├── crates/                         # 7-crate native engine (core, policy, jit, gates, sandbox, mcp, cli)
+├── README.md                       # Quickstart, v20 native engine guide, wiki map, & 3-Ring pack catalog
 ├── RELEASE_NOTES.md                # Release history rolled up from conflict-free release_notes/ fragments
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
-├── BOOTSTRAP.md                    # Mode 1 Bootstrap (inspect --emit-vars), Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
+├── BOOTSTRAP.md                    # Option 0 native binary + Mode 1 Bootstrap, Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
 ├── pyproject.toml                  # Ruff lint and mypy typecheck configuration for repository maintainers
-├── interlinked.py                  # Built single-file zero-dep stdlib runtime (30 CLI commands + 18-tool MCP; vendored into target repos)
+├── interlinked.py                  # Legacy built single-file zero-dep Python fallback (30 CLI commands + 18-tool MCP)
 ├── src/interlinked/                # Modular Python source modules compiled into interlinked.py
 ├── scripts/build_bundle.py         # Deterministic bundler compiling src/interlinked/ -> interlinked.py (--check in CI)
 ├── manifest.json                   # Authoritative catalog (32 core, 10 shims, 14 stacks, 26 domains, 12 presets)

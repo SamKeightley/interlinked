@@ -1,0 +1,1388 @@
+//! Zero-dependency CLI argument parser and command dispatcher for `interlinked` v20.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use interlinked_core::CoreError;
+use interlinked_core::config::{AutonomyLevel, RepoConfig, SandboxMode};
+use interlinked_core::json::JsonValue;
+use interlinked_core::receipt::Receipt;
+use interlinked_core::registry::Registry;
+use interlinked_core::util::home_dir;
+use interlinked_policy::Decision;
+use interlinked_sandbox::{ExecRequest, platform_capabilities, run_sandboxed};
+
+use crate::hooks::{HookEvent, RuntimeKind, run_hook};
+use crate::init::{InitOptions, gate_status_label, run_init};
+use crate::setup_global::run_setup_global;
+
+pub(crate) fn dispatch(args: &[String]) -> i32 {
+    let Some((cmd, rest)) = args.split_first() else {
+        print_help();
+        return 0;
+    };
+
+    match cmd.as_str() {
+        "--help" | "-h" | "help" => {
+            print_help();
+            0
+        }
+        "--version" | "-V" | "version" => cmd_version(rest),
+        "init" => cmd_init(rest),
+        "setup-global" => cmd_setup_global(rest),
+        "sync" => cmd_sync(rest),
+        "hook" => cmd_hook(rest),
+        "autonomy" => cmd_autonomy(rest),
+        "compile-gates" => cmd_compile_gates(rest),
+        "exec" => cmd_exec(rest),
+        "verify" => cmd_verify(rest),
+        "doctor" => cmd_doctor(rest),
+        "map" => cmd_map(rest),
+        "impact" => cmd_impact(rest),
+        "receipt" => cmd_receipt(rest),
+        "distill" => cmd_distill(rest),
+        "tasks" => cmd_tasks(rest),
+        "mcp" => cmd_mcp(rest),
+        "schema" => cmd_schema(rest),
+        other => {
+            eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
+            2
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "\
+interlinked v{version} — Thin, zero-dependency Rust agent harness
+
+USAGE:
+  interlinked <command> [options]
+
+COMMANDS:
+  version         Show binary version and OS sandbox backend (--json)
+  init            Bootstrap .agents/interlinked.toml and AGENTS.md (--target, --packs, --domains, --level, --sandbox, --compile-gates, --force, --json)
+  setup-global    Register global hooks & MCP once across supported runtimes (--home, --dry-run, --json)
+  sync            Sync local kit templates into INTERLINKED_HOME registry (--from, --json)
+  hook            Run lifecycle hook (--runtime <rt> --event <ev> [--target <dir>])
+  autonomy        Manage autonomy policy (show | set <lvl> | allow <fam> | deny <fam> | remove <fam> | simulate <cmd>)
+  compile-gates   Compile deterministic quality-gate files (--target, --dry-run, --force, --json)
+  exec            Evaluate policy and execute a command inside OS sandbox (--target, --sandbox, --timeout, --no-scrub, --allow-ask -- <cmd> [args...])
+  verify          Verify AGENTS.md budget, placeholders, links, and pack rules (--target, --json)
+  doctor          Score repository harness health 0-100 / A-F (--target, --json)
+  map             Generate PageRank polyglot symbol map (--target, --max-files, --json)
+  impact          Compute dependent files and affected tests (--target, --files <csv>, --json)
+  receipt         Inspect or reset Proof-of-Use telemetry receipt (--target, --reset, --json)
+  distill         Distill receipt telemetry into recommendations (--target, --json)
+  tasks           Manage PID-leased task queue (list | ready | add | claim | done)
+  mcp             Start stdio MCP JSON-RPC 2.0 server (--target)
+  schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
+  help            Show this usage guide",
+        version = interlinked_core::VERSION
+    );
+}
+
+fn resolve_target(opt: Option<&str>) -> PathBuf {
+    match opt {
+        Some(p) if !p.trim().is_empty() => PathBuf::from(p),
+        _ => env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    }
+}
+
+fn parse_csv(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn next_flag_val<'a>(args: &'a [String], i: &mut usize, flag: &str) -> Result<&'a str, String> {
+    *i += 1;
+    args.get(*i)
+        .map(String::as_str)
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn fail_err(msg: &str) -> i32 {
+    eprintln!("error: {msg}");
+    1
+}
+
+fn fail_usage(msg: &str) -> i32 {
+    eprintln!("error: {msg}");
+    2
+}
+
+// ---- version ----
+
+fn cmd_version(args: &[String]) -> i32 {
+    let as_json = args.iter().any(|a| a == "--json");
+    let caps = platform_capabilities();
+    if as_json {
+        let mut root = BTreeMap::new();
+        root.insert(
+            "version".to_string(),
+            JsonValue::Str(interlinked_core::VERSION.to_string()),
+        );
+        root.insert("runtime".to_string(), JsonValue::Str("rust".to_string()));
+        root.insert(
+            "sandbox".to_string(),
+            JsonValue::Str(caps.backend.to_string()),
+        );
+        println!("{}", JsonValue::Object(root).to_compact_string());
+    } else {
+        println!(
+            "interlinked {} (rust, sandbox: {})",
+            interlinked_core::VERSION,
+            caps.backend
+        );
+    }
+    0
+}
+
+// ---- init ----
+
+fn cmd_init(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut packs: Option<Vec<String>> = None;
+    let mut domains: Vec<String> = Vec::new();
+    let mut level: Option<AutonomyLevel> = None;
+    let mut sandbox: Option<SandboxMode> = None;
+    let mut compile = false;
+    let mut force = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--packs" => match next_flag_val(args, &mut i, "--packs") {
+                Ok(v) => packs = Some(parse_csv(v)),
+                Err(e) => return fail_usage(&e),
+            },
+            "--domains" => match next_flag_val(args, &mut i, "--domains") {
+                Ok(v) => domains = parse_csv(v),
+                Err(e) => return fail_usage(&e),
+            },
+            "--level" => match next_flag_val(args, &mut i, "--level") {
+                Ok(v) => match AutonomyLevel::from_name(v) {
+                    Some(lvl) => level = Some(lvl),
+                    None => return fail_usage(&format!("invalid autonomy level '{v}'")),
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--sandbox" => match next_flag_val(args, &mut i, "--sandbox") {
+                Ok(v) => match SandboxMode::from_name(v) {
+                    Some(mode) => sandbox = Some(mode),
+                    None => return fail_usage(&format!("invalid sandbox mode '{v}'")),
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--compile-gates" => compile = true,
+            "--force" => force = true,
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for init")),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    let opts = InitOptions {
+        packs,
+        domains,
+        level,
+        sandbox,
+        compile_gates: compile,
+        force,
+    };
+
+    match run_init(&root, &opts) {
+        Ok(report) => {
+            if as_json {
+                println!("{}", report.to_json().to_pretty_string().trim_end());
+            } else {
+                println!(
+                    "Initialized interlinked v{} in {} (level=L{}, packs=[{}], AGENTS.md={})",
+                    report.config.version,
+                    root.display(),
+                    report.config.level.as_u8(),
+                    report.config.packs.join(", "),
+                    report.agents_status
+                );
+                for g in &report.gates {
+                    println!("  gate {}: {}", g.rel_path, gate_status_label(g.status));
+                }
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+// ---- setup-global ----
+
+fn cmd_setup_global(args: &[String]) -> i32 {
+    let mut home_override: Option<String> = None;
+    let mut dry_run = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--home" => match next_flag_val(args, &mut i, "--home") {
+                Ok(v) => home_override = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--dry-run" => dry_run = true,
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for setup-global")),
+        }
+        i += 1;
+    }
+
+    let Some(home) = home_override.map(PathBuf::from).or_else(home_dir) else {
+        return fail_err("unable to determine home directory; pass --home <dir>");
+    };
+
+    match run_setup_global(&home, dry_run) {
+        Ok(entries) => {
+            if as_json {
+                let mut root = BTreeMap::new();
+                root.insert("ok".to_string(), JsonValue::Bool(true));
+                root.insert("dryRun".to_string(), JsonValue::Bool(dry_run));
+                root.insert(
+                    "home".to_string(),
+                    JsonValue::Str(home.to_string_lossy().replace('\\', "/")),
+                );
+                root.insert(
+                    "entries".to_string(),
+                    JsonValue::Array(entries.iter().map(|e| e.to_json()).collect()),
+                );
+                println!("{}", JsonValue::Object(root).to_pretty_string().trim_end());
+            } else {
+                for entry in &entries {
+                    println!(
+                        "{:<18} {:<15} {}",
+                        entry.runtime,
+                        entry.status,
+                        entry.path.display()
+                    );
+                }
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+// ---- sync ----
+
+fn cmd_sync(args: &[String]) -> i32 {
+    let mut from_dir: Option<String> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--from" => match next_flag_val(args, &mut i, "--from") {
+                Ok(v) => from_dir = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for sync")),
+        }
+        i += 1;
+    }
+
+    let kit_root = resolve_target(from_dir.as_deref());
+    let reg = Registry::open_default();
+    match reg.sync_from_local_kit(&kit_root) {
+        Ok(count) => {
+            if as_json {
+                let mut root = BTreeMap::new();
+                root.insert("ok".to_string(), JsonValue::Bool(true));
+                root.insert(
+                    "syncedFiles".to_string(),
+                    JsonValue::Int(i64::try_from(count).unwrap_or(i64::MAX)),
+                );
+                root.insert(
+                    "registryRoot".to_string(),
+                    JsonValue::Str(reg.live_root().to_string_lossy().replace('\\', "/")),
+                );
+                println!("{}", JsonValue::Object(root).to_compact_string());
+            } else {
+                println!("Synced {count} file(s) into {}", reg.live_root().display());
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+// ---- hook ----
+
+fn cmd_hook(args: &[String]) -> i32 {
+    let mut runtime_str: Option<String> = None;
+    let mut event_str: Option<String> = None;
+    let mut target: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--runtime" => match next_flag_val(args, &mut i, "--runtime") {
+                Ok(v) => runtime_str = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--event" => match next_flag_val(args, &mut i, "--event") {
+                Ok(v) => event_str = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            other => return fail_usage(&format!("unknown option '{other}' for hook")),
+        }
+        i += 1;
+    }
+
+    let Some(rt) = runtime_str.as_deref().and_then(RuntimeKind::from_name) else {
+        return fail_usage(
+            "missing or invalid --runtime (antigravity|claude|cursor|opencode|gemini|codex|copilot|windsurf)",
+        );
+    };
+    let Some(ev) = event_str.as_deref().and_then(HookEvent::from_name) else {
+        return fail_usage("missing or invalid --event (session-start|pre-tool|post-tool|stop)");
+    };
+
+    let mut stdin_text = String::new();
+    let _ = io::stdin().read_to_string(&mut stdin_text);
+
+    let root = resolve_target(target.as_deref());
+    let (code, output) = run_hook(&root, rt, ev, &stdin_text);
+    println!("{output}");
+    code
+}
+
+// ---- autonomy ----
+
+fn cmd_autonomy(args: &[String]) -> i32 {
+    let Some((action, rest)) = args.split_first() else {
+        return fail_usage("autonomy requires subcommand: show|set|allow|deny|remove|simulate");
+    };
+
+    let mut target: Option<String> = None;
+    let mut as_json = false;
+    let mut positional: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--target" => match next_flag_val(rest, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--json" => as_json = true,
+            other => positional.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    match action.as_str() {
+        "show" => autonomy_show(&root, as_json),
+        "set" => {
+            let Some(raw) = positional.first() else {
+                return fail_usage("autonomy set requires <0..4|name>");
+            };
+            let Some(lvl) = AutonomyLevel::from_name(raw) else {
+                return fail_usage(&format!("invalid autonomy level '{raw}'"));
+            };
+            autonomy_mutate(&root, as_json, |cfg| {
+                cfg.level = lvl;
+            })
+        }
+        "allow" => {
+            let fam = positional.join(" ");
+            if fam.trim().is_empty() {
+                return fail_usage("autonomy allow requires <family>");
+            }
+            autonomy_mutate(&root, as_json, |cfg| {
+                cfg.deny.retain(|x| !x.eq_ignore_ascii_case(&fam));
+                if !cfg.allow.iter().any(|x| x.eq_ignore_ascii_case(&fam)) {
+                    cfg.allow.push(fam.clone());
+                }
+            })
+        }
+        "deny" => {
+            let fam = positional.join(" ");
+            if fam.trim().is_empty() {
+                return fail_usage("autonomy deny requires <family>");
+            }
+            autonomy_mutate(&root, as_json, |cfg| {
+                cfg.allow.retain(|x| !x.eq_ignore_ascii_case(&fam));
+                if !cfg.deny.iter().any(|x| x.eq_ignore_ascii_case(&fam)) {
+                    cfg.deny.push(fam.clone());
+                }
+            })
+        }
+        "remove" => {
+            let fam = positional.join(" ");
+            if fam.trim().is_empty() {
+                return fail_usage("autonomy remove requires <family>");
+            }
+            autonomy_mutate(&root, as_json, |cfg| {
+                cfg.allow.retain(|x| !x.eq_ignore_ascii_case(&fam));
+                cfg.deny.retain(|x| !x.eq_ignore_ascii_case(&fam));
+            })
+        }
+        "simulate" => {
+            let cmd = positional.join(" ");
+            if cmd.trim().is_empty() {
+                return fail_usage("autonomy simulate requires <command>");
+            }
+            autonomy_simulate(&root, &cmd, as_json)
+        }
+        other => fail_usage(&format!("unknown autonomy subcommand '{other}'")),
+    }
+}
+
+fn autonomy_json(cfg: &RepoConfig) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert(
+        "level".to_string(),
+        JsonValue::Int(i64::from(cfg.level.as_u8())),
+    );
+    m.insert(
+        "profile".to_string(),
+        JsonValue::Str(cfg.level.profile_name().to_string()),
+    );
+    m.insert(
+        "stopGate".to_string(),
+        JsonValue::Str(cfg.stop_gate.as_str().to_string()),
+    );
+    m.insert(
+        "allow".to_string(),
+        JsonValue::Array(cfg.allow.iter().cloned().map(JsonValue::Str).collect()),
+    );
+    m.insert(
+        "deny".to_string(),
+        JsonValue::Array(cfg.deny.iter().cloned().map(JsonValue::Str).collect()),
+    );
+    JsonValue::Object(m)
+}
+
+fn autonomy_show(root: &Path, as_json: bool) -> i32 {
+    let cfg = match RepoConfig::load_or_default(root) {
+        Ok(c) => c,
+        Err(err) => return fail_err(&err.to_string()),
+    };
+    if as_json {
+        println!("{}", autonomy_json(&cfg).to_pretty_string().trim_end());
+    } else {
+        println!(
+            "Autonomy: L{} ({}) | stop_gate={}",
+            cfg.level.as_u8(),
+            cfg.level.profile_name(),
+            cfg.stop_gate.as_str()
+        );
+        println!("  allow: [{}]", cfg.allow.join(", "));
+        println!("  deny:  [{}]", cfg.deny.join(", "));
+    }
+    0
+}
+
+fn autonomy_mutate<F: FnOnce(&mut RepoConfig)>(root: &Path, as_json: bool, f: F) -> i32 {
+    let mut cfg = match RepoConfig::load_or_default(root) {
+        Ok(c) => c,
+        Err(err) => return fail_err(&err.to_string()),
+    };
+    f(&mut cfg);
+    if let Err(err) = cfg.save(root) {
+        return fail_err(&err.to_string());
+    }
+    if as_json {
+        println!("{}", autonomy_json(&cfg).to_pretty_string().trim_end());
+    } else {
+        println!(
+            "Updated autonomy: L{} ({}) | allow=[{}] | deny=[{}]",
+            cfg.level.as_u8(),
+            cfg.level.profile_name(),
+            cfg.allow.join(", "),
+            cfg.deny.join(", ")
+        );
+    }
+    0
+}
+
+fn autonomy_simulate(root: &Path, cmd: &str, as_json: bool) -> i32 {
+    let cfg = match RepoConfig::load_or_default(root) {
+        Ok(c) => c,
+        Err(err) => {
+            let reason = format!("Malformed config (fail-closed): {err}");
+            if as_json {
+                let mut m = BTreeMap::new();
+                m.insert("command".to_string(), JsonValue::Str(cmd.to_string()));
+                m.insert("decision".to_string(), JsonValue::Str("deny".to_string()));
+                m.insert(
+                    "matchedRule".to_string(),
+                    JsonValue::Str("malformed-config".to_string()),
+                );
+                m.insert("reason".to_string(), JsonValue::Str(reason));
+                println!("{}", JsonValue::Object(m).to_pretty_string().trim_end());
+            } else {
+                println!("decision=deny | rule=malformed-config | {reason}");
+            }
+            return 0;
+        }
+    };
+
+    let eval = interlinked_policy::evaluate_command(&cfg, cmd);
+    if as_json {
+        let mut m = BTreeMap::new();
+        m.insert("command".to_string(), JsonValue::Str(cmd.to_string()));
+        m.insert(
+            "decision".to_string(),
+            JsonValue::Str(eval.decision.as_str().to_string()),
+        );
+        m.insert(
+            "level".to_string(),
+            JsonValue::Int(i64::from(eval.level.as_u8())),
+        );
+        m.insert(
+            "profile".to_string(),
+            JsonValue::Str(eval.level.profile_name().to_string()),
+        );
+        m.insert(
+            "families".to_string(),
+            JsonValue::Array(eval.families.iter().cloned().map(JsonValue::Str).collect()),
+        );
+        m.insert("matchedRule".to_string(), JsonValue::Str(eval.matched_rule));
+        m.insert("reason".to_string(), JsonValue::Str(eval.reason));
+        m.insert(
+            "homographWarning".to_string(),
+            match eval.homograph_warning {
+                Some(w) => JsonValue::Str(w),
+                None => JsonValue::Null,
+            },
+        );
+        m.insert(
+            "controlPlaneHit".to_string(),
+            match eval.control_plane_hit {
+                Some(hit) => JsonValue::Str(hit),
+                None => JsonValue::Null,
+            },
+        );
+        println!("{}", JsonValue::Object(m).to_pretty_string().trim_end());
+    } else {
+        println!(
+            "decision={} | level=L{} | rule={} | {}",
+            eval.decision.as_str(),
+            eval.level.as_u8(),
+            eval.matched_rule,
+            eval.reason
+        );
+    }
+    0
+}
+
+// ---- compile-gates ----
+
+fn cmd_compile_gates(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut dry_run = false;
+    let mut force = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--dry-run" => dry_run = true,
+            "--force" => force = true,
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for compile-gates")),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    let cfg = match RepoConfig::load_or_default(&root) {
+        Ok(c) => c,
+        Err(err) => return fail_err(&err.to_string()),
+    };
+
+    match interlinked_gates::compile_gates(&root, &cfg, dry_run, force) {
+        Ok(gates) => {
+            if as_json {
+                let items: Vec<JsonValue> = gates
+                    .iter()
+                    .map(|g| {
+                        let mut m = BTreeMap::new();
+                        m.insert("path".to_string(), JsonValue::Str(g.rel_path.clone()));
+                        m.insert(
+                            "kind".to_string(),
+                            JsonValue::Str(g.kind.as_str().to_string()),
+                        );
+                        m.insert(
+                            "status".to_string(),
+                            JsonValue::Str(gate_status_label(g.status).to_string()),
+                        );
+                        JsonValue::Object(m)
+                    })
+                    .collect();
+                let mut out = BTreeMap::new();
+                out.insert("ok".to_string(), JsonValue::Bool(true));
+                out.insert("dryRun".to_string(), JsonValue::Bool(dry_run));
+                out.insert("gates".to_string(), JsonValue::Array(items));
+                println!("{}", JsonValue::Object(out).to_pretty_string().trim_end());
+            } else {
+                for g in &gates {
+                    println!("{:<20} {}", g.rel_path, gate_status_label(g.status));
+                }
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+// ---- exec ----
+
+fn cmd_exec(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut sandbox_override: Option<SandboxMode> = None;
+    let mut timeout_override: Option<u64> = None;
+    let mut no_scrub = false;
+    let mut allow_ask = false;
+    let mut cmd_parts: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--" => {
+                cmd_parts.extend(args[i + 1..].iter().cloned());
+                break;
+            }
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--sandbox" => match next_flag_val(args, &mut i, "--sandbox") {
+                Ok(v) => match SandboxMode::from_name(v) {
+                    Some(m) => sandbox_override = Some(m),
+                    None => return fail_usage(&format!("invalid sandbox mode '{v}'")),
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--timeout" => match next_flag_val(args, &mut i, "--timeout") {
+                Ok(v) => match v.parse::<u64>() {
+                    Ok(secs) => timeout_override = Some(secs),
+                    Err(_) => return fail_usage(&format!("invalid timeout seconds '{v}'")),
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--no-scrub" => no_scrub = true,
+            "--allow-ask" => allow_ask = true,
+            other if other.starts_with('-') => {
+                return fail_usage(&format!("unknown option '{other}' for exec"));
+            }
+            _ => {
+                cmd_parts.extend(args[i..].iter().cloned());
+                break;
+            }
+        }
+        i += 1;
+    }
+
+    let Some((program, prog_args)) = cmd_parts.split_first() else {
+        return fail_usage("exec requires -- <program> [args...]");
+    };
+
+    let root = resolve_target(target.as_deref());
+    let cfg = match RepoConfig::load_or_default(&root) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("policy blocked (fail-closed): {err}");
+            return 126;
+        }
+    };
+
+    let policy_cmd = format_policy_command(program, prog_args);
+    let eval = interlinked_policy::evaluate_command(&cfg, &policy_cmd);
+    match eval.decision {
+        Decision::Deny => {
+            eprintln!("policy denied [{}]: {}", eval.matched_rule, eval.reason);
+            return 126;
+        }
+        Decision::Ask if !allow_ask => {
+            eprintln!(
+                "policy requires approval [{}]: {} (pass --allow-ask to override)",
+                eval.matched_rule, eval.reason
+            );
+            return 126;
+        }
+        Decision::Ask | Decision::Allow => {}
+    }
+
+    let req = ExecRequest {
+        program: program.clone(),
+        args: prog_args.to_vec(),
+        cwd: root,
+        sandbox: sandbox_override.unwrap_or(cfg.sandbox),
+        timeout_secs: timeout_override.unwrap_or(cfg.timeout_secs),
+        scrub_secrets: !no_scrub,
+    };
+
+    match run_sandboxed(&req) {
+        Ok(res) => {
+            if !res.stdout.is_empty() {
+                print!("{}", res.stdout);
+            }
+            if !res.stderr.is_empty() {
+                eprint!("{}", res.stderr);
+            }
+            res.exit_code
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn format_policy_command(program: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(shell_quote_if_needed(program));
+    for arg in args {
+        parts.push(shell_quote_if_needed(arg));
+    }
+    parts.join(" ")
+}
+
+fn shell_quote_if_needed(token: &str) -> String {
+    if token.is_empty()
+        || token
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '"' | '\''))
+    {
+        let escaped = token.replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        token.to_string()
+    }
+}
+
+// ---- verify / doctor / map / impact / receipt / distill ----
+
+fn cmd_verify(args: &[String]) -> i32 {
+    let (target, as_json) = match parse_target_json(args, "verify") {
+        Ok(v) => v,
+        Err(e) => return fail_usage(&e),
+    };
+    let root = resolve_target(target.as_deref());
+    let report = match RepoConfig::load_or_default(&root) {
+        Ok(cfg) => interlinked_mcp::verify::run_verify(&root, &cfg),
+        Err(err) => interlinked_mcp::verify::VerifyReport {
+            ok: false,
+            agents_lines: 0,
+            errors: vec![format!("Malformed config (fail-closed): {err}")],
+            warnings: Vec::new(),
+            scanned_files: 0,
+        },
+    };
+    if as_json {
+        println!("{}", report.to_json().to_pretty_string().trim_end());
+    } else {
+        println!(
+            "verify: ok={} | agents_lines={} | scanned_files={} | errors={} | warnings={}",
+            report.ok,
+            report.agents_lines,
+            report.scanned_files,
+            report.errors.len(),
+            report.warnings.len()
+        );
+        for err in &report.errors {
+            println!("  ERROR: {err}");
+        }
+        for warn in &report.warnings {
+            println!("  WARN:  {warn}");
+        }
+    }
+    if report.ok { 0 } else { 1 }
+}
+
+fn cmd_doctor(args: &[String]) -> i32 {
+    let (target, as_json) = match parse_target_json(args, "doctor") {
+        Ok(v) => v,
+        Err(e) => return fail_usage(&e),
+    };
+    let root = resolve_target(target.as_deref());
+    let report = interlinked_mcp::doctor::run_doctor(&root);
+    if as_json {
+        println!("{}", report.to_json().to_pretty_string().trim_end());
+    } else {
+        println!(
+            "doctor: grade={} ({}/100) | config={} | sandbox={}",
+            report.grade, report.score, report.config_mode, report.sandbox_backend
+        );
+        for finding in &report.findings {
+            println!("  - {finding}");
+        }
+    }
+    if report.ok { 0 } else { 1 }
+}
+
+fn cmd_map(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut max_files: usize = 50;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--max-files" => match next_flag_val(args, &mut i, "--max-files") {
+                Ok(v) => match v.parse::<usize>() {
+                    Ok(n) => max_files = n,
+                    Err(_) => return fail_usage(&format!("invalid --max-files '{v}'")),
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for map")),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    let files = interlinked_mcp::map::build_repo_map(&root, max_files);
+    if as_json {
+        let mut obj = BTreeMap::new();
+        obj.insert(
+            "count".to_string(),
+            JsonValue::Int(i64::try_from(files.len()).unwrap_or(i64::MAX)),
+        );
+        obj.insert(
+            "files".to_string(),
+            JsonValue::Array(files.iter().map(|f| f.to_json()).collect()),
+        );
+        println!("{}", JsonValue::Object(obj).to_pretty_string().trim_end());
+    } else {
+        for f in &files {
+            println!("{:.4}  {}  [{}]", f.score, f.rel_path, f.symbols.join(", "));
+        }
+    }
+    0
+}
+
+fn cmd_impact(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut files: Vec<String> = Vec::new();
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--files" => match next_flag_val(args, &mut i, "--files") {
+                Ok(v) => files.extend(parse_csv(v)),
+                Err(e) => return fail_usage(&e),
+            },
+            "--json" => as_json = true,
+            other if other.starts_with('-') => {
+                return fail_usage(&format!("unknown option '{other}' for impact"));
+            }
+            other => files.extend(parse_csv(other)),
+        }
+        i += 1;
+    }
+
+    if files.is_empty() {
+        return fail_usage("impact requires --files <csv>");
+    }
+
+    let root = resolve_target(target.as_deref());
+    let report = interlinked_mcp::map::compute_impact(&root, &files);
+    if as_json {
+        println!("{}", report.to_json().to_pretty_string().trim_end());
+    } else {
+        println!("changed:        {}", report.changed.join(", "));
+        println!("dependents:     {}", report.dependents.join(", "));
+        println!("affected tests: {}", report.affected_tests.join(", "));
+    }
+    0
+}
+
+fn cmd_receipt(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut reset = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--reset" => reset = true,
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for receipt")),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    if reset {
+        if let Err(err) = Receipt::reset(&root) {
+            return fail_err(&err.to_string());
+        }
+        if as_json {
+            println!("{{\"ok\":true,\"reset\":true}}");
+        } else {
+            println!("Receipt reset cleanly.");
+        }
+        return 0;
+    }
+
+    let receipt = Receipt::load(&root);
+    if as_json {
+        println!("{}", receipt.to_json().to_pretty_string().trim_end());
+    } else {
+        println!(
+            "receipt v{}: sessions={} checks={} (allow={} ask={} deny={}) jit_cards={}",
+            receipt.version,
+            receipt.session_starts,
+            receipt.tool_checks,
+            receipt.allow_count,
+            receipt.ask_count,
+            receipt.deny_count,
+            receipt.jit_injections.len()
+        );
+    }
+    0
+}
+
+fn cmd_distill(args: &[String]) -> i32 {
+    let (target, as_json) = match parse_target_json(args, "distill") {
+        Ok(v) => v,
+        Err(e) => return fail_usage(&e),
+    };
+    let root = resolve_target(target.as_deref());
+    let report = interlinked_mcp::distill::run_distill(&root);
+    if as_json {
+        println!("{}", report.to_json().to_pretty_string().trim_end());
+    } else {
+        println!(
+            "distill: sessions={} checks={} allow_rate={:.2}% hot_jit={} cold_jit={}",
+            report.total_sessions,
+            report.total_checks,
+            report.allow_rate_pct,
+            report.hot_jit_cards.len(),
+            report.cold_jit_cards.len()
+        );
+        for rec in &report.recommendations {
+            println!("  - {rec}");
+        }
+    }
+    0
+}
+
+// ---- tasks ----
+
+fn cmd_tasks(args: &[String]) -> i32 {
+    let Some((action, rest)) = args.split_first() else {
+        return fail_usage("tasks requires subcommand: list|ready|add|claim|done");
+    };
+
+    let mut target: Option<String> = None;
+    let mut as_json = false;
+    let mut id_opt: Option<String> = None;
+    let mut title_opt: Option<String> = None;
+    let mut owner_opt: Option<String> = None;
+    let mut pid_opt: Option<u32> = None;
+    let mut files: Vec<String> = Vec::new();
+    let mut depends_on: Vec<String> = Vec::new();
+    let mut positional: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--target" => match next_flag_val(rest, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--id" => match next_flag_val(rest, &mut i, "--id") {
+                Ok(v) => id_opt = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--title" => match next_flag_val(rest, &mut i, "--title") {
+                Ok(v) => title_opt = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--owner" => match next_flag_val(rest, &mut i, "--owner") {
+                Ok(v) => owner_opt = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--pid" => match next_flag_val(rest, &mut i, "--pid") {
+                Ok(v) => match v.parse::<u32>() {
+                    Ok(p) => pid_opt = Some(p),
+                    Err(_) => return fail_usage(&format!("invalid --pid '{v}'")),
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--files" => match next_flag_val(rest, &mut i, "--files") {
+                Ok(v) => files.extend(parse_csv(v)),
+                Err(e) => return fail_usage(&e),
+            },
+            "--depends-on" => match next_flag_val(rest, &mut i, "--depends-on") {
+                Ok(v) => depends_on.extend(parse_csv(v)),
+                Err(e) => return fail_usage(&e),
+            },
+            "--json" => as_json = true,
+            other if other.starts_with('-') => {
+                return fail_usage(&format!("unknown option '{other}' for tasks"));
+            }
+            other => positional.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    match action.as_str() {
+        "list" => print_task_list(interlinked_mcp::tasks::load_tasks(&root), as_json),
+        "ready" => print_task_list(interlinked_mcp::tasks::ready_tasks(&root), as_json),
+        "add" => {
+            let id = id_opt.or_else(|| positional.first().cloned());
+            let title = title_opt.or_else(|| {
+                if positional.len() > 1 {
+                    Some(positional[1..].join(" "))
+                } else {
+                    None
+                }
+            });
+            let (Some(id), Some(title)) = (id, title) else {
+                return fail_usage(
+                    "tasks add requires <id> <title> (or --id <id> --title <title>)",
+                );
+            };
+            print_single_task(
+                interlinked_mcp::tasks::add_task(&root, &id, &title, files, depends_on),
+                as_json,
+            )
+        }
+        "claim" => {
+            let Some(id) = id_opt.or_else(|| positional.first().cloned()) else {
+                return fail_usage("tasks claim requires <id>");
+            };
+            let owner = owner_opt
+                .or_else(|| positional.get(1).cloned())
+                .unwrap_or_else(|| "agent".to_string());
+            let pid = pid_opt.unwrap_or_else(std::process::id);
+            print_single_task(
+                interlinked_mcp::tasks::claim_task(&root, &id, &owner, pid),
+                as_json,
+            )
+        }
+        "done" => {
+            let Some(id) = id_opt.or_else(|| positional.first().cloned()) else {
+                return fail_usage("tasks done requires <id>");
+            };
+            print_single_task(interlinked_mcp::tasks::done_task(&root, &id), as_json)
+        }
+        other => fail_usage(&format!("unknown tasks subcommand '{other}'")),
+    }
+}
+
+fn print_task_list(
+    res: Result<Vec<interlinked_mcp::tasks::TaskItem>, CoreError>,
+    as_json: bool,
+) -> i32 {
+    match res {
+        Ok(tasks) => {
+            if as_json {
+                let mut root = BTreeMap::new();
+                root.insert(
+                    "tasks".to_string(),
+                    JsonValue::Array(tasks.iter().map(|t| t.to_json()).collect()),
+                );
+                println!("{}", JsonValue::Object(root).to_pretty_string().trim_end());
+            } else if tasks.is_empty() {
+                println!("(no tasks)");
+            } else {
+                for t in &tasks {
+                    println!(
+                        "{:<10} {:<12} {} (owner={})",
+                        t.id,
+                        t.status,
+                        t.title,
+                        t.owner.as_deref().unwrap_or("-")
+                    );
+                }
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn print_single_task(
+    res: Result<interlinked_mcp::tasks::TaskItem, CoreError>,
+    as_json: bool,
+) -> i32 {
+    match res {
+        Ok(task) => {
+            if as_json {
+                println!("{}", task.to_json().to_pretty_string().trim_end());
+            } else {
+                println!("{} [{}] {}", task.id, task.status, task.title);
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+// ---- mcp ----
+
+fn cmd_mcp(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            other => return fail_usage(&format!("unknown option '{other}' for mcp")),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    let reg = Registry::open_default();
+    match interlinked_mcp::server::serve_stdio(&root, &reg) {
+        Ok(()) => 0,
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+// ---- schema ----
+
+fn cmd_schema(args: &[String]) -> i32 {
+    let mut filter_cmd: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--command" => match next_flag_val(args, &mut i, "--command") {
+                Ok(v) => filter_cmd = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            other => return fail_usage(&format!("unknown option '{other}' for schema")),
+        }
+        i += 1;
+    }
+
+    let schema = build_cli_schema(filter_cmd.as_deref());
+    match schema {
+        Some(val) => {
+            println!("{}", val.to_pretty_string().trim_end());
+            0
+        }
+        None => fail_usage(&format!(
+            "unknown command '{}' for schema",
+            filter_cmd.as_deref().unwrap_or("")
+        )),
+    }
+}
+
+fn build_cli_schema(filter: Option<&str>) -> Option<JsonValue> {
+    let all_commands: &[(&str, &str, &[&str])] = &[
+        (
+            "version",
+            "Print interlinked version and OS sandbox backend.",
+            &["--json"],
+        ),
+        (
+            "init",
+            "Bootstrap thin .agents/interlinked.toml and AGENTS.md.",
+            &[
+                "--target",
+                "--packs",
+                "--domains",
+                "--level",
+                "--sandbox",
+                "--compile-gates",
+                "--force",
+                "--json",
+            ],
+        ),
+        (
+            "setup-global",
+            "Register global runtime hooks and MCP config once.",
+            &["--home", "--dry-run", "--json"],
+        ),
+        (
+            "sync",
+            "Sync local kit templates into INTERLINKED_HOME registry.",
+            &["--from", "--json"],
+        ),
+        (
+            "hook",
+            "Execute lifecycle hook for a runtime and event.",
+            &["--runtime", "--event", "--target"],
+        ),
+        (
+            "autonomy",
+            "Inspect, modify, or simulate repository autonomy policy.",
+            &["--target", "--json"],
+        ),
+        (
+            "compile-gates",
+            "Compile deterministic quality-gate files from RepoConfig.",
+            &["--target", "--dry-run", "--force", "--json"],
+        ),
+        (
+            "exec",
+            "Evaluate command policy and execute inside OS sandbox.",
+            &[
+                "--target",
+                "--sandbox",
+                "--timeout",
+                "--no-scrub",
+                "--allow-ask",
+            ],
+        ),
+        (
+            "verify",
+            "Verify AGENTS.md budget, links, placeholders, and pack checks.",
+            &["--target", "--json"],
+        ),
+        (
+            "doctor",
+            "Compute 0-100 health score and A-F grade.",
+            &["--target", "--json"],
+        ),
+        (
+            "map",
+            "Generate PageRank polyglot symbol map.",
+            &["--target", "--max-files", "--json"],
+        ),
+        (
+            "impact",
+            "Compute dependent files and affected tests.",
+            &["--target", "--files", "--json"],
+        ),
+        (
+            "receipt",
+            "Inspect or reset Proof-of-Use telemetry receipt.",
+            &["--target", "--reset", "--json"],
+        ),
+        (
+            "distill",
+            "Distill receipt telemetry into recommendations.",
+            &["--target", "--json"],
+        ),
+        (
+            "tasks",
+            "Manage atomic PID-leased task queue.",
+            &[
+                "--target",
+                "--id",
+                "--title",
+                "--owner",
+                "--pid",
+                "--files",
+                "--depends-on",
+                "--json",
+            ],
+        ),
+        (
+            "mcp",
+            "Serve read-only MCP JSON-RPC 2.0 server over stdio.",
+            &["--target"],
+        ),
+        (
+            "schema",
+            "Emit JSON Schema Draft 2020-12 for CLI commands.",
+            &["--command"],
+        ),
+    ];
+
+    let mut defs = BTreeMap::new();
+    for &(name, desc, flags) in all_commands {
+        if let Some(target_cmd) = filter
+            && target_cmd != name
+        {
+            continue;
+        }
+        let mut cmd_obj = BTreeMap::new();
+        cmd_obj.insert("type".to_string(), JsonValue::Str("object".to_string()));
+        cmd_obj.insert("description".to_string(), JsonValue::Str(desc.to_string()));
+        cmd_obj.insert(
+            "options".to_string(),
+            JsonValue::Array(
+                flags
+                    .iter()
+                    .map(|f| JsonValue::Str((*f).to_string()))
+                    .collect(),
+            ),
+        );
+        defs.insert(name.to_string(), JsonValue::Object(cmd_obj));
+    }
+
+    if filter.is_some() && defs.is_empty() {
+        return None;
+    }
+
+    let mut root = BTreeMap::new();
+    root.insert(
+        "$schema".to_string(),
+        JsonValue::Str("https://json-schema.org/draft/2020-12/schema".to_string()),
+    );
+    root.insert(
+        "title".to_string(),
+        JsonValue::Str(match filter {
+            Some(c) => format!("interlinked {c}"),
+            None => "interlinked CLI".to_string(),
+        }),
+    );
+    root.insert(
+        "version".to_string(),
+        JsonValue::Str(interlinked_core::VERSION.to_string()),
+    );
+    root.insert("type".to_string(), JsonValue::Str("object".to_string()));
+    root.insert("commands".to_string(), JsonValue::Object(defs));
+    Some(JsonValue::Object(root))
+}
+
+fn parse_target_json(args: &[String], cmd: &str) -> Result<(Option<String>, bool), String> {
+    let mut target = None;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => {
+                let v = next_flag_val(args, &mut i, "--target")?;
+                target = Some(v.to_string());
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown option '{other}' for {cmd}")),
+        }
+        i += 1;
+    }
+    Ok((target, as_json))
+}

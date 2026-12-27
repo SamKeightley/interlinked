@@ -6,6 +6,7 @@ You are bootstrapping or expanding a **target repository** using templates from 
 
 ## Quick Mode Check
 
+- **Option 0 — Native v20 Binary (`interlinked init` — Recommended):** Install the zero-dependency Rust binary (`cargo install --path crates/interlinked-cli` or download from GitHub Releases), wire global ~1–2 ms hooks once across all 8 agent runtimes with `interlinked setup-global`, then bootstrap any repository into the thin 2-file layout (`AGENTS.md` + `.agents/interlinked.toml`) with `interlinked init --compile-gates` (and keep gates/shims current via `interlinked sync`). Fall back to `interlinked.py` Modes 1–4 below when no native binary is installed.
 - **Zero-Typing CLI, 1-Command Init & Visual Control Center:** Running `python interlinked.py` with zero arguments opens an arrow-key interactive TUI wizard; `python interlinked.py init -y [--save-defaults]` runs a zero-JSON 1-command auto-detected bootstrap (persisting preferences to `~/.interlinked.json`); and `python .agents/interlinked.py ui` launches the local browser Visual Control Center.
 - **Mode 1 — Full Bootstrap:** Target repo does not yet have `AGENTS.md` + `.agents/` installed → follow Phases 1–5 below.
 - **Mode 2 — Incremental "Add Pack" (Day-N Expansion):** Target repo is *already* bootstrapped and the user wants to add stack packs (`templates/stacks/`), domain packs (`templates/domains/`), or a named preset from `manifest.json` →

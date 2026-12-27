@@ -35,7 +35,7 @@ from typing import Any, BinaryIO, Iterable, TextIO
 
 # === MODULE: src/interlinked/core.py ===
 
-CLI_FALLBACK_VERSION = "19.1.0"
+CLI_FALLBACK_VERSION = "20.0.0"
 SUBCOMMAND_ALIASES: dict[str, str] = {
     "status": "doctor",
     "health": "doctor",

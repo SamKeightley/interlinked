@@ -4,6 +4,12 @@ Conflict-free release fragments live in [`release_notes/`](./release_notes/READM
 
 <!-- interlinked:fragments -->
 
+## v20.0.0
+
+- **Added:** Zero-dependency 7-crate Rust 2024 native engine (`interlinked`: `interlinked-core`, `interlinked-policy`, `interlinked-jit`, `interlinked-gates`, `interlinked-sandbox`, `interlinked-mcp`, `interlinked-cli`) with `#![forbid(unsafe_code)]` across 6/7 crates and cross-OS GitHub Releases binaries (`release.yml`).
+- **Added:** Thin 2-file repo layout (`AGENTS.md` + fail-closed `.agents/interlinked.toml`), global 8-runtime hook wiring (`interlinked setup-global`), ~1–2 ms lifecycle hooks with 12 3-line JIT micro-cards, repo-confined deterministic `compile-gates`, quarantined OS sandbox HAL (Windows Job Objects, macOS Seatbelt, Linux `NO_NEW_PRIVS` + Landlock, secret env scrubbing, threaded pipe draining, hard timeouts), and native MCP stdio server + `distill`.
+- **Changed:** Extended `.github/workflows/validate.yml` with a 3-OS (`ubuntu-latest`, `windows-latest`, `macos-latest`) `rust-workspace` CI job (`cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --workspace`) while keeping the zero-install `interlinked.py` Python runtime (30 CLI commands) fully supported as a fallback.
+
 ## v19.1.0 (2026-04-17)
 
 - **Changed:** Dogfooded `interlinked` governance onto itself: modularized `src/interlinked/` source built deterministically into single-file `interlinked.py` via `scripts/build_bundle.py`, added `pyproject.toml`, `.gitattributes`, `.github/pull_request_template.md`, Mode-B `.agents/fitness.json` & `.agents/autonomy.json`, and living `docs/` (`architecture.md`, `assurance-ledger.md`, `decisions/0000-template.md`, `decisions/TOMBSTONES.md`).

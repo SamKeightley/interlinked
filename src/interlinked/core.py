@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-CLI_FALLBACK_VERSION = "19.1.0"
+CLI_FALLBACK_VERSION = "20.0.0"
 SUBCOMMAND_ALIASES: dict[str, str] = {
     "status": "doctor",
     "health": "doctor",

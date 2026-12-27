@@ -1,6 +1,6 @@
 # <img src="../assets/interlinked-logo.jpg" width="32" height="32" align="top" alt="interlinked logo" /> Engineering Wiki — `interlinked`
 
-> *Within cells interlinked* — the 12 First-Principles Laws, empirical research, and operational playbooks behind `interlinked` (`v19.1.0`).
+> *Within cells interlinked* — the 12 First-Principles Laws, empirical research, and operational playbooks behind `interlinked` (`v20.0.0`).
 
 ![Hub-and-Spoke Agent Context Architecture](./assets/hub-and-spoke-architecture.svg)
 
@@ -21,7 +21,7 @@ Choose the page that matches your immediate question:
 ## Related Reference Docs
 
 - **[Project README](../README.md)** — Quickstart prompts, prerequisites, expected output, and pack catalog.
-- **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Full bootstrap (Mode 1), Day-N Add Pack (Mode 2), Non-Destructive Upgrade (Mode 3), Stealth Mode via `.git/info/exclude` (Mode 4), & read-only MCP via [`interlinked.py`](../interlinked.py).
+- **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Native v20 binary setup (Option 0), Full bootstrap (Mode 1), Day-N Add Pack (Mode 2), Non-Destructive Upgrade (Mode 3), Stealth Mode via `.git/info/exclude` (Mode 4), & read-only MCP via [`Cargo.toml`](../Cargo.toml) (`interlinked`) or [`interlinked.py`](../interlinked.py).
 - **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 32 core items, 10 shims, 14 stacks, 26 domains, 12 presets, [`pack.schema.json`](../pack.schema.json), and [`defaults.example.json`](../defaults.example.json).
 - **[Empirical Evaluation Harness (`evals/`)](../evals/README.md)** — Reproducible 3-arm A/B/C benchmark comparing bare repos, auto `/init`, and `interlinked`.
 - **[Language & Compute Packs](../templates/stacks/README.md)** · **[Domain Packs](../templates/domains/README.md)** — How to author and register new modular packs.

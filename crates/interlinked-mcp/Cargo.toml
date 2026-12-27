@@ -1,0 +1,16 @@
+[package]
+name = "interlinked-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+interlinked-core.workspace = true
+interlinked-policy.workspace = true
+interlinked-jit.workspace = true
+interlinked-gates.workspace = true
+interlinked-sandbox.workspace = true
+
+[lints]
+workspace = true

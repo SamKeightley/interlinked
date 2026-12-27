@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "19.1.0",
+  "version": "20.0.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
-  "description": "3-Ring Composable Hub-and-Spoke agent engineering harness governed by 12 First-Principles Laws with Default-On Multi-Agent Orchestration, Per-Repo Autonomy (L0-L4 + Command-Family Registry, autonomy simulate dry-run, Unicode homograph/BiDi guard, control-plane protection, and fail-closed config), 9-Runtime Native Lifecycle Hooks (Antigravity, Claude Code, Cursor, OpenCode, Gemini CLI, Codex CLI, GitHub Copilot, Windsurf, Git), and Tamper-Evident Proof-of-Use Receipts (.agents/.receipt.json). Modular src/interlinked/ source compiled via scripts/build_bundle.py into a single-file zero-dependency interlinked.py runtime (vendored as .agents/interlinked.py; 30 CLI commands, 0-arg Arrow-Key TUI, CSRF-guarded localhost ui, 18-tool read-only MCP server), paired with 32 core items, 10 thin shims, 14 stacks, 26 domains, 12 presets, <=160-char skill frontmatter, pack.schema.json, and an automated 3-arm worktree evals/ harness.",
+  "description": "v20.0.0 zero-dependency 7-crate Rust binary (interlinked) for the 3-Ring Composable Hub-and-Spoke agent engineering harness: thin 2-file repo layout (AGENTS.md + .agents/interlinked.toml), global runtime wiring via setup-global, ~1-2 ms 8-runtime lifecycle hooks with 12 JIT 3-line micro-cards, deterministic compile-gates, quarantined OS-level sandbox HAL (Windows Job Objects, macOS Seatbelt, Linux NO_NEW_PRIVS/Landlock), native MCP server + distill, and L0-L4 fail-closed autonomy with tamper-evident receipts — paired with the legacy single-file zero-dependency Python fallback (interlinked.py; 30 CLI commands, TUI, localhost ui, 18-tool read-only MCP), 32 core items, 10 thin shims, 14 stacks, 26 domains, 12 presets, <=160-char skill frontmatter, pack.schema.json, and an automated 3-arm worktree evals/ harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "upstreamRepo": "https://github.com/SamKeightley/interlinked",
   "upstreamManifestUrl": "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json",

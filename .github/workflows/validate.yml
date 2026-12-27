@@ -293,3 +293,24 @@ jobs:
 
       - name: Run targeted ruff correctness and security lint
         run: ruff check --select F,E9,S102,S301,S307,S602,B006 --ignore F541,F841 src/interlinked interlinked.py evals scripts tests
+
+  rust-workspace:
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace
