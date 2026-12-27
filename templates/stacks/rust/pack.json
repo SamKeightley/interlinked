@@ -20,6 +20,14 @@
     "ubGate": "cargo +nightly miri test"
   },
   "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "no-unwrap-in-prod-rust",
+        "glob": "src/**/*.rs",
+        "excludeGlobs": ["**/tests/**", "**/*_test.rs"],
+        "pattern": "\\.unwrap\\("
+      }
+    ],
     "maxFileLines": [
       {
         "name": "rust-module-line-cap",

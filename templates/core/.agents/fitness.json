@@ -2,7 +2,20 @@
   "schemaVersion": "1.0.0",
   "maxAgentLines": 100,
   "importRules": [],
-  "bannedPatterns": [],
+  "bannedPatterns": [
+    {
+      "name": "no-committed-private-key",
+      "glob": "**/*",
+      "excludeGlobs": ["**/tests/**", "**/fixtures/**", "**/testdata/**"],
+      "pattern": "-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"
+    },
+    {
+      "name": "no-aws-akia-literal",
+      "glob": "**/*",
+      "excludeGlobs": ["**/tests/**", "**/fixtures/**", "**/testdata/**"],
+      "pattern": "AKIA[0-9A-Z]{16}"
+    }
+  ],
   "maxFileLines": [],
   "_examples": {
     "importRules": [

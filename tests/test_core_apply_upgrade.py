@@ -1538,7 +1538,8 @@ class TestCoreApplyUpgrade(unittest.TestCase):
             )
             self.assertEqual(rc_ns, 0, out_ns)
             fdoc_ns = json.loads((target_ns / ".agents/fitness.json").read_text(encoding="utf-8"))
-            self.assertEqual(fdoc_ns["bannedPatterns"], [])
+            self.assertTrue(any(r["name"] == "no-committed-private-key" for r in fdoc_ns["bannedPatterns"]))
+            self.assertFalse(any(r["name"] == "no-dbg-macro" for r in fdoc_ns["bannedPatterns"]))
 
     def test_v15_emit_ci_sha_pinned_workflow_and_overwrite_protection(self) -> None:
         with tempfile.TemporaryDirectory() as td:
