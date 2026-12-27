@@ -7,6 +7,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -760,6 +761,9 @@ def _install_git_hooks(target: Path, script_path: Path, dry_run: bool, uninstall
 
 
 def _hook_cmd_str(eff_script: str, runtime: str, event: str, target_arg: str = ".") -> str:
+    native = shutil.which("interlinked")
+    if native:
+        return f'"{native}" hook --runtime {runtime} --event {event} --target {target_arg}'
     return f'python "{eff_script}" hook --runtime {runtime} --event {event} --target {target_arg}'
 
 
@@ -769,12 +773,12 @@ def _is_managed_hook_entry(entry: Any, marker: str = "interlinked-managed-hook")
     if entry.get("_managedBy") == marker:
         return True
     cmd_direct = str(entry.get("command") or entry.get("bash") or entry.get("script") or "")
-    if "interlinked.py" in cmd_direct and ("hook" in cmd_direct or "guard" in cmd_direct):
+    if ("interlinked.py" in cmd_direct or "interlinked" in cmd_direct) and ("hook" in cmd_direct or "guard" in cmd_direct):
         return True
     for h in entry.get("hooks", []):
         if isinstance(h, dict):
             hc = str(h.get("command") or h.get("bash") or "")
-            if "interlinked.py" in hc and ("hook" in hc or "guard" in hc):
+            if ("interlinked.py" in hc or "interlinked" in hc) and ("hook" in hc or "guard" in hc):
                 return True
     return False
 

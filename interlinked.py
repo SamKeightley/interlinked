@@ -17,6 +17,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import socket
 import stat
 import subprocess
@@ -4562,6 +4563,9 @@ def _install_git_hooks(target: Path, script_path: Path, dry_run: bool, uninstall
 
 
 def _hook_cmd_str(eff_script: str, runtime: str, event: str, target_arg: str = ".") -> str:
+    native = shutil.which("interlinked")
+    if native:
+        return f'"{native}" hook --runtime {runtime} --event {event} --target {target_arg}'
     return f'python "{eff_script}" hook --runtime {runtime} --event {event} --target {target_arg}'
 
 
@@ -4571,12 +4575,12 @@ def _is_managed_hook_entry(entry: Any, marker: str = "interlinked-managed-hook")
     if entry.get("_managedBy") == marker:
         return True
     cmd_direct = str(entry.get("command") or entry.get("bash") or entry.get("script") or "")
-    if "interlinked.py" in cmd_direct and ("hook" in cmd_direct or "guard" in cmd_direct):
+    if ("interlinked.py" in cmd_direct or "interlinked" in cmd_direct) and ("hook" in cmd_direct or "guard" in cmd_direct):
         return True
     for h in entry.get("hooks", []):
         if isinstance(h, dict):
             hc = str(h.get("command") or h.get("bash") or "")
-            if "interlinked.py" in hc and ("hook" in hc or "guard" in hc):
+            if ("interlinked.py" in hc or "interlinked" in hc) and ("hook" in hc or "guard" in hc):
                 return True
     return False
 
@@ -6180,8 +6184,9 @@ def _evaluate_hook_session_start_msg(target: Path, runtime: str) -> str:
     return (
         f"[interlinked v{rec['version']} | runtime={runtime} | autonomy=L{rec['autonomy']['level']}({rec['autonomy']['profile']}) "
         f"| posture={rec['posture']} | ready_tasks={ready_cnt}] "
-        "Follow AGENTS.md and .agents/INDEX.md. Execute approved plans continuously without pausing between subtasks "
-        "(record reversible [ASSUMPTION] defaults instead of stalling). Run `python .agents/interlinked.py` gates "
+        "Follow AGENTS.md and .agents/INDEX.md. Load only the skill that matches the current task. "
+        "Keep Tier 1 cheap. Execute approved plans continuously without pausing between subtasks "
+        "(record reversible [ASSUMPTION] defaults instead of stalling). Run `interlinked` gates "
         "(impact/orchestrate/run/verify/guard) and include the 1-line receipt footer on Tier 2/3 work."
     )
 

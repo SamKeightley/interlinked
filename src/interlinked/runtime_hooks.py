@@ -201,8 +201,9 @@ def _evaluate_hook_session_start_msg(target: Path, runtime: str) -> str:
     return (
         f"[interlinked v{rec['version']} | runtime={runtime} | autonomy=L{rec['autonomy']['level']}({rec['autonomy']['profile']}) "
         f"| posture={rec['posture']} | ready_tasks={ready_cnt}] "
-        "Follow AGENTS.md and .agents/INDEX.md. Execute approved plans continuously without pausing between subtasks "
-        "(record reversible [ASSUMPTION] defaults instead of stalling). Run `python .agents/interlinked.py` gates "
+        "Follow AGENTS.md and .agents/INDEX.md. Load only the skill that matches the current task. "
+        "Keep Tier 1 cheap. Execute approved plans continuously without pausing between subtasks "
+        "(record reversible [ASSUMPTION] defaults instead of stalling). Run `interlinked` gates "
         "(impact/orchestrate/run/verify/guard) and include the 1-line receipt footer on Tier 2/3 work."
     )
 
