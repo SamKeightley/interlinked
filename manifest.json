@@ -202,6 +202,13 @@
       "purpose": "Run bounded periodic entropy sweeps (doctor health score, expired retire-when tags, stale assurance ledger SHAs, dead links/exports) and open small cleanup Draft PRs."
     },
     {
+      "id": "skill-review-change",
+      "source": "templates/core/.agents/skills/review-change/SKILL.md",
+      "target": ".agents/skills/review-change/SKILL.md",
+      "required": true,
+      "purpose": "Review a finished diff or PR for spec fit, risk, tests, and docs without drive-by rewrites."
+    },
+    {
       "id": "skill-agent-orchestration-frontier",
       "source": "templates/core/.agents/skills/agent-orchestration/references/frontier-patterns.md",
       "target": ".agents/skills/agent-orchestration/references/frontier-patterns.md",
