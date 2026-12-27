@@ -1,6 +1,6 @@
 ---
 name: iac-and-finops-audit
-description: Use before applying Terraform, OpenTofu, Pulumi, or Kubernetes changes to audit state security, IAM/network blast radius, and FinOps.
+description: Use before applying Terraform, Pulumi, or Kubernetes changes to audit IAM, state, and FinOps. Skip for app-only diffs.
 ---
 
 # Convergent IaC & FinOps Audit

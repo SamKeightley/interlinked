@@ -1,33 +1,35 @@
 ---
 name: incident-and-forensics
-description: Use during live outages or postmortems to run mitigate-first triage, volatile forensic capture, causal bisection, and 5-Whys gates.
+description: Use during outages or postmortems for mitigate-first triage, forensic capture, and 5-Whys. Skip planned work with no SLO burn.
 ---
 
 # Incident Triage & Forensic Postmortem
 
 ## Trigger & Scope
-Run immediately on production/staging SLO burn, outage, data corruption, or severe latency/error spikes, and through post-incident root-cause closure.
+Run immediately on production/staging SLO burn, outage, data corruption, or severe latency/error spikes, through post-incident closure.
+
+**Skip when:** Work is planned maintenance or a drill with no unexpected SLO burn, and error budget consumption is already accounted for.
 
 ## Deterministic Pre-Flight
-- Establish incident timeline anchor (`T0` symptom onset, last deploy/config/flag SHA, affected blast radius, active SLO burn rate).
-- Verify access to rollback/kill-switch controls, read-only telemetry (metrics/traces/logs), and host/container forensic capture tools before altering live state.
+- Anchor `T0`, last deploy/config/flag SHA, blast radius, active burn rate, and remaining error budget.
+- Verify rollback/kill-switch access and read-only telemetry **before** altering live state.
 
 ## Protocol
-1. **Mitigate First (Before Deep Root-Causing):** Restore user-facing stability immediately via rollback, feature kill-switch, traffic shift, or load shedding; never delay mitigation to "keep debugging" a burning system.
-2. **Capture Volatile Forensics Before Restart:** When a live process must be recycled, snapshot volatile evidence *first* (heap/CPU/goroutine/thread dumps, `pg_stat_activity`/active locks, open FDs, tail logs, WAL/checkpoint state) to durable storage.
-3. **Bayesian Causal Bisection:** List top competing hypotheses with explicit priors (recent deploy, config/flag flip, dependency regression, traffic/skew shift, resource exhaustion); run the cheapest discriminating check that eliminates the largest hypothesis space per step (e.g., `git bisect`, canary vs. baseline diff, trace critical-path breakdown).
-4. **Verify Mechanism & Blast Radius:** Prove the causal chain from trigger -> amplification -> user symptom using timestamped telemetry, and quantify any data/state impact requiring backfill or reconciliation.
-5. **Graduate 5-Whys to Permanent Defense:** Run blameless 5-Whys across technical and systemic causes, then encode every prevention item as a permanent regression test, CI lint, or `.agents/fitness.json` gate (never "be more careful").
+1. **Mitigate First:** Restore user-facing stability via rollback, kill-switch, traffic shift, or load shedding before deep root-causing. If remaining error budget is already `<= 0`, mitigation outranks diagnosis.
+2. **Capture Volatile Forensics Before Restart:** Snapshot heap/CPU/thread dumps, active locks/queries, open FDs, tail logs, and WAL/checkpoint state to durable storage.
+3. **Bayesian Causal Bisection:** List competing hypotheses with priors; run the cheapest check that eliminates the largest hypothesis space (`git bisect`, canary vs. baseline, timeout/bulkhead saturation, trace critical path).
+4. **Verify Mechanism & Blast Radius:** Prove trigger → amplification → user symptom with timestamped telemetry; quantify data/state impact.
+5. **Graduate 5-Whys:** Encode every prevention item as a regression test, CI lint, timeout/bulkhead, or `.agents/fitness.json` gate.
 
 ## Kill-List
-- Restarting or killing a wedged process before capturing volatile heap/thread/query/WAL forensics (destroying the only evidence).
-- Deep-diving code paths while customer-facing SLOs continue burning and a known-good rollback or kill-switch is available.
-- Treating correlation as causation without disproving rival hypotheses, or closing an incident with prose-only action items.
+- Restarting a wedged process before capturing volatile forensics.
+- Debugging while SLOs burn and a known-good rollback exists.
+- Closing with prose-only action items, or treating correlation as causation.
 
 ## Oracle / Self-Disproof
-- **Causal Repro Proof:** Reproduce the failure mode in an isolated test/harness matching the exact trigger condition, observe the identical failure signature, apply the fix, and confirm the new regression test / `.agents/fitness.json` gate fails before and passes after.
-- **Residual Risk Check:** Confirm the post-mitigation telemetry matches pre-`T0` baseline across error rate, tail latency, and saturation.
+- **Causal Repro:** Reproduce the failure in isolation, apply the fix, and confirm the new regression/fitness gate fails before and passes after.
+- **Residual Risk:** Post-mitigation error rate, tail latency, saturation, and remaining error budget match the pre-`T0` baseline trajectory.
 
 ## Hard Verdict
-- During live triage, issue **`MITIGATED — Forensic Capture Complete`** once SLOs stabilize and evidence is preserved.
-- Close post-incident only with **`PASS — Root Cause Proven & Guarded`** once the causal repro and permanent regression test or `.agents/fitness.json` gate are merged; otherwise **`BLOCKED — Unverified Root Cause`**.
+- Live triage: **`MITIGATED — Forensic Capture Complete`** once SLOs stabilize and evidence is preserved.
+- Closure: **`PASS — Root Cause Proven & Guarded`** only after causal repro and a permanent guard land; otherwise **`BLOCKED — Unverified Root Cause`**.

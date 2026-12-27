@@ -1,11 +1,14 @@
 ---
 name: domain-model
-description: Use before complex greenfield builds or domain splits to model Bounded Contexts, Aggregates, Anti-Corruption Layers, and typestates.
+description: Use before complex domain splits to model contexts, aggregates, ACLs, and typestates. Skip single-context CRUD with no new invariants.
 ---
 
 # Domain Modeling Workflow (Strategic & Tactical DDD)
 
 Design clean domain boundaries, transactional invariants, and type-safe APIs before writing implementation code for complex greenfield or modular-monolith systems.
+
+## Skip
+Skip when the change is localized CRUD inside one existing Bounded Context and adds no new invariants, homonyms, or cross-context integration.
 
 ## Ground Rules
 

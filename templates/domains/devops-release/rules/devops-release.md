@@ -1,12 +1,23 @@
 ---
-description: CI/CD, container hardening, supply-chain security, dependency vetting, conflict-free release-note fragments, self-excluding CI greppers, non-destructive updates, and SemVer release hygiene standards.
+description: CI/CD, container hardening, supply-chain security, DORA delivery checks (small batches, lead time, change-fail rate), dependency upgrades, and SemVer release hygiene.
 ---
 
 # DevOps, Containers & Release Standards
 
-- **Hardened, reproducible containers:** Use multi-stage Docker builds, pin base images by explicit version (and digest for production—never `:latest`), run as a dedicated non-root `USER`, include `.dockerignore`, and keep build/dev toolchains out of final runtime images.
-- **Least-privilege, SHA-pinned CI workflows:** Pin third-party GitHub Actions to full 40-character commit SHAs (with a version comment), declare explicit minimal `permissions:` blocks (default `contents: read`), and never interpolate untrusted PR titles/bodies directly into `run:` shell commands.
-- **Dependency vetting before installation:** Before adding a new third-party package, verify active maintenance, license compatibility, transitive footprint, and zero high/critical CVEs—never pull a heavy dependency for 15 lines of standard-library logic. Commit lockfiles strictly.
-- **SemVer, hermetic reproducibility, SLSA provenance & safe self-updates:** Follow Semantic Versioning (`MAJOR.MINOR.PATCH`), generate changelogs from Conventional Commits, and gate releases on bit-for-bit reproducible builds (`SOURCE_DATE_EPOCH`, `--remap-path-prefix` / `-ffile-prefix-map`, deterministic archive order/timestamps), CycloneDX/SPDX SBOM generation, and cryptographic SLSA build provenance attestations. Any automated binary/node self-updater must verify cryptographic signatures and build hashes, perform staged/shadow trial health checks, swap binaries atomically, and roll back automatically on failed startup/self-check.
-- **Conflict-free release-note fragments & migration pipeline:** Store per-PR release notes as individual fragments (`release_notes/{breaking,added,changed,fixed}/<slug>.md`) containing inline `## Migration` steps, auto-assembled into `RELEASE_NOTES.md` and `migrations.md` at release time with an `OLD..NEW` commit-range preview.
-- **Self-excluding CI greppers & non-destructive updates:** Write banned-token CI greppers with self-excluding regex patterns (e.g., `tod[o]!|FIXM[E]`) so scripts never match themselves; refuse automated self-updates or restarts while active user/agent work or background tasks are running.
+- **Skip:** Local README-only or comment-only diffs that do not change CI, build, containers, dependencies, release, or rollout machinery.
+- **Hardened containers:** Multi-stage builds; pin base images by version (digest in production); non-root `USER`; `.dockerignore`; no build toolchains in runtime images.
+- **Least-privilege, SHA-pinned CI:** Pin third-party Actions to full 40-character SHAs; minimal `permissions:` (default `contents: read`); never interpolate untrusted PR titles/bodies into `run:` shells.
+- **Dependency vetting:** Before adding a package, verify maintenance, license, transitive footprint, and zero high/critical CVEs. Prefer stdlib for `<50–100` line utilities. Commit lockfiles. Use `dependency-upgrade` for bumps.
+- **DORA delivery checks (decidable):**
+  - **Small batches:** Prefer PRs `<= 400` changed lines and one deployable intent. A batch that mixes unrelated features, upgrades, and refactors fails the check unless split.
+  - **Lead time:** Measure commit-to-production (or merge-to-release) duration for the change; a pipeline that cannot report lead time fails the delivery check.
+  - **Change-fail rate:** Track deploys that need rollback, hotfix, or incident. A rising change-fail rate blocks risky promotion until the failing class is guarded.
+  - Deployment frequency is an outcome of small batches + green change-fail rate, not a reason to skip gates.
+- **SemVer, reproducibility, SLSA & safe self-updates:** `MAJOR.MINOR.PATCH`; Conventional Commit changelogs; bit-for-bit reproducible builds; CycloneDX/SPDX SBOM; signed SLSA provenance. Self-updaters verify signatures/hashes, trial-health-check, swap atomically, and roll back on failed self-check.
+- **Release-note fragments:** Per-PR fragments under `release_notes/{breaking,added,changed,fixed}/` with inline `## Migration` steps.
+- **Self-excluding CI greppers:** Banned-token greps must not match themselves (`tod[o]!|FIXM[E]`). Refuse automated self-updates while user/agent work is running.
+
+## Kill-List
+- `:latest` runtime images, floating Action tags, `permissions: write-all`.
+- Mega-batches that hide lead time or mix unrelated intents.
+- Promoting a release while change-fail rate is rising and unguarded.

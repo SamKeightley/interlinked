@@ -1,33 +1,36 @@
 ---
 name: release-and-supply-chain
-description: Use before tagging or publishing releases to verify reproducible builds, SBOM/VEX artifacts, SLSA provenance, and canary rollbacks.
+description: Use before tagging releases to verify reproducible builds, SBOM/SLSA, canaries, and change-fail gates. Skip unreleased drafts.
 ---
 
 # Release & Supply-Chain Integrity Audit
 
 ## Trigger & Scope
-Run before cutting a SemVer release, publishing binaries/containers/packages, or modifying release, signing, artifact-publishing, or progressive rollout workflows.
+Run before cutting a SemVer release, publishing artifacts, or modifying release, signing, or rollout workflows.
+
+**Skip when:** The branch is an unreleased draft with no tag, publish, or rollout change.
 
 ## Deterministic Pre-Flight
-- Inspect release build flags, linker/compiler path-remapping settings, archive creation scripts, SBOM/VEX generators, signing/attestation steps, and rollout manifests.
-- Verify dependency lockfiles are clean, vulnerability policy gates are current, and release notes match Conventional Commits / SemVer bump rules.
+- Inspect release flags, path remapping, archive scripts, SBOM/VEX, signing, and rollout manifests.
+- Confirm lockfiles, vulnerability gates, SemVer bump, batch size of the release, lead time of included changes, and current change-fail rate.
 
 ## Protocol
-1. **Bit-Exact Reproducible Builds:** Enforce `SOURCE_DATE_EPOCH`, path remapping (`--remap-path-prefix` / `-ffile-prefix-map` / `-trimpath`), sorted archive member order, normalized file permissions/mtimes/owners, and deterministic compression (e.g., `gzip -n`).
-2. **SBOM & VEX Generation:** Emit machine-readable **CycloneDX** or **SPDX** SBOMs for every shipped artifact (binary, container image, package) alongside a **VEX** (Vulnerability Exploitability eXchange) document triaging known upstream CVEs (`not_affected` with justification vs. fixed).
-3. **Cryptographic SLSA Provenance:** Generate signed **SLSA** build provenance attestations (e.g., GitHub Artifact Attestations / Sigstore Cosign via keyless OIDC) bound to the exact artifact digest and immutable source commit SHA.
-4. **Progressive Canary / Flag Rollouts:** Deliver changes incrementally (canary %, ring, or feature-flag cohort) with explicit soak windows and live SLI comparison against the control baseline—never big-bang 100% flips for risky changes.
-5. **Automated Rollback Gates:** Wire objective abort metrics (error-rate delta, p99 latency regression, crash-loop/health-probe failure) to automatic rollback or binary self-update revert without human intervention.
+1. **Bit-Exact Reproducible Builds:** `SOURCE_DATE_EPOCH`, path remapping, sorted archives, normalized metadata, deterministic compression.
+2. **SBOM & VEX:** CycloneDX or SPDX per shipped artifact, plus VEX triage of known CVEs.
+3. **SLSA Provenance:** Signed attestation bound to artifact digest and source commit SHA.
+4. **DORA Release Gate:** Release batch stays small and single-intent where possible. Record lead time for included changes. If change-fail rate is rising versus the prior window, block promotion until the failing class has a guard or rollback proof.
+5. **Canary / Flag Rollouts & Auto-Rollback:** Incremental cohorts, soak windows, live SLI comparison; abort on error-rate, p99, or health-probe regression.
 
 ## Kill-List
-- Shipping artifacts containing embedded build host paths, wall-clock timestamps, or non-deterministic archive tar headers.
-- Publishing releases without an attached SBOM, signed provenance attestation, or digest-pinned checksums.
-- Big-bang rollouts lacking automated rollback triggers or self-updaters that overwrite binaries non-atomically without signature verification.
+- Artifacts with host paths, wall-clock timestamps, or non-deterministic tar headers.
+- Releases without SBOM, signed provenance, or digest-pinned checksums.
+- Big-bang 100% flips, or promotion while change-fail rate is rising and unguarded.
 
 ## Oracle / Self-Disproof
-- **Double-Build Bit-Exact Proof:** Build the release artifact twice in two distinct directories and timestamps (with identical `SOURCE_DATE_EPOCH`) and assert identical SHA-256 digests (`diff` / `diffoscope` reports zero differences).
-- **Attestation & Rollback Proof:** Verify the published artifact's SLSA signature and SBOM digest offline (`gh attestation verify` / `cosign verify-attestation`), and dry-run or simulate a canary health failure to confirm automatic rollback triggers cleanly.
+- **Double-Build:** Two builds with identical `SOURCE_DATE_EPOCH` yield identical SHA-256.
+- **Attestation & Rollback:** Offline verify SLSA + SBOM digest; simulate canary failure and confirm automatic rollback.
+- **DORA Evidence:** Attach batch size, lead time, and change-fail rate for this release window.
 
 ## Hard Verdict
-- If double-build hashes match bit-for-bit, SBOM/VEX + SLSA verification succeed, and progressive rollout/rollback gates are wired, issue **`PASS — Release & Supply Chain Verified`** with artifact SHA-256 digests.
-- Otherwise issue **`BLOCKED — Release Integrity Failure`** listing the exact reproducibility diff, missing attestation, or unguarded rollout step.
+- **`PASS — Release & Supply Chain Verified`** with artifact SHA-256 digests and DORA measurements.
+- Otherwise **`BLOCKED — Release Integrity Failure`**.

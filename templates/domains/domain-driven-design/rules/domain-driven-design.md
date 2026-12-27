@@ -4,6 +4,7 @@ description: Strategic and Tactical Domain-Driven Design standards covering Ubiq
 
 # Domain-Driven Design Standards
 
+- **Skip:** Localized CRUD edits inside one existing Bounded Context that add no new invariants, homonyms, or cross-context integration. Still keep identifier language consistent with the glossary.
 - **Ubiquitous Language 1:1 code parity:** Maintain a concise glossary per Bounded Context and match code identifiers (types, methods, events, errors) verbatim to business terminology—replace generic technical nouns (`Manager`, `Data`, `Helper`, `Processor`) with precise domain concepts.
 - **Bounded Context isolation & Anti-Corruption Layers (ACL):** Partition complex domains into explicit Bounded Contexts documented in a Context Map; integrate across contexts solely through versioned contracts/events translated via an ACL—never share mutable database tables or internal entity models across context boundaries.
 - **Aggregate consistency boundaries:** Group only entities that must uphold an immediate transactional invariant inside one Aggregate; mutate at most **one Aggregate per transaction**, route every mutation through the Aggregate Root, and reference external Aggregates strictly by typed ID rather than object references.

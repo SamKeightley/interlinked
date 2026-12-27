@@ -1,6 +1,6 @@
 ---
 name: eval-and-tool-audit
-description: Use before shipping prompt, model, RAG, or MCP/CLI tool changes to audit golden evals, safe weights, injection bounds, and schemas.
+description: Use before shipping prompt, model, RAG, or MCP tool changes to audit evals and schemas. Skip for ordinary app code.
 ---
 
 # Convergent AI Pipeline & Agent Tool Audit

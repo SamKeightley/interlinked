@@ -1,13 +1,19 @@
 ---
-description: Universal numerical computing and audio DSP standards covering IEEE 754 traps, subnormal CPU stalls, numerical conditioning, cross-ISA determinism, and digital filter stability.
+description: Numerical and audio DSP standards covering IEEE 754 traps, conditioning, cross-ISA determinism, Roofline-aware kernel layout, filter stability, and realtime sample-budget hygiene.
 ---
 
 # Numerical Computing & Audio DSP Standards
 
-- **IEEE 754 non-associativity, `-0.0` & comparison hygiene:** Never assume `(a + b) + c == a + (b + c)` or use raw `==` on computed floats—compare via ULP distance or combined absolute + relative tolerance (`|a - b| <= atol + rtol * max(|a|, |b|)`), and normalize `-0.0` (`x + 0.0`) before hashing, serialization, or sign-bit inspection.
-- **NaN poison & clamp traps:** Guard every division, `sqrt`, `log`, `acos`/`asin`, and feedback state against `NaN` and `±Inf` propagation; remember `x.clamp(lo, hi)` and `min`/`max` silently propagate or drop `NaN` depending on operand order—explicitly sanitize non-finite inputs at boundaries (`is_finite()`).
-- **Subnormal/denormal CPU stall prevention:** Subnormal floats (`|x| < 1.175e-38` in `f32`) trigger 10x–100x microcode assists in decaying IIR tails and silent audio buffers—enable hardware Flush-to-Zero / Denormals-Are-Zero (`FTZ`/`DAZ`) in real-time DSP threads or inject tiny DC offsets/dither and zero-clamp quiet envelopes.
-- **Conditioning & catastrophic cancellation:** Never subtract nearly equal large quantities or use textbook naive one-pass variance (`E[X^2] - E[X]^2`). Use **Kahan/Neumaier compensated summation** for long accumulations, **Welford's online algorithm** for variance, **`log-sum-exp`** for log-probabilities/softmax, and pivoted QR/SVD/LU solvers for ill-conditioned linear systems.
-- **Cross-ISA determinism & lockstep replay:** Hardware FMA contraction (`-ffp-contract=fast`) and `libm` transcendental functions (`sin`, `exp`, `pow`) diverge by 1+ ULP across `x86_64`, `aarch64`, and OS libraries. For bit-exact lockstep simulation or replay, disable implicit FMA contraction and use fixed-point arithmetic (`Q16.16`/`Q32.32`) or pinned software polynomials/LUTs.
-- **DSP filter stability & topology:** Enforce strict Nyquist anti-aliasing (band-limited oscillators, oversampling before nonlinear waveshapers/clippers, and low-pass filtering before decimation). Guarantee IIR/biquad poles remain strictly inside the unit circle (`|z| < 1`), prefer **Direct Form II Transposed** or **Cytomic SVF** over Direct Form I/II under parameter modulation, and clamp/reset non-finite output guards before DAC handoff.
-- **STFT window conservation & latency accounting:** Verify Short-Time Fourier Transform analysis/synthesis window pairs satisfy the **Constant Overlap-Add (COLA)** condition within target reconstruction error, and report exact filter/FFT group delay for latency compensation.
+- **Skip:** String-only, docs-only, or UI-copy diffs that do not touch numeric kernels, shaders, solvers, or DSP graphs. Realtime sample/frame budgets still apply to any kernel that runs in an audio or simulation callback.
+- **IEEE 754 hygiene:** Never assume associativity or use raw `==` on computed floats—use ULP distance or `atol + rtol`. Normalize `-0.0` before hashing or serialization. Sanitize `NaN`/`±Inf` at boundaries; remember `clamp`/`min`/`max` can propagate or drop `NaN`.
+- **Subnormal stall prevention:** In realtime DSP threads, enable `FTZ`/`DAZ` or flush denormals; silent IIR tails must not take 10x–100x assists.
+- **Conditioning:** No naive `E[X^2] - E[X]^2`; use Kahan/Neumaier, Welford, `log-sum-exp`, and pivoted solvers.
+- **Cross-ISA determinism:** For lockstep/replay, disable implicit FMA contraction and pin transcendentals or use fixed-point (`Q16.16`/`Q32.32`).
+- **Data-oriented kernels, mechanical sympathy & Roofline (Acton):** Keep numeric inner loops on contiguous buffers (SoA / packed arrays), not object graphs. Sequential packed loads beat pointer chasing; split hot/cold fields when a kernel streams only a subset. Classify each kernel compute-bound vs bandwidth-bound from ops per byte moved; bandwidth-bound kernels need fewer loads/stores and better locality before extra arithmetic. Measure Before vs After against the declared sample/frame budget.
+- **DSP stability:** Nyquist anti-aliasing; IIR poles strictly inside `|z| < 1`; prefer Direct Form II Transposed or Cytomic SVF under modulation; clamp non-finite outputs before DAC handoff.
+- **STFT COLA & latency:** Analysis/synthesis windows satisfy COLA within target error; report exact group delay.
+
+## Kill-List
+- Realtime numeric kernels that allocate per sample/entity or chase pointers.
+- Shipping a kernel with no measured error vs a declared budget, or poles on/outside the unit circle.
+- Raw float `==`, unguarded `NaN` paths, or unpinned lockstep transcendentals.

@@ -1,6 +1,6 @@
 ---
 name: contract-and-compat
-description: Use before merging API, CLI, SDK, or wire changes to audit RFC 9457 errors, idempotency, pagination, and N/N-1 schema compatibility.
+description: Use before merging API/CLI/SDK/wire changes to audit Hyrum observables, SemVer, and N/N-1 diffs. Skip internal-only refactors.
 ---
 
 # Contract & Wire Compatibility Audit
@@ -8,28 +8,29 @@ description: Use before merging API, CLI, SDK, or wire changes to audit RFC 9457
 ## Trigger & Scope
 Run before merging changes to HTTP/gRPC/GraphQL APIs, CLI flags/JSON outputs, SDK surfaces, C-ABI headers, or persisted wire schemas.
 
+**Skip when:** The diff is an internal refactor whose public observables (fields, status codes, headers, error strings, CLI flags/exits, SDK types, persisted schemas) are proven identical against the `N-1` golden corpus.
+
 ## Deterministic Pre-Flight
-- Generate fresh schema artifacts from source (OpenAPI, Protobuf descriptors, JSON Schema, CLI `--help`/JSON schemas, or C-ABI symbol tables).
-- Locate the persisted prior-release (`N-1`) schema baseline and golden wire corpus; fail fast if baselines are missing for a versioned interface.
-- Run automated breaking-change linters (`buf breaking`, `oasdiff breaking`, `cargo-semver-checks`, `abi-dumper`/ABI diff) and record exact exit codes.
+- Generate fresh schema artifacts from source (OpenAPI, Protobuf, JSON Schema, CLI `--help`/JSON schemas, or C-ABI symbol tables).
+- Locate the persisted `N-1` schema baseline **and** golden observable corpus (requests, responses, status codes, headers, error envelopes). Fail fast if either baseline is missing for a versioned interface.
+- Run breaking-change linters (`buf breaking`, `oasdiff breaking`, `cargo-semver-checks`, ABI diff) and record exact exit codes.
 
 ## Protocol
-1. **Error Envelope Uniformity:** Verify every error path returns one consistent structured envelope (RFC 9457 Problem Details for HTTP: `type`, `title`, `status`, `detail`, `instance`, `correlation_id`; structured `stderr` + non-zero exit codes for CLIs).
-2. **Idempotency & Mutation Safety:** Confirm non-idempotent mutations honor `Idempotency-Key` (or deterministic client request IDs), replay identical results on retry, and reject payload mismatches with `409`/`422`.
-3. **Pagination & Response Bounds:** Verify list endpoints enforce default and maximum page sizes, use opaque cursor pagination over `OFFSET`, and apply gateway payload caps (`413`) and rate-limit headers (`429` + `Retry-After`).
-4. **Schema & ABI Diffing:** Inspect automated diff output across OpenAPI, Protobuf, JSON Schema, and C-ABI signatures; allow only additive changes with safe defaults unless a major version bump is explicitly declared.
-5. **CLI & SDK Hygiene:** Confirm primary machine output goes strictly to `stdout` (`--json`), diagnostics/progress go to `stderr`, and generated SDK types compile cleanly against the new schema.
+1. **Hyrum Observable Diff:** Compare generated schemas *and* replayed golden transcripts. Flag any change to field presence, defaults, enum strings, status codes, headers, error `type`/`detail`, cursor encoding, or CLI exit codes—even when the schema linter is silent.
+2. **SemVer Bump Match:** Additive optional fields with safe defaults require at least a **minor** bump. Any rename/remove/tighten/repurpose or observable default/status/error change requires a **major** bump or an explicit dual-publish window. Patch = behavior-preserving.
+3. **Error Envelope & Idempotency:** Every error path returns one structured envelope (RFC 9457 for HTTP; structured `stderr` + non-zero exits for CLIs). Non-idempotent mutations honor `Idempotency-Key`, replay identical receipts, and reject payload mismatches with `409`/`422`.
+4. **Pagination & Bounds:** List endpoints enforce default/max page sizes, opaque cursors over `OFFSET`, `413` caps, and `429` + `Retry-After`.
+5. **CLI & SDK Hygiene:** Machine output on `stdout` (`--json`); diagnostics on `stderr`; generated SDK types compile against the new schema.
 
 ## Kill-List
-- Returning HTTP `200 OK` wrapping `{ "error": ... }` or leaking raw stack traces / SQL fragments.
-- Unbounded collection responses, unvalidated page limits, or mutating endpoints without idempotency protection.
-- Silently renaming, removing, narrowing, or repurposing existing fields, enum variants, CLI flags, or ABI structs without a major version bump.
-- Editing persisted `N-1` golden wire fixtures to force a failing compatibility test green.
+- HTTP `200 OK` wrapping `{ "error": ... }`, or leaked stack traces / SQL fragments.
+- Silent observable changes under a patch/minor bump.
+- Editing persisted `N-1` golden fixtures to force a failing compatibility test green.
 
 ## Oracle / Self-Disproof
-- **Persisted `N` / `N-1` Cross-Decode Proof:** Decode `N-1` golden requests/events with `N` code AND decode `N` outputs with `N-1` decoders (ignoring unknown optional fields); assert round-trip semantic equivalence.
-- **Adversarial Contract Probe:** Replay an identical `Idempotency-Key` concurrently and with a mutated body; send oversized limits/payloads and malformed JSON; prove exact RFC 9457 / exit-code compliance.
+- **`N` / `N-1` Cross-Decode:** Decode `N-1` golden requests/events with `N` code AND decode `N` outputs with `N-1` decoders (ignore unknown optional fields); assert semantic equivalence of observables.
+- **Adversarial Probe:** Replay an identical `Idempotency-Key` concurrently and with a mutated body; send oversized limits/payloads and malformed JSON; prove RFC 9457 / exit-code compliance.
 
 ## Hard Verdict
-- If every diff tool, `N`/`N-1` golden proof, and adversarial probe succeeds, issue **`PASS — Contract & Compatibility Verified`** with checked surfaces and tool outputs.
-- Otherwise issue **`BLOCKED — Contract Regression`** citing exact breaking symbols, failing vectors, or missing bounds.
+- **`PASS — Contract & Compatibility Verified`** only when schema diffs, observable diffs, SemVer bump, `N`/`N-1` proofs, and adversarial probes all succeed.
+- Otherwise **`BLOCKED — Contract Regression`** citing exact breaking symbols, observables, or missing bounds.

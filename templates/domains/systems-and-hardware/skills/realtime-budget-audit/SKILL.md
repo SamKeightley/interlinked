@@ -1,27 +1,29 @@
 ---
 name: realtime-budget-audit
-description: Use on real-time, GPU, DSP, embedded, or FFI code to audit zero-alloc hot paths, RAM/CPU/frame budgets, HAL safety, and ABI parity.
+description: Use on real-time, GPU, DSP, or FFI code to audit zero-alloc paths, Roofline budgets, HAL safety, and ABI. Skip non-hot copy edits.
 ---
 
 # Real-Time Budget & Hardware Safety Audit
 
-Verify that low-level and real-time changes meet strict latency, footprint, ABI, and safety guarantees using measured data.
+Verify that low-level and real-time changes meet latency, footprint, ABI, and safety guarantees using measured data.
+
+## Skip
+Skip when the diff is non-hot UI copy, docs, or tooling and cannot run on frame, audio, packet, ISR, GPU, or FFI paths.
 
 ## Ground Rules
-
-- **Measure, Never Estimate:** Every latency, allocation, and binary/RAM claim must cite observed benchmark, profiler, or test-harness output.
-- **Zero-Findings Permission:** If all resource budgets, ABI assertions, validation layers, and determinism checks pass, issue **`PASS — Within Hardware & Real-Time Budgets`**.
+- **Measure, Never Estimate:** Every latency, allocation, and binary/RAM claim cites observed benchmark, profiler, or harness output.
+- **Zero-Findings Permission:** If budgets, ABI assertions, validation layers, and determinism checks pass, issue **`PASS — Within Hardware & Real-Time Budgets`**.
 
 ## Checks
+1. **Hot-Path Allocation & DOD:** Allocation-counting benches on real-time callbacks confirm **`0` steady-state heap allocations** and zero blocking syscalls/locks. Hot loops iterate SoA/contiguous fields; pointer-chasing object graphs on the hot path fail.
+2. **Mechanical Sympathy & Roofline:** Confirm cache-line/SoA layout and 128-byte padding on contended atomics. Classify each hotspot compute-bound vs bandwidth-bound from measured ops/byte; reject SIMD-only "fixes" on bandwidth-bound streams that still miss locality.
+3. **Quantitative Budgets:** Measure binary/flash, peak RAM, CPU `µs`, GPU/DSP `ms` (when hardware exists). Report **Before vs. After**. Size breaches: profile contributors (`cargo bloat`, `nm --size-sort`) before invasive rewrites.
+4. **`unsafe`, FFI & ABI:** `#![forbid(unsafe_code)]` on non-HAL modules; every HAL `unsafe` has a `// SAFETY:` proof; `size_of`/`offset_of` assertions hold; sanitizers/validation layers report **0 errors**.
+5. **Determinism:** Identical seed + inputs → identical state; plugin VMs enforce fuel/memory caps.
 
-1. **Hot-Path Allocation & Lock Audit:**
-   - Run allocation-counting benchmarks/tests across real-time callbacks (frame update, audio DSP, render graph, packet/driver hot loop) and confirm **`0` steady-state heap allocations** and zero blocking syscalls/locks.
-2. **Quantitative Footprint & Timing Budgets:**
-   - Measure release binary/flash size and peak RAM against defined ceilings. When a release binary breaches its size budget, profile section/symbol contributors (e.g., `cargo bloat`, `nm --size-sort`, PE/ELF `.text`/`.rdata` breakdown) and evaluate size-optimization levers (`opt-level = "z"`, LTO, symbol stripping, cold-path dependency trimming) before invasive rewrites.
-   - Run CPU microbenchmarks (`µs`) and GPU/DSP timing benchmarks (`ms`, when hardware is available) and report **Before vs. After** deltas.
-3. **`unsafe`, FFI & ABI Layout Parity:**
-   - Verify safe-code enforcement (`#![forbid(unsafe_code)]`) holds on all non-HAL modules and every HAL `unsafe` block has a verified `// SAFETY:` invariant proof.
-   - Verify compile-time `size_of` / `offset_of` assertions across host↔shader/FFI/register boundaries and run sanitizers/Miri plus graphics/OS validation layers (**0 errors**).
-4. **Determinism & Sandboxing (where applicable):**
-   - Run deterministic replay/rollback checks (identical seed + inputs → identical state) and verify fuel/memory limits on embedded plugin/script VMs.
-5. **Verdict:** Report concrete measurements and issue **`PASS`** or **`BLOCKED`**.
+## Kill-List
+- Unmeasured budget claims, per-entity hot-path allocs, or Roofline-blind SIMD work.
+- Validation/sanitizer warnings treated as acceptable.
+
+## Verdict
+Report concrete measurements and issue **`PASS`** or **`BLOCKED`**.

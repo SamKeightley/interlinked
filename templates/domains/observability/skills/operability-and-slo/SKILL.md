@@ -1,34 +1,37 @@
 ---
 name: operability-and-slo
-description: Use before service launches or traffic shifts to gate OTel traces, metric cardinality, SLO burn alerts, graceful drain, and backups.
+description: Use before launches or traffic shifts to gate SLOs, error budgets, timeouts, bulkheads, and drain. Skip local-only scripts.
 ---
 
 # Operability & SLO Production-Readiness Gate
 
 ## Trigger & Scope
-Run before launching a new service/worker, changing critical traffic or persistence paths, or promoting a major release—closing the delivery loop with live telemetry feedback (Kalman-closed delivery).
+Run before launching a service/worker, changing critical traffic or persistence paths, or promoting a major release.
+
+**Skip when:** The change is a local-only script, library, or one-shot CLI with no long-running process, SLO, or production traffic.
 
 ## Deterministic Pre-Flight
-- Inventory entrypoints (HTTP/gRPC/queue/cron), downstream dependencies, emitted metrics/traces/logs, alert rules, feature kill-switches, and backup targets.
-- Check live/staging OTel collector pipeline, health/readiness endpoints, and termination grace period (`terminationGracePeriodSeconds` vs. app drain timeout).
+- Inventory entrypoints, downstream dependencies, metrics/traces/logs, alert rules, kill-switches, and backup targets.
+- Record declared SLOs, error-budget window, remaining budget, and every outbound timeout + pool/bulkhead limit.
+- Check health/readiness endpoints and `terminationGracePeriodSeconds` vs. app drain timeout.
 
 ## Protocol
-1. **OpenTelemetry Propagation & Scrubbing:** Verify `traceparent`/`baggage` context propagates intact across async tasks, queues, and outbound RPCs; confirm structured logs include `trace_id`/`span_id` and scrub secrets/PII at the logger boundary.
-2. **Metric Cardinality Audit:** Enumerate every counter/histogram/gauge and its label keys; cap cardinality strictly to bounded enums (service, route template, status class) and verify RED/USE coverage.
-3. **Multi-Burn-Rate SLOs:** Verify SLIs (availability, latency percentiles, freshness/correctness) back multi-window burn-rate alerts (e.g., fast 2% budget in 1h + slow 5% in 6h) tied to actionable runbooks rather than noisy threshold spam.
-4. **Degraded Safe-Modes & Kill-Switches:** Confirm non-critical features have runtime kill-switches, load-shedding/circuit-breaker ceilings exist, and the service degrades predictably when optional dependencies fail.
-5. **Graceful Shutdown & Restore Drills:** Verify `SIGTERM`/`SIGINT` immediately flips readiness to unhealthy, drains in-flight requests within a bounded timeout, flushes telemetry/pools, and that a recent backup restored cleanly to an isolated target.
+1. **OTel Propagation & Scrubbing:** `traceparent`/`baggage` survives async tasks, queues, and outbound RPCs; logs include `trace_id`/`span_id`; secrets/PII scrubbed at the logger.
+2. **Cardinality Audit:** Every metric label is a bounded enum; RED/USE coverage exists for each entrypoint and dependency.
+3. **SLO, Budget & Burn Alerts:** SLIs back an SLO and rolling window. Remaining budget = window allowance minus consumed errors. Multi-window burn alerts (e.g., fast 2% budget in 1h + slow 5% in 6h) page a runbook. If remaining budget `<= 0`, block risky feature promotion.
+4. **Timeouts & Bulkheads:** Each outbound dependency has a deadline `<` caller remaining budget, a dedicated pool/queue cap, and a fail-fast or shed path. One stalled dependency must not exhaust process threads/connections.
+5. **Safe-Modes, Drain & Restore:** Kill-switches exist; `SIGTERM` flips readiness, drains within timeout, flushes telemetry/pools; a recent backup restored cleanly inside RPO/RTO.
 
 ## Kill-List
-- Unbounded high-cardinality metric labels (`user_id`, `request_id`, `tx_hash`, raw URL paths, dynamic error strings).
-- Broken trace context across queues/workers, raw `println`/`console.log` spam, or PII/token leakage in logs/spans.
-- Services lacking runtime kill-switches, readiness/liveness separation, or bounded `SIGTERM` draining.
-- Unverified "write-only" backups with no recorded restore-and-verify drill within the RPO/RTO window.
+- Missing SLO/error-budget, unbounded waits, or a shared pool that lets one dependency sink the process.
+- High-cardinality labels, broken trace context, or PII/token leakage.
+- Write-only backups with no restore drill inside the RPO/RTO window.
 
 ## Oracle / Self-Disproof
-- **Drain & Fault-Injection Proof:** Send `SIGTERM` under active request load and assert zero dropped in-flight requests and clean exit before hard kill; trip a dependency fault or kill-switch and verify degraded safe-mode holds SLOs.
-- **Cardinality & Restore Proof:** Scrape `/metrics` under synthetic multi-user traffic and assert constant series count; execute a backup restore into a clean environment and verify checksum/row-count parity within RTO.
+- **Timeout/Bulkhead Proof:** Stall one dependency past its deadline; assert the caller fails/sheds within the deadline and sibling pools still serve traffic.
+- **Drain & Restore Proof:** `SIGTERM` under load drops zero in-flight requests; restore a backup to a clean target and verify checksum/row-count parity within RTO.
+- **Budget Gate:** Compute remaining error budget from the declared window; if `<= 0`, the release gate must refuse risky feature promotion.
 
 ## Hard Verdict
-- If telemetry propagation, bounded cardinality, multi-burn-rate SLOs, safe-mode degradation, graceful drain, and restore drill evidence all hold, issue **`PASS — Production Operability Verified`**.
-- Otherwise issue **`BLOCKED — Operability Gap`** listing each missing gate and required remediation.
+- **`PASS — Production Operability Verified`** when SLOs, budgets, timeouts/bulkheads, cardinality, drain, and restore evidence all hold.
+- Otherwise **`BLOCKED — Operability Gap`** listing each missing gate.

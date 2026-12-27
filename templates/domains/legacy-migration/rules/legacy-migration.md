@@ -1,14 +1,22 @@
 ---
-description: Safe migration standards for adopting strict quality, architecture, and risk-stratified Git history alignment on existing legacy codebases using CI ratchets, churn x complexity hotspots, and Strangler Fig slices.
+description: Safe legacy migration standards covering characterization-first overlap, Day-1 CI ratchets, churn x complexity hotspots, Strangler Fig slices, and risk-stratified Git history alignment.
 ---
 
 # Legacy Codebase & History Migration Standards
 
-- **Never "stop the world" for a big-bang rewrite:** Modernize incrementally alongside normal delivery using **Quality Ratchets + Hotspot Triage + Strangler Fig** vertical slices.
-- **Freeze the bleeding with diff-scoped enforcement & CI ratchets:** Baseline existing lint, complexity, clone (`jscpd`), dead-code, and vulnerability counts on Day 1. Enforce full modern standards strictly on **every new file and touched line**, and fail CI if *any* repo-wide metric worsens.
-- **Target Churn × Complexity hotspots only:** Leave ugly, stable legacy files untouched unless needed. Use `git log` change frequency × complexity/bug rate to prioritize the top 5–10% **High-Churn + High-Complexity** files causing the bulk of defects.
-- **Quarantine legacy patterns explicitly:** List superseded directories/patterns under **Legacy Quarantine** in `AGENTS.md` so agents never imitate them, and delete quarantine entries as each slice is retired.
-- **Choose Git history alignment by repo risk (never guess—present options & pros/cons):**
-  - *Solo / private / pre-public repo (no external forks or active collaborators):* Offer a **Controlled History Rewrite** (`git bundle` backup → `git filter-repo` to strip AI trailers / clean messages, or a clean launch squash → re-verify tests & re-sign → `--force-with-lease`) so commit history conforms from commit #1.
-  - *Active team / public / pinned repo:* Draw a **Clean Forward Epoch**—tag `archive/pre-standards`, isolate any one-time mass formatting/codemod pass into one commit logged in **`.git-blame-ignore-revs`**, and enforce Conventional Commits + atomic PRs strictly forward via CI.
-  - *Leaked secrets (any repo):* Rotate/revoke credentials first, backup bundle, then purge via `git filter-repo`.
+- **Skip:** Greenfield repos with no legacy behavior to pin, and docs-only edits that do not touch legacy slices. Characterization is mandatory before editing untested legacy production code.
+- **Characterization first (Feathers):** Before changing untested or undocumented legacy behavior, pin *observed* current outputs with characterization tests. Lock those assertions. Never weaken them to force a slice green.
+- **Safe overlap:** Run old and new paths together (shadow, dual-write, or compare-at-seam) until characterization plus overlap comparison agree. Cut over only after the overlap window is clean. Never "stop the world" for a big-bang rewrite.
+- **Never halt delivery:** Modernize via **Quality Ratchets + Hotspot Triage + Strangler Fig** slices alongside normal work.
+- **Diff-scoped enforcement:** Baseline lint, complexity, clones, dead code, and CVEs on Day 1. Enforce modern standards on every new file and touched line; fail CI if any repo-wide metric worsens.
+- **Churn × Complexity hotspots only:** Leave ugly stable files alone. Prioritize the top 5–10% high-churn + high-complexity files.
+- **Quarantine legacy patterns** in `AGENTS.md`; delete entries as slices retire.
+- **Git history alignment (present options; never guess):**
+  - Solo/private/pre-public: Controlled History Rewrite after `git bundle` backup, re-verify, then `--force-with-lease` only with approval.
+  - Active team/public/pinned: Clean Forward Epoch — tag `archive/pre-standards`, isolate mass formatting in one `.git-blame-ignore-revs` commit, enforce Conventional Commits forward.
+  - Leaked secrets: rotate/revoke first, backup, then `git filter-repo`.
+
+## Kill-List
+- Editing untested legacy production code before characterization tests exist and pass.
+- Cutting over a slice with no overlap comparison against the old path.
+- Big-bang rewrites or metric regressions on untouched files.
