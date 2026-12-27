@@ -16,7 +16,7 @@ Execute non-trivial changes reliably on both small and large codebases without o
    - Surface ambiguous requirements or risky trade-offs *before* editing.
 2. **Draft a compact plan & partition worker shards:**
    - Outline 3–6 ordered steps, target files, blast radius, and exact verification commands (single → affected → full).
-   - **Default-On Multi-Agent Sharding (`agent-orchestration`):** When `multiAgentDefault` is enabled (the default) and the task spans `>= 2` independent modules/files, run `python .agents/interlinked.py orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition co-change-safe disjoint worker leases and freeze Wave 0 shared contracts first.
+   - **Optional Multi-Agent Sharding (`agent-orchestration`):** When `multiAgentDefault` is enabled and the task spans `>= 2` independent modules/files, run `python .agents/interlinked.py orchestrate plan --target . --goal "<goal>" --files <csv> --write-tasks` to partition co-change-safe disjoint worker leases and freeze Wave 0 shared contracts first. Otherwise stay single-agent.
    - **Subtractive-LOC & Complexity Delta:** Identify dead code, obsolete flags, or redundant wrappers that can be deleted in the same change, and verify planned edits do not inflate cognitive complexity without justification.
    - For Tier 3 changes (schema, public API, auth, infra, new dependencies), obtain a single upfront approval on the plan before editing—once approved, every planned action inside that scope is pre-authorized.
    - If refactoring legacy or under-tested code, invoke `safe-refactor` to add characterization tests *before* editing production code.

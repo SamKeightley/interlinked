@@ -31,8 +31,8 @@
 | Tier | Scope | Required Rigor |
 | :--- | :--- | :--- |
 | **Tier 1** | Localized fix / 1–2 files | Edit directly, run single test + lint, atomic commit, report concisely. No ceremony. |
-| **Tier 2** | Multi-file feature or refactor | **Multi-Agent Default (`agent-orchestration`):** Conductor freezes contracts (`orchestrate plan`) → parallel disjoint-lease Workers → `orchestrate verify` + Fresh-Context Two-Stage Verifier, affected suite, `sync-docs` if public surface changed, Draft PR *(phase-isolated sequential fallback if single-agent runtime)*. |
-| **Tier 3** | Schema, auth, infra, architecture | Explicit approval upfront + **Mandatory Multi-Agent Pipeline:** `spec-feature`/`threat-model` + Wave 0 contracts → parallel isolated Workers (or Clean-Room Specifier/Builder) → `orchestrate verify` + Fresh-Context Two-Stage Verifier, full suite, `sync-docs`, Draft PR, log ADR (`record-decision`). |
+| **Tier 2** | Multi-file feature or refactor | Plan blast radius, implement, verify affected suite, `sync-docs` if the public surface changed. Use `agent-orchestration` only when shards are disjoint and the host has subagents. |
+| **Tier 3** | Schema, auth, infra, architecture | Explicit approval, `spec-feature`/`threat-model`, full suite, Draft PR, ADR (`record-decision`). Orchestrate only for disjoint shards. |
 
 ## Canonical Examples vs. Legacy Quarantine
 

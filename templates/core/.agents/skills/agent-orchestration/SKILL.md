@@ -5,12 +5,12 @@ description: Use on Tier 2/3 multi-file or parallel worktree tasks to run Conduc
 
 # Scale-Invariant Agentic Orchestration
 
-Apply the simplest deterministic workflow that fits the task—keep Tier 1 localized edits single-agent with zero spawn overhead, and default Tier 2 and Tier 3 tasks to structured multi-agent orchestration whenever the host supports subagents.
+Apply the simplest deterministic workflow that fits the task—keep Tier 1 localized edits single-agent with zero spawn overhead, and use structured multi-agent orchestration for Tier 2/3 only when `multiAgentDefault` is enabled, the host supports subagents, and the work splits into disjoint shards.
 
 ## Ground Rules: Workflows Before Autonomy
 
 - Prefer **predefined, verifiable workflows** (fixed stage gates + mechanical file leases + deterministic checks) over open-ended autonomy.
-- **Default-On for Tier 2/3 (`multiAgentDefault: true`):** Fan out across isolated subagents when available; degrade seamlessly to phase-isolated sequential passes on single-agent CLI runtimes.
+- **Opt-in for Tier 2/3 (`multiAgentDefault`):** Fan out across isolated subagents only when the lockfile enables it and shards are disjoint; otherwise use phase-isolated sequential passes.
 - **Dependent-Steps Anti-Pattern:** Keep strictly sequential, tightly dependent steps inside one thread rather than paying subagent spawn and handoff overhead; fan out only when shards can progress independently.
 - **No Silent Model Fallback & Invocation Gating:** When a verifier or worker role pins a specific model, fail explicitly if that model is unavailable—never silently downgrade to a weaker model. For high-stakes human-triggered skills, use optional YAML frontmatter flags `disable-model-invocation: true` and `user-invocable: true` so agents cannot self-trigger irreversible flows.
 - **Approve Once, Execute Continuously (Non-Blocking Clarification):** Once a plan or task DAG is defined/approved, drive **Wave 0 → Wave 1 Workers → Fan-In Gate → Wave 2 Two-Stage Verifier → Final Verification** end-to-end without pausing between phases, waves, or DAG nodes to ask permission. If a shard hits a reversible ambiguity, never stall the pipeline: run unblocked shards immediately, proceed with an isolated `[ASSUMPTION]` recommended default, and surface optional override choices non-blockingly in the summary. Pause a shard *only* for hard blockers (unplanned irreversible/destructive scope, missing secret/access, 2-hypothesis stop, or >2 failed Verifier cycles) while finishing all unblocked shards.
