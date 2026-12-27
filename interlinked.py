@@ -2848,7 +2848,7 @@ def _mcp_tools_spec() -> list[dict[str, Any]]:
         },
         {
             "name": "session_receipt",
-            "description": "Read tamper-evident interlinked Proof-of-Use telemetry (.agents/.receipt.json), installed hook layers, autonomy level, and compact verification footer.",
+            "description": "Read interlinked Proof-of-Use telemetry (.agents/.receipt.json), installed hook layers, autonomy level, and compact verification footer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3075,7 +3075,6 @@ def _mcp_handle_governance_tool(
             workers=int(arguments.get("workers", 3)),
             write_tasks=False,
         )
-        _record_receipt(tgt, "mcp:plan_orchestration", ok=bool(payload.get("ok")), detail=goal[:60], source="mcp")
         return _mcp_ok_result(json.dumps(payload, indent=2))
 
     if name == "autonomy_policy":
@@ -3085,7 +3084,6 @@ def _mcp_handle_governance_tool(
             payload = _evaluate_autonomy_command(tgt, cmd_str)
         else:
             payload = _evaluate_autonomy_show(tgt)
-        _record_receipt(tgt, "mcp:autonomy_policy", ok=True, detail=cmd_str[:60], source="mcp")
         return _mcp_ok_result(json.dumps(payload, indent=2))
 
     if name == "session_receipt":
