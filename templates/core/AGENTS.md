@@ -31,8 +31,8 @@
 | Tier | Scope | Required Rigor |
 | :--- | :--- | :--- |
 | **Tier 1** | Localized fix / 1–2 files | Edit directly, run single test + lint, atomic commit, report concisely. No ceremony. |
-| **Tier 2** | Multi-file feature or refactor | Plan blast radius, implement, verify affected suite, `sync-docs` if the public surface changed. Use `agent-orchestration` only when shards are disjoint and the host has subagents. |
-| **Tier 3** | Schema, auth, infra, architecture | Explicit approval, `spec-feature`/`threat-model`, full suite, Draft PR, ADR (`record-decision`). Orchestrate only for disjoint shards. |
+| **Tier 2** | Multi-file feature or refactor | Use `plan-and-verify`. `sync-docs` if the public surface changed. Orchestrate only when opted in and shards are disjoint. |
+| **Tier 3** | Schema, auth, infra, architecture | Explicit approval, `spec-feature`/`threat-model`, full suite, Draft PR, ADR (`record-decision`). Orchestrate only when opted in and shards are disjoint. |
 
 ## Canonical Examples vs. Legacy Quarantine
 

@@ -15,23 +15,24 @@
 
 | Skill | When to Use |
 | :--- | :--- |
-| [`orient-codebase`](./skills/orient-codebase/SKILL.md) | Cold-start orientation (LSP/dep-graph first), `.agents/handoff.md`, & Tombstone ledger scan. |
-| [`spec-feature`](./skills/spec-feature/SKILL.md) | Lean 1-page Given/When/Then spec & Walking-Skeleton vertical slice before ambiguous/Tier 3 builds. |
-| [`threat-model`](./skills/threat-model/SKILL.md) | Shift-left STRIDE/LINDDUN & attack-tree modeling across trust boundaries, authz, keys, & Lethal Trifecta. |
+| [`orient-codebase`](./skills/orient-codebase/SKILL.md) | Short cold-start orientation: handoff, lockfile posture, INDEX as catalog, then the active slice. |
+| [`spec-feature`](./skills/spec-feature/SKILL.md) | Lean 1-page Given/When/Then spec and non-goals before ambiguous or Tier 3 builds. |
+| [`threat-model`](./skills/threat-model/SKILL.md) | Shift-left STRIDE/LINDDUN and attack-tree modeling across trust boundaries, authz, keys, and Lethal Trifecta. |
+| [`plan-and-verify`](./skills/plan-and-verify/SKILL.md) | Tier 2/3 spine: blast radius, plan, implement, verify, and evidence. |
 | [`agent-orchestration`](./skills/agent-orchestration/SKILL.md) | Opt-in fan-out for disjoint shards: leases, workers, and fan-in. |
 | [`review-change`](./skills/review-change/SKILL.md) | Diff or PR review for spec fit, risk, tests, and docs; no drive-by rewrites. |
-| [`plan-and-verify`](./skills/plan-and-verify/SKILL.md) | Tier 2/3 spine: blast radius, plan, implement, verify, and evidence. |
 | [`safe-refactor`](./skills/safe-refactor/SKILL.md) | Legacy/brownfield refactors: characterization tests, impact map, Strangler Fig slices. |
-| [`systematic-debug`](./skills/systematic-debug/SKILL.md) | 4-phase root-cause debugging for unclear bugs or failures surviving 2 hypotheses. |
-| [`convergent-audit`](./skills/convergent-audit/SKILL.md) | Bounded security & fault audit with deterministic gate, retraction pass, & sign-off. |
-| [`performance-audit`](./skills/performance-audit/SKILL.md) | Measure-first bottleneck, algorithmic, & data-oriented optimization. |
-| [`git-pr-workflow`](./skills/git-pr-workflow/SKILL.md) | Splitting diffs into atomic commits, PR slicing/stacking, & opening Draft PRs. |
-| [`sync-docs`](./skills/sync-docs/SKILL.md) | Same-PR code-to-docs parity, Diátaxis authoring, & doctest/link verification. |
-| [`compound-and-prune`](./skills/compound-and-prune/SKILL.md) | Capturing landmines, graduating rules to linters/fitness functions, & pruning bloat. |
-| [`garbage-collect`](./skills/garbage-collect/SKILL.md) | Periodic entropy sweeps & doc-gardening via `interlinked.py doctor`, retiring expired landmines, & small cleanup PRs. |
-| [`audit-context`](./skills/audit-context/SKILL.md) | Verifying commands, links, canonical examples, `INDEX.md`, & `<100`-line root budget. |
-| [`session-handoff`](./skills/session-handoff/SKILL.md) | Writing a compact gitignored `.agents/handoff.md` before context rot or tool switches. |
-| [`record-decision`](./skills/record-decision/SKILL.md) | Recording concise Architecture Decision Records (ADRs) in `docs/decisions/`. |
+| [`systematic-debug`](./skills/systematic-debug/SKILL.md) | Root-cause debugging for unclear bugs or failures surviving 2 hypotheses. |
+| [`convergent-audit`](./skills/convergent-audit/SKILL.md) | Bounded security and fault audit with deterministic gate, retraction pass, and sign-off. |
+| [`performance-audit`](./skills/performance-audit/SKILL.md) | Measure-first optimization: USE, open-loop latency, Roofline, then a focused change. |
+| [`git-pr-workflow`](./skills/git-pr-workflow/SKILL.md) | Atomic commits, small-batch PRs, stacking, and Draft PRs. |
+| [`sync-docs`](./skills/sync-docs/SKILL.md) | Same-PR code-to-docs parity, Diátaxis authoring, and doctest/link verification. |
+| [`compound-and-prune`](./skills/compound-and-prune/SKILL.md) | After bugs or repeated mistakes: tag escapes and graduate rules to fitness checks. |
+| [`garbage-collect`](./skills/garbage-collect/SKILL.md) | Periodic entropy sweeps via `interlinked doctor`, retiring expired landmines and dead links. |
+| [`audit-context`](./skills/audit-context/SKILL.md) | Drift, link, command, and token-budget audit of agent instructions. |
+| [`session-handoff`](./skills/session-handoff/SKILL.md) | Compact gitignored `.agents/handoff.md` before context rot or tool switches. |
+| [`record-decision`](./skills/record-decision/SKILL.md) | Concise ADRs in `docs/decisions/`, or tombstones for rolled-back experiments. |
+| [`maintain-catalog`](./skills/maintain-catalog/SKILL.md) | Mode B only: edit this boilerplate catalog, packs, skills, and manifest. |
 
 ## Installed Stack & Domain Packs
 
