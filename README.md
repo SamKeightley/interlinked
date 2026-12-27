@@ -4,26 +4,26 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-**`interlinked` (`v20.0.0`)** is a 3-Ring Hub-and-Spoke engineering harness powered by a **zero-dependency 7-crate Rust binary (`interlinked`)** that equips any repository with a thin 2-file layout (`AGENTS.md` + `.agents/interlinked.toml`), ~1–2 ms native hooks across 8 agent runtimes with 12 JIT 3-line micro-cards, deterministic `compile-gates`, an OS-level sandbox HAL, and native MCP + `distill`. For environments without a compiled binary, it also ships the legacy vendored, zero-dependency Python fallback (`.agents/interlinked.py`) with 30 CLI commands, an interactive terminal TUI, a localhost Visual Control Center, fail-closed `L0`–`L4` autonomy guards, and an 18-tool read-only MCP server.
+**`interlinked` (`v20.0.0`)** is a 3-Ring Hub-and-Spoke engineering harness. The Day-2 engine is a **zero-dependency 7-crate Rust binary on `PATH`**. Target repositories keep the hub and catalog (`AGENTS.md` + `.agents/` rules and skills) so agents can Read and auto-discover skills. Native hooks, 12 JIT 3-line micro-cards, deterministic `compile-gates`, an OS-level sandbox HAL, and MCP + `distill` run through that binary. When the binary is missing, the zero-dependency Python fallback (`interlinked.py`, 30 CLI commands, TUI, localhost UI, 18-tool MCP) remains available. Vendoring `.agents/interlinked.py` is optional (`--vendor-fallback`).
 
 ---
 
 ## v20 Native Rust Engine (`interlinked`)
 
-Install the single self-contained native binary from [GitHub Releases](https://github.com/SamKeightley/interlinked/releases) (Linux `x86_64`, Windows `x86_64`, macOS `arm64`) or build locally with Cargo (zero third-party crates):
+Build locally with Cargo (zero third-party crates). Tagged GitHub Releases are produced by `.github/workflows/release.yml` when a `v*` tag is pushed:
 
 ```bash
 cargo install --path crates/interlinked-cli   # Or download a prebuilt binary from GitHub Releases
-interlinked setup-global                      # Wire ~1-2 ms global hooks once across 8 agent runtimes
-interlinked init --compile-gates              # Write thin 2-file layout (AGENTS.md + .agents/interlinked.toml) + deterministic gates
+interlinked setup-global                      # Wire global hooks once across supported agent runtimes
+interlinked init --compile-gates              # Write AGENTS.md, .agents catalog, interlinked.toml, and deterministic gates
 interlinked sync                              # Keep compiled gates, shims, and receipts in sync on Day N
 ```
 
-- **Thin 2-File Repo Layout:** Keeps repositories clean with only root `AGENTS.md` (`< 100` lines) and fail-closed `.agents/interlinked.toml`, compiling rules and packs into the binary at build time.
-- **~1–2 ms 8-Runtime Hooks & 12 JIT Micro-Cards:** Dispatches `PreToolUse`, `PostToolUse`, `SessionStart`, and `Stop` hooks in ~1–2 ms while injecting only the matching 3-line JIT micro-card for the file or command in flight.
-- **OS-Level Sandbox HAL (`interlinked-sandbox`):** Quarantined OS FFI containment using Windows Job Objects, macOS Seatbelt, and Linux `NO_NEW_PRIVS` + Landlock with secret environment scrubbing, deadlock-free pipe draining, and hard wall-clock timeouts.
-- **Native MCP + `distill`:** Serves read-only repo maps, task leases, verification, and `distill` context compression over stdio JSON-RPC 2.0 without spinning up Python.
-- **Zero-Install Python Fallback (`interlinked.py`):** When you cannot install a native binary (e.g., restricted environments or one-off repo bootstraps), `interlinked.py` remains fully supported with all 30 CLI commands, arrow-key TUI, and localhost `ui`.
+- **Hub + Catalog Repo Layout:** Root `AGENTS.md` stays `< 100` lines. Rules and skills live under `.agents/` so agents can Read and auto-discover them. Native policy lives in `.agents/interlinked.toml`.
+- **Native Hooks & 12 JIT Micro-Cards:** Dispatches `PreToolUse`, `PostToolUse`, `SessionStart`, and `Stop` hooks and injects the matching 3-line JIT micro-card for the file or command in flight. Wall-clock latency depends on process spawn; the native binary is the fast path.
+- **OS-Level Sandbox HAL (`interlinked-sandbox`):** Timeouts, pipe draining, and secret env scrubbing on all platforms. Windows uses Job Objects for process-tree kill. macOS Seatbelt can confine writes and, in `strict-no-net`, deny network. Linux uses `NO_NEW_PRIVS` + Landlock for filesystem rules; `strict-no-net` does not currently filter Linux or Windows network syscalls.
+- **Native MCP + `distill`:** Serves repo maps, verification, and `distill` telemetry over stdio JSON-RPC 2.0. MCP tool handlers do not write repository source; hook receipts remain a separate telemetry file.
+- **Python Fallback (`interlinked.py`):** When you cannot install a native binary, `interlinked.py` remains supported with all 30 CLI commands, arrow-key TUI, and localhost `ui`. Use `--vendor-fallback` only for airgap or stealth.
 
 ---
 
@@ -87,7 +87,7 @@ Install deterministic lifecycle hooks non-destructively across **9 runtimes** (`
 
 ### Per-Repo Autonomy (`L0`–`L4`), Hardened Guards & `.agents/.receipt.json` Telemetry
 
-Configure per-repo command-family policy in `.agents/autonomy.json` (`L0` `supervised`, `L1` `readonly-verify`, `L2` `standard`, `L3` `branch-autonomous`, `L4` `full-autonomous`) with **fail-closed malformed-config denial**, **Unicode homograph/BiDi blocking even at `L4`**, **control-plane mutation protection** (`.git/hooks`, `.git/config`, shell RC/profile files at `L0`–`L3`), and inspect tamper-evident Proof-of-Use receipts in `.agents/.receipt.json`:
+Configure per-repo command-family policy in `.agents/autonomy.json` (`L0` `supervised`, `L1` `readonly-verify`, `L2` `standard`, `L3` `branch-autonomous`, `L4` `full-autonomous`) with **fail-closed malformed-config denial**, **Unicode homograph/BiDi blocking even at `L4`**, **control-plane mutation protection** (`.git/hooks`, `.git/config`, shell RC/profile files at `L0`–`L3`), and inspect Proof-of-Use telemetry receipts in `.agents/.receipt.json`:
 
 ```bash
 python .agents/interlinked.py install-hooks --target . --agent all       # Install all 9 runtime hooks (or --agent agents / CSV / --uninstall)

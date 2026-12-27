@@ -1,6 +1,6 @@
 # 01. Context Engineering & Hub-and-Spoke Architecture
 
-> Why bloated instruction files hurt coding agents, how empirical research shapes every file in this kit, and how `.agents/INDEX.md` keeps root context permanently frozen at **52 lines**.
+> Why bloated instruction files hurt coding agents, how empirical research shapes every file in this kit, and how a lean root `AGENTS.md` plus `.agents/INDEX.md` keeps always-on context small.
 
 ← [Wiki Home](./Home.md) · Next: [02. Dual-Sympathy Code & Architecture →](./02-dual-sympathy-and-software-architecture.md)
 

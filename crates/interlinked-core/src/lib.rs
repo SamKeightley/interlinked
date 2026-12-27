@@ -1,7 +1,7 @@
 //! Core zero-dependency primitives for `interlinked` v20.
 //!
 //! Provides strict depth-bounded JSON, fail-closed `.agents/interlinked.toml`
-//! configuration, compiled-in + global live-synced pack registry, tamper-evident
+//! configuration, compiled-in + global live-synced pack registry,
 //! `.agents/.receipt.json` telemetry, and confined filesystem utilities.
 
 pub mod config;
