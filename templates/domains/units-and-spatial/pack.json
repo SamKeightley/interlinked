@@ -6,9 +6,14 @@
     {
       "source": "templates/domains/units-and-spatial/rules/units-and-spatial.md",
       "target": ".agents/rules/units-and-spatial.md"
+    },
+    {
+      "source": "templates/domains/units-and-spatial/skills/spatial-audit/SKILL.md",
+      "target": ".agents/skills/spatial-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`units-and-spatial.md`](./rules/units-and-spatial.md) — Dimensional unit newtypes, explicit coordinate frames/handedness, GIS SRID/geodesic math, & geometric tolerances."
+    "- Rule: [`units-and-spatial.md`](./rules/units-and-spatial.md) — Dimensional unit newtypes, explicit coordinate frames/handedness, GIS SRID/geodesic math, & geometric tolerances.",
+    "- Skill: [`spatial-audit`](./skills/spatial-audit/SKILL.md) — Audit unit newtypes, typed frame transforms, SRID/geodesic math, and geometric tolerances."
   ]
 }

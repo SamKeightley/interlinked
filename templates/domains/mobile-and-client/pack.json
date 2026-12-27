@@ -1,14 +1,19 @@
 {
   "id": "mobile-and-client",
   "name": "Mobile & Rich Client Engineering",
-  "description": "Standards for iOS, Android, and rich client applications covering OS process-death state restoration, offline-first persistence and conflict resolution, battery/network/frame budgets, OS keystore security, and multi-year client API compatibility.",
+  "description": "Standards for iOS, Android, desktop, and rich client applications covering process lifetime and state restoration, offline-first persistence and conflict resolution, battery/network/frame budgets, credential-store security, and multi-year client updates.",
   "files": [
     {
       "source": "templates/domains/mobile-and-client/rules/mobile-and-client.md",
       "target": ".agents/rules/mobile-and-client.md"
+    },
+    {
+      "source": "templates/domains/mobile-and-client/skills/client-implement/SKILL.md",
+      "target": ".agents/skills/client-implement/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`mobile-and-client.md`](./rules/mobile-and-client.md) — OS process-death restoration, offline-first sync, battery/60–120Hz frame budgets, OS keystore, & old-client compat."
+    "- Rule: [`mobile-and-client.md`](./rules/mobile-and-client.md) — Process lifetime restoration, offline-first sync, battery/60–120Hz frame budgets, credential stores, & client updates.",
+    "- Skill: [`client-implement`](./skills/client-implement/SKILL.md) — Implement process-death restore, offline outbox replay, frame budgets, and client update recovery."
   ]
 }

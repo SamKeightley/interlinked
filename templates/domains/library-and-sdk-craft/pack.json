@@ -6,9 +6,14 @@
     {
       "source": "templates/domains/library-and-sdk-craft/rules/library-and-sdk-craft.md",
       "target": ".agents/rules/library-and-sdk-craft.md"
+    },
+    {
+      "source": "templates/domains/library-and-sdk-craft/skills/sdk-compat/SKILL.md",
+      "target": ".agents/skills/sdk-compat/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`library-and-sdk-craft.md`](./rules/library-and-sdk-craft.md) — Public-surface minimalism, SemVer/additive features, MSRV matrix, C-ABI/SONAME stability, SPDX, & doctests."
+    "- Rule: [`library-and-sdk-craft.md`](./rules/library-and-sdk-craft.md) — Public-surface minimalism, SemVer/additive features, MSRV matrix, C-ABI/SONAME stability, SPDX, & doctests.",
+    "- Skill: [`sdk-compat`](./skills/sdk-compat/SKILL.md) — Audit Hyrum's Law observables, SemVer class, and out-of-workspace consumer-smoke."
   ]
 }

@@ -6,9 +6,14 @@
     {
       "source": "templates/domains/concurrency-and-resilience/rules/concurrency-and-resilience.md",
       "target": ".agents/rules/concurrency-and-resilience.md"
+    },
+    {
+      "source": "templates/domains/concurrency-and-resilience/skills/concurrency-audit/SKILL.md",
+      "target": ".agents/skills/concurrency-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`concurrency-and-resilience.md`](./rules/concurrency-and-resilience.md) — Lock ordering, bounded queues/backpressure, crash-safe atomic persistence, & concurrency testing."
+    "- Rule: [`concurrency-and-resilience.md`](./rules/concurrency-and-resilience.md) — Lock ordering, bounded queues/backpressure, crash-safe atomic persistence, & concurrency testing.",
+    "- Skill: [`concurrency-audit`](./skills/concurrency-audit/SKILL.md) — Audit timeouts, bulkheads, isolation anomalies, partition recovery, and idempotent consumers."
   ]
 }

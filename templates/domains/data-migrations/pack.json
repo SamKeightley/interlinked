@@ -6,9 +6,14 @@
     {
       "source": "templates/domains/data-migrations/rules/data-migrations.md",
       "target": ".agents/rules/data-migrations.md"
+    },
+    {
+      "source": "templates/domains/data-migrations/skills/migration-plan/SKILL.md",
+      "target": ".agents/skills/migration-plan/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`data-migrations.md`](./rules/data-migrations.md) — Expand-and-Contract zero-downtime migrations, additive contracts, & rollback safety."
+    "- Rule: [`data-migrations.md`](./rules/data-migrations.md) — Expand-and-Contract zero-downtime migrations, additive contracts, & rollback safety.",
+    "- Skill: [`migration-plan`](./skills/migration-plan/SKILL.md) — Plan idempotent expand/contract deploys, lock-safe DDL, and snapshot verification."
   ]
 }

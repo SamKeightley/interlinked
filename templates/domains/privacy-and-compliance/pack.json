@@ -6,9 +6,14 @@
     {
       "source": "templates/domains/privacy-and-compliance/rules/privacy-and-compliance.md",
       "target": ".agents/rules/privacy-and-compliance.md"
+    },
+    {
+      "source": "templates/domains/privacy-and-compliance/skills/privacy-audit/SKILL.md",
+      "target": ".agents/skills/privacy-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`privacy-and-compliance.md`](./rules/privacy-and-compliance.md) — PII classification/TTLs, GDPR/CCPA crypto-shredding, double-entry ledger conservation, & tamper-evident audit trails."
+    "- Rule: [`privacy-and-compliance.md`](./rules/privacy-and-compliance.md) — PII classification/TTLs, GDPR/CCPA crypto-shredding, double-entry ledger conservation, & tamper-evident audit trails.",
+    "- Skill: [`privacy-audit`](./skills/privacy-audit/SKILL.md) — Audit PII minimization, subject erasure/crypto-shredding, ledger conservation, and tamper-evident trails."
   ]
 }

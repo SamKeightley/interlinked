@@ -6,9 +6,14 @@
     {
       "source": "templates/domains/embedded-and-bare-metal/rules/embedded-and-bare-metal.md",
       "target": ".agents/rules/embedded-and-bare-metal.md"
+    },
+    {
+      "source": "templates/domains/embedded-and-bare-metal/skills/firmware-audit/SKILL.md",
+      "target": ".agents/skills/firmware-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`embedded-and-bare-metal.md`](./rules/embedded-and-bare-metal.md) — ISR safety, volatile MMIO barriers, static WCET/stack/MPU bounds, watchdog/brownout, & flash CRC/wear-leveling."
+    "- Rule: [`embedded-and-bare-metal.md`](./rules/embedded-and-bare-metal.md) — ISR safety, volatile MMIO barriers, static WCET/stack/MPU bounds, watchdog/brownout, & flash CRC/wear-leveling.",
+    "- Skill: [`firmware-audit`](./skills/firmware-audit/SKILL.md) — Audit ISR handoff, volatile MMIO/DMA barriers, WCET/stack bounds, watchdog recovery, and flash CRC."
   ]
 }

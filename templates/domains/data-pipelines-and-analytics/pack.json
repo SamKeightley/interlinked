@@ -12,9 +12,14 @@
     {
       "source": "templates/domains/data-pipelines-and-analytics/rules/data-pipelines-and-analytics.md",
       "target": ".agents/rules/data-pipelines-and-analytics.md"
+    },
+    {
+      "source": "templates/domains/data-pipelines-and-analytics/skills/pipeline-audit/SKILL.md",
+      "target": ".agents/skills/pipeline-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`data-pipelines-and-analytics.md`](./rules/data-pipelines-and-analytics.md) — Idempotent partition ETL/ELT, event-time watermarks, Write-Audit-Publish gates, schema contracts, & scan bounds."
+    "- Rule: [`data-pipelines-and-analytics.md`](./rules/data-pipelines-and-analytics.md) — Idempotent partition ETL/ELT, event-time watermarks, Write-Audit-Publish gates, schema contracts, & scan bounds.",
+    "- Skill: [`pipeline-audit`](./skills/pipeline-audit/SKILL.md) — Audit idempotent consumers, partition replay, late-data policy, and Write-Audit-Publish gates."
   ]
 }
