@@ -1,0 +1,32 @@
+{
+  "id": "game-engineering",
+  "name": "Game Loop, Simulation & Runtime Engineering",
+  "description": "Game-loop engineering standards: fixed timestep simulation, variable presentation, object pools, spatial partitions, deterministic replay, cooked assets, and sampled input.",
+  "globs": [
+    "**/*.gd",
+    "**/*.tscn",
+    "**/*.unity",
+    "**/*.prefab",
+    "**/*.uproject",
+    "**/game/**",
+    "**/sim/**"
+  ],
+  "files": [
+    {
+      "source": "templates/domains/game-engineering/rules/game-engineering.md",
+      "target": ".agents/rules/game-engineering.md"
+    },
+    {
+      "source": "templates/domains/game-engineering/skills/game-loop/SKILL.md",
+      "target": ".agents/skills/game-loop/SKILL.md"
+    },
+    {
+      "source": "templates/domains/game-engineering/skills/game-loop/references/loop-checklist.md",
+      "target": ".agents/skills/game-loop/references/loop-checklist.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`game-engineering.md`](./rules/game-engineering.md) — Fixed timestep sim, variable present, pools, spatial queries, deterministic replay, cooked assets, & sampled input.",
+    "- Skill: [`game-loop`](./skills/game-loop/SKILL.md) — Implement and verify a fixed-timestep game loop with pools, spatial queries, saves, and replays."
+  ]
+}

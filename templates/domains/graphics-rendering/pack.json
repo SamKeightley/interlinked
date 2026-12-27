@@ -1,0 +1,31 @@
+{
+  "id": "graphics-rendering",
+  "name": "Graphics, Frame Graphs & Rendering",
+  "description": "Renderer engineering standards: frame graphs, resource lifetimes, color management, culling and LOD, SoA batches, arithmetic intensity, and GPU capture evidence.",
+  "globs": [
+    "**/*render*",
+    "**/*frame*graph*",
+    "**/*.hlsl",
+    "**/*.glsl",
+    "**/*.wgsl",
+    "**/*.metal"
+  ],
+  "files": [
+    {
+      "source": "templates/domains/graphics-rendering/rules/graphics-rendering.md",
+      "target": ".agents/rules/graphics-rendering.md"
+    },
+    {
+      "source": "templates/domains/graphics-rendering/skills/frame-audit/SKILL.md",
+      "target": ".agents/skills/frame-audit/SKILL.md"
+    },
+    {
+      "source": "templates/domains/graphics-rendering/skills/frame-audit/references/frame-checklist.md",
+      "target": ".agents/skills/frame-audit/references/frame-checklist.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`graphics-rendering.md`](./rules/graphics-rendering.md) — Frame graphs, resource lifetimes, linear color, culling/LOD, SoA batches, roofline, & GPU capture.",
+    "- Skill: [`frame-audit`](./skills/frame-audit/SKILL.md) — Audit a captured frame for lifetimes, color, culling, SoA submit, and renderer budgets."
+  ]
+}
