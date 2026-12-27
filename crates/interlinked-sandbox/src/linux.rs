@@ -16,6 +16,13 @@ use std::ptr;
 use interlinked_core::config::SandboxMode;
 
 const PR_SET_NO_NEW_PRIVS: c_int = 38;
+const CLONE_NEWNET: c_int = 0x4000_0000;
+#[cfg(target_arch = "x86_64")]
+const SYS_UNSHARE: c_long = 272;
+#[cfg(target_arch = "aarch64")]
+const SYS_UNSHARE: c_long = 97;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+const SYS_UNSHARE: c_long = 272;
 
 // Unified Linux asm-generic Landlock syscall numbers (Linux >= 5.13).
 const SYS_LANDLOCK_CREATE_RULESET: c_long = 444;
@@ -208,6 +215,7 @@ pub(crate) fn configure_command(
         }
         SandboxMode::WorkspaceRw | SandboxMode::StrictNoNet => {
             let landlock_abi = landlock_abi_version();
+            let deny_net = matches!(mode, SandboxMode::StrictNoNet);
             let resolved_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
 
             let root_cstr = CString::new("/")
@@ -234,6 +242,13 @@ pub(crate) fn configure_command(
                     if rc != 0 {
                         return Err(io::Error::last_os_error());
                     }
+                    if deny_net {
+                        // SAFETY: `unshare(CLONE_NEWNET)` is async-signal-safe and takes only a flag argument.
+                        let net_rc = unsafe { syscall(SYS_UNSHARE, CLONE_NEWNET) };
+                        if net_rc != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
                     if let Some(abi) = landlock_abi {
                         apply_landlock_in_child(
                             abi,
@@ -247,10 +262,15 @@ pub(crate) fn configure_command(
                 });
             }
 
-            if landlock_abi.is_some() {
-                Ok("linux-landlock".to_string())
+            let fs_label = if landlock_abi.is_some() {
+                "linux-landlock"
             } else {
-                Ok("linux-no-new-privs".to_string())
+                "linux-no-new-privs"
+            };
+            if deny_net {
+                Ok(format!("{fs_label}+netns"))
+            } else {
+                Ok(fs_label.to_string())
             }
         }
     }
