@@ -91,6 +91,32 @@ pub fn run_doctor(repo_root: &Path) -> DoctorReport {
         );
     }
 
+    if repo_root.join("AGENTS.md").is_file() && !repo_root.join(".agents/INDEX.md").is_file() {
+        score = score.saturating_sub(15);
+        findings.push("Missing .agents/INDEX.md catalog.".to_string());
+    }
+    let skills_dir = repo_root.join(".agents/skills");
+    let has_skills = skills_dir.is_dir()
+        && std::fs::read_dir(&skills_dir)
+            .ok()
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .any(|e| e.path().join("SKILL.md").is_file())
+            })
+            .unwrap_or(false);
+    if repo_root.join(".agents/INDEX.md").is_file() && !has_skills {
+        score = score.saturating_sub(15);
+        findings.push("Catalog INDEX exists but no skills are installed.".to_string());
+    }
+    if let Ok(agents) = std::fs::read_to_string(repo_root.join("AGENTS.md"))
+        && (agents.contains("`interlinked verify`") || agents.contains("`interlinked doctor`"))
+        && agents.contains("Single test:")
+    {
+        score = score.saturating_sub(20);
+        findings.push("AGENTS.md uses harness commands as the project test suite.".to_string());
+    }
+
     let sandbox_backend = interlinked_sandbox::platform_capabilities().backend;
     let grade = grade_for_score(score);
     let ok = score >= 80 && verify.ok;
@@ -157,6 +183,13 @@ mod tests {
         RepoConfig::default().save(dir.path()).unwrap();
         fs::write(dir.path().join("AGENTS.md"), "# Clean Repo\n").unwrap();
         fs::write(dir.path().join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
+        fs::create_dir_all(dir.path().join(".agents/skills/orient-codebase")).unwrap();
+        fs::write(dir.path().join(".agents/INDEX.md"), "# Index\n").unwrap();
+        fs::write(
+            dir.path().join(".agents/skills/orient-codebase/SKILL.md"),
+            "---\nname: orient-codebase\ndescription: Orient.\n---\n",
+        )
+        .unwrap();
 
         let report = run_doctor(dir.path());
         assert!(report.ok);
@@ -182,6 +215,13 @@ mod tests {
         .unwrap();
         fs::write(dir.path().join("AGENTS.md"), "# Repo\n").unwrap();
         fs::write(dir.path().join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
+        fs::create_dir_all(dir.path().join(".agents/skills/orient-codebase")).unwrap();
+        fs::write(dir.path().join(".agents/INDEX.md"), "# Index\n").unwrap();
+        fs::write(
+            dir.path().join(".agents/skills/orient-codebase/SKILL.md"),
+            "---\nname: orient-codebase\ndescription: Orient.\n---\n",
+        )
+        .unwrap();
 
         let report = run_doctor(dir.path());
         assert!(!report.ok);
@@ -196,9 +236,9 @@ mod tests {
         fs::write(unconf.path().join("AGENTS.md"), "# Repo\n").unwrap();
         let rep = run_doctor(unconf.path());
         assert_eq!(rep.config_mode, "unconfigured");
-        assert_eq!(rep.score, 80); // -15 unconfigured, -5 missing .gitattributes
-        assert_eq!(rep.grade, "B");
-        assert!(rep.ok);
+        assert_eq!(rep.score, 65); // -15 unconfigured, -5 missing .gitattributes, -15 missing INDEX
+        assert_eq!(rep.grade, "D");
+        assert!(!rep.ok);
 
         let legacy = TempDir::new("legacy");
         fs::create_dir_all(legacy.path().join(".agents")).unwrap();
@@ -209,6 +249,15 @@ mod tests {
         .unwrap();
         fs::write(legacy.path().join("AGENTS.md"), "# Legacy\n").unwrap();
         fs::write(legacy.path().join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
+        fs::create_dir_all(legacy.path().join(".agents/skills/orient-codebase")).unwrap();
+        fs::write(legacy.path().join(".agents/INDEX.md"), "# Index\n").unwrap();
+        fs::write(
+            legacy
+                .path()
+                .join(".agents/skills/orient-codebase/SKILL.md"),
+            "---\nname: orient-codebase\ndescription: Orient.\n---\n",
+        )
+        .unwrap();
 
         let legacy_rep = run_doctor(legacy.path());
         assert_eq!(legacy_rep.config_mode, "legacy-json");

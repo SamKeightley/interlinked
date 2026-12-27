@@ -862,6 +862,13 @@ mod tests {
         .unwrap();
         fs::write(dir.path().join("AGENTS.md"), "# Demo\n").unwrap();
         fs::write(dir.path().join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
+        fs::create_dir_all(dir.path().join(".agents/skills/orient-codebase")).unwrap();
+        fs::write(dir.path().join(".agents/INDEX.md"), "# Index\n").unwrap();
+        fs::write(
+            dir.path().join(".agents/skills/orient-codebase/SKILL.md"),
+            "---\nname: orient-codebase\ndescription: Orient.\n---\n",
+        )
+        .unwrap();
         fs::create_dir_all(dir.path().join("src")).unwrap();
         fs::write(dir.path().join("src/core.rs"), "pub fn compute_hash() {}\n").unwrap();
         fs::write(
