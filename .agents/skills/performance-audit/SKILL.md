@@ -1,6 +1,6 @@
 ---
 name: performance-audit
-description: Use when auditing latency, throughput, memory, or hotspots to enforce isolated statistical, responsiveness, and counter baselines before optimizing.
+description: Use when auditing latency, throughput, memory, or hotspots against measured baselines. Skip for unmeasured micro-tuning.
 ---
 
 # Measure-First Performance Audit
@@ -10,6 +10,8 @@ Improve real efficiency using empirical baselines—never trade correctness, sec
 ## Ground Rules
 
 - **No Measurement, No Optimization:** Do not rewrite hot paths based on intuition alone unless fixing an unmistakable unbounded algorithmic or I/O defect (e.g., $O(n^2)$ on unbounded input, N+1 database queries, unbounded memory growth, or blocking I/O on an async executor).
+- **USE before tuning (Gregg):** For each resource in play (CPU, memory, disk, network, locks, queues), check utilization, saturation, and errors. Optimize the saturated or erroring resource first.
+- **Roofline before micro-tuning:** Estimate arithmetic intensity (useful ops per byte moved) and whether the hotspot is compute-bound or memory-bound. Prefer reducing bytes moved or raising useful work per byte over instruction-level tweaks on a bandwidth-bound kernel.
 - **Idiomatic & Data-Oriented Over Code-Golfing:** Shorter source code does not mean fewer CPU instructions. Prefer optimal algorithms, flat contiguous data structures, and clean idiomatic loops that optimizing compilers (`-O3`/LTO/LLVM/JIT) can inline and vectorize; inspect generated IR/assembly (`cargo-asm`, Compiler Explorer) only on profiled hotspots.
 - **Zero-Findings Permission:** If profiling and complexity inspection show no meaningful bottleneck against latency/memory targets, report **`0 actionable bottlenecks`** and stop.
 
@@ -23,7 +25,7 @@ Improve real efficiency using empirical baselines—never trade correctness, sec
 2. **Capture Statistical, Responsiveness & Hardware Counter Baselines First:**
    - Run interleaved A/B benchmarks with warmup cycles and statistical significance / confidence intervals (`criterion`, `hyperfine`, `benchstat`) rather than single noisy wall-clock timings.
    - **Responsiveness + Throughput Dual Benchmarking:** On interactive or event-loop systems, pair completion throughput with a competing foreground UI/event-loop signal measuring p95/p99/max poll latency and frame-budget overruns so throughput gains do not hide stalls.
-   - For p99/p99.9 latency, avoid **Coordinated Omission**: drive open-loop arrival schedules and record HDR Histograms rather than closed-loop request-wait loops.
+   - For p99/p99.9 latency, avoid **coordinated omission**: drive open-loop arrival schedules and record HDR Histograms. Closed-loop request-wait loops hide queueing delay under load.
    - **Foreground-Thread Hardware Counters & Zero-Variance Proxies:** In noisy runners and UI/worker loops, pair timings with deterministic proxies: `foreground-instructions`, `IPC = instructions/cycles` (falling IPC with flat instructions exposes cache-miss or branch-misprediction regressions), `foreground-allocations`, and `foreground context switches` (catches lock/channel waits that instruction counts miss), alongside Callgrind/Iai reads, DB/RPC round-trips, or SQL `EXPLAIN (ANALYZE, BUFFERS)` page reads.
 3. **Hunt High-Leverage Bottlenecks (In Priority Order):**
    - **Constant-Wave ($O(1)$) I/O & DB Round-Trip Budgets:** Enforce batched wave execution (1 read wave + 1 write wave with a small constant round-trip ceiling, e.g., `<= 20` DB/RPC round-trips regardless of item count `N`)—never query inside an item loop (N+1), keep slow external network calls strictly outside DB transactions, check missing indexes/caching/streaming, and avoid blocking calls inside async event loops.

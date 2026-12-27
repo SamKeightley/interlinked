@@ -1,11 +1,11 @@
 ---
 name: git-pr-workflow
-description: Use when committing changes, splitting atomic Conventional Commits, stacking PRs, or opening a Draft PR on GitHub via gh CLI.
+description: Use when committing, stacking PRs, or opening a Draft PR. Skip when only reviewing a received diff.
 ---
 
 # Git & Pull Request Workflow
 
-Produce clean, bisectable commit histories and fast-to-review Draft PRs that maximize reviewer clarity.
+Produce clean, bisectable commit histories and fast-to-review Draft PRs. DORA: small batch size lowers change-fail risk and speeds recovery; keep atomic commits and slice mixed diffs.
 
 ## Steps
 

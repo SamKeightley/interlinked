@@ -5,6 +5,9 @@ description: Core software design standards covering Ousterhout deep modules, Fu
 # Engineering Standards
 
 - **Prefer deep modules over shallow wrappers (Ousterhout):** Hide substantial complexity behind simple, narrow interfaces and pull edge-case handling *downward* inside modules. Avoid splitting cohesive logic into fragmented pass-through wrappers.
+- **End-to-end checks (Saltzer):** Place correctness and security checks at the endpoints that consume or persist the result. Intermediate layers may cache or hint; they do not replace the end-to-end check.
+- **Simple internals, optional hints (Lampson):** Keep the core path simple enough to reason about. Performance hints may skip work, but the system must stay correct if a hint is missing or wrong.
+- **Essence vs accident (Out of the Tar Pit / Simple Made Easy):** Separate essential domain complexity from accidental complexity (incidental state, control, and names). Avoid complecting independent concerns into one module, flag, or data structure.
 - **Functional Core, Imperative Shell:** Keep pure business rules, calculations, and state transitions side-effect-free and deterministic (trivially testable without mocks); isolate I/O, DB, HTTP, and UI in thin outer adapters.
 - **Single audited external-write gate:** Route outbound external mutations (third-party APIs, Git hosts, payment/email providers) through one dedicated, audited adapter module enforced via `.agents/fitness.json` `importRules`, keeping domain and worker modules side-effect-free.
 - **Knowledge-DRY vs. Rule of Three (AHA):** Enforce **strict single-source-of-truth DRY** for business rules, schemas, constants, and security checks. For coincidental code similarity, wait for **3 concrete instances** before abstracting—never merge unrelated paths into a flag-heavy generic helper.
