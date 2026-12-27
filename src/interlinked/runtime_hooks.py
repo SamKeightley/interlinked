@@ -389,9 +389,22 @@ def _dispatch_runtime_hook(target: Path, runtime: str, event_name: str, stdin_te
 
     if ev == "pre-tool":
         kind, cmd, fp, tname = _extract_tool_action(rt, payload)
+        res: dict[str, Any]
         if kind == "other":
-            return 0, {}, ""
-        res = _evaluate_hook_pre_tool(target, rt, kind=kind, command=cmd, file_path=fp, tool_name=tname)
+            auto = _load_autonomy_config(target)
+            lvl = int(auto.get("level", 2))
+            tlow = (tname or "").lower()
+            mutating = any(tok in tlow for tok in ("write", "edit", "delete", "remove", "apply", "patch", "create", "move"))
+            if mutating and lvl <= 2:
+                res = {
+                    "decision": "ask",
+                    "reason": f"[interlinked:autonomy L{lvl}] Unmapped mutating tool '{tname}' requires approval.",
+                    "permissionOverrides": [],
+                }
+            else:
+                return 0, {}, ""
+        else:
+            res = _evaluate_hook_pre_tool(target, rt, kind=kind, command=cmd, file_path=fp, tool_name=tname)
         dec = res["decision"]
         reason = res["reason"]
 
