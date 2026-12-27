@@ -1,11 +1,13 @@
-//! Thin 2-file repository bootstrap (`interlinked init`, < 5 KB total).
+//! Repository bootstrap (`interlinked init`): hub + catalog contract, native policy TOML.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
 use interlinked_core::CoreError;
 use interlinked_core::config::{AutonomyLevel, RepoConfig, SandboxMode};
 use interlinked_core::json::JsonValue;
+use interlinked_core::registry::Registry;
 use interlinked_core::util::atomic_write_lf;
 use interlinked_gates::{GateWriteStatus, GeneratedGate, compile_gates};
 
@@ -177,6 +179,8 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         }
     };
 
+    install_catalog(repo_root, &cfg, opts.force)?;
+
     let gates = if opts.compile_gates {
         compile_gates(repo_root, &cfg, false, opts.force)?
     } else {
@@ -191,76 +195,204 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
     })
 }
 
-fn infer_commands(packs: &[String]) -> (&'static str, &'static str, &'static str) {
+const TBD_CMD: &str = "TBD — populate after first module/test is added";
+
+fn infer_commands(packs: &[String]) -> (&'static str, &'static str, &'static str, &'static str) {
     let primary = packs.first().map(String::as_str).unwrap_or("");
     match primary {
         "rust" => (
+            "cargo fetch",
             "cargo test -- <test_name>",
             "cargo test --workspace",
             "cargo clippy --workspace --all-targets -- -D warnings",
         ),
-        "python" => ("pytest -q <path/to/test_file.py>", "pytest", "ruff check ."),
-        "typescript-node" => ("npm test -- <test_file>", "npm test", "npm run lint"),
+        "python" => (
+            "python -m pip install -e .",
+            "pytest -q <path/to/test_file.py>",
+            "pytest",
+            "ruff check .",
+        ),
+        "typescript-node" => (
+            "npm ci",
+            "npm test -- <test_file>",
+            "npm test",
+            "npm run lint",
+        ),
         "go" => (
+            "go mod download",
             "go test -run <TestName> ./...",
             "go test ./...",
             "go vet ./...",
         ),
         "c-cpp" => (
+            "cmake -S . -B build",
             "ctest --test-dir build -R <test_name>",
             "ctest --test-dir build --output-on-failure",
             "cmake --build build",
         ),
-        _ => (
-            "interlinked verify",
-            "interlinked doctor",
-            "interlinked verify",
-        ),
+        _ => (TBD_CMD, TBD_CMD, TBD_CMD, TBD_CMD),
     }
 }
 
 fn render_agents_md(project_name: &str, cfg: &RepoConfig) -> String {
-    let (single_test, full_test, lint_cmd) = infer_commands(&cfg.packs);
-    let packs_line = if cfg.packs.is_empty() {
-        "general".to_string()
+    let registry = Registry::open_default();
+    let template = registry
+        .get_file("templates/core/AGENTS.md")
+        .unwrap_or_else(|| "# {{PROJECT_NAME}}\n\n> {{PROJECT_SUMMARY}}\n".to_string());
+    let (install, single_test, full_test, lint_cmd) = infer_commands(&cfg.packs);
+    let stack = if cfg.packs.is_empty() {
+        "General / Polyglot".to_string()
     } else {
         cfg.packs.join(", ")
     };
-    let domains_line = if cfg.domains.is_empty() {
-        "none".to_string()
+    let landmines = if cfg.packs.is_empty() {
+        "- Project test/lint commands are TBD; populate `AGENTS.md` Commands after the first module lands."
     } else {
-        cfg.domains.join(", ")
+        "- None recorded yet."
     };
+    let replacements = [
+        ("{{PROJECT_NAME}}", project_name.to_string()),
+        (
+            "{{PROJECT_SUMMARY}}",
+            "Repository governed by interlinked engineering baseline.".to_string(),
+        ),
+        ("{{TECH_STACK}}", stack),
+        ("{{CMD_INSTALL}}", install.to_string()),
+        ("{{CMD_DEV}}", TBD_CMD.to_string()),
+        ("{{CMD_TEST_SINGLE}}", single_test.to_string()),
+        ("{{CMD_TEST_AFFECTED}}", full_test.to_string()),
+        ("{{CMD_TEST}}", full_test.to_string()),
+        ("{{CMD_LINT}}", lint_cmd.to_string()),
+        ("{{CMD_TYPECHECK}}", TBD_CMD.to_string()),
+        ("{{CMD_BUILD}}", TBD_CMD.to_string()),
+        (
+            "{{CANONICAL_EXAMPLE_ROWS}}",
+            "| Core Module | `src/` (populate as first module lands) |".to_string(),
+        ),
+        (
+            "{{LEGACY_QUARANTINE}}",
+            "None (greenfield / no quarantined legacy directories).".to_string(),
+        ),
+        ("{{KNOWN_LANDMINES}}", landmines.to_string()),
+    ];
+    let mut out = template;
+    for (token, value) in replacements {
+        out = out.replace(token, &value);
+    }
+    out
+}
 
-    format!(
-        "\
-# AGENTS.md ({project_name})
+fn copy_registry_file(
+    registry: &Registry,
+    repo_root: &Path,
+    source: &str,
+    target_rel: &str,
+    force: bool,
+) -> Result<(), CoreError> {
+    let dest = repo_root.join(target_rel);
+    if dest.is_file() && !force {
+        return Ok(());
+    }
+    let Some(content) = registry.get_file(source) else {
+        return Err(CoreError::NotFound(source.to_string()));
+    };
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    atomic_write_lf(&dest, &content)?;
+    Ok(())
+}
 
-Repository harness managed by `interlinked` v{version}.
-Configuration lives in [.agents/interlinked.toml](./.agents/interlinked.toml).
+fn install_catalog(repo_root: &Path, cfg: &RepoConfig, force: bool) -> Result<(), CoreError> {
+    let registry = Registry::open_default();
+    let manifest = registry.manifest_json()?;
+    if let Some(core) = manifest.get("core").and_then(JsonValue::as_array) {
+        for item in core {
+            let source = item.get("source").and_then(JsonValue::as_str).unwrap_or("");
+            let target = item.get("target").and_then(JsonValue::as_str).unwrap_or("");
+            if source.is_empty() || target.is_empty() || target == "AGENTS.md" {
+                continue;
+            }
+            copy_registry_file(&registry, repo_root, source, target, force)?;
+        }
+    }
 
-## Project Snapshot
-- **Stack packs:** {packs_line}
-- **Domain packs:** {domains_line}
-- **Autonomy:** L{level} (`{profile}`) | **Sandbox:** `{sandbox}`
+    let mut index_extra = String::new();
+    for (section, ids) in [("packs", &cfg.packs), ("domains", &cfg.domains)] {
+        let Some(entries) = manifest.get(section).and_then(JsonValue::as_array) else {
+            continue;
+        };
+        for id in ids {
+            let Some(entry) = entries
+                .iter()
+                .find(|e| e.get("id").and_then(JsonValue::as_str) == Some(id.as_str()))
+            else {
+                continue;
+            };
+            let Some(pack_manifest) = entry.get("manifest").and_then(JsonValue::as_str) else {
+                continue;
+            };
+            let Some(pack_raw) = registry.get_file(pack_manifest) else {
+                continue;
+            };
+            let pack = interlinked_core::json::parse_json(&pack_raw)?;
+            if let Some(files) = pack.get("files").and_then(JsonValue::as_array) {
+                for file in files {
+                    let source = file.get("source").and_then(JsonValue::as_str).unwrap_or("");
+                    let target = file.get("target").and_then(JsonValue::as_str).unwrap_or("");
+                    if source.is_empty() || target.is_empty() {
+                        continue;
+                    }
+                    let source_path = if registry.get_file(source).is_some() {
+                        source.to_string()
+                    } else {
+                        let parent = Path::new(pack_manifest)
+                            .parent()
+                            .map(|p| p.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_default();
+                        format!("{parent}/{source}")
+                    };
+                    copy_registry_file(&registry, repo_root, &source_path, target, force)?;
+                }
+            }
+            if let Some(lines) = pack.get("indexEntries").and_then(JsonValue::as_array) {
+                for line in lines {
+                    if let Some(text) = line.as_str() {
+                        index_extra.push_str(text);
+                        index_extra.push('\n');
+                    }
+                }
+            }
+        }
+    }
 
-## Verification Commands
-- **Single test:** `{single_test}`
-- **Full suite:** `{full_test}`
-- **Lint / check:** `{lint_cmd}`
-- **Harness check:** `interlinked doctor` and `interlinked verify`
+    if !index_extra.is_empty() {
+        let index_path = repo_root.join(".agents/INDEX.md");
+        if let Ok(mut index) = fs::read_to_string(&index_path)
+            && !index.contains(&index_extra)
+        {
+            if !index.ends_with('\n') {
+                index.push('\n');
+            }
+            index.push_str(&index_extra);
+            atomic_write_lf(&index_path, &index)?;
+        }
+    }
 
-## Working Agreements
-1. **Scale rigor to risk:** Make minimal, surgical edits for small fixes; write a concise plan before multi-file refactors.
-2. **Verify before reporting done:** Run the narrowest relevant test first, then the full suite and linter when code changes.
-3. **Respect autonomy & safety boundaries:** Never bypass hooks (`--no-verify`), never run destructive commands, and treat control-plane files (`.agents/`, `.git/hooks/`) as protected.
-4. **Stay lean:** Keep this `AGENTS.md` strictly under {max_lines} lines. Fetch detailed stack/domain rules on demand via `interlinked mcp` (`interlinked_get_rule`).
-5. **Track complex work:** Use `interlinked map`, `interlinked impact`, and `interlinked tasks` for multi-file discovery and coordinated changes.
-",
-        version = cfg.version,
-        level = cfg.level.as_u8(),
-        profile = cfg.level.profile_name(),
-        sandbox = cfg.sandbox.as_str(),
-        max_lines = cfg.max_agent_lines,
-    )
+    for shim_id in ["claude", "cursor", "copilot"] {
+        let Some(shims) = manifest.get("shims").and_then(JsonValue::as_array) else {
+            break;
+        };
+        if let Some(shim) = shims
+            .iter()
+            .find(|s| s.get("id").and_then(JsonValue::as_str) == Some(shim_id))
+        {
+            let source = shim.get("source").and_then(JsonValue::as_str).unwrap_or("");
+            let target = shim.get("target").and_then(JsonValue::as_str).unwrap_or("");
+            if !source.is_empty() && !target.is_empty() {
+                copy_registry_file(&registry, repo_root, source, target, force)?;
+            }
+        }
+    }
+    Ok(())
 }

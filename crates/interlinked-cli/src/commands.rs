@@ -1218,7 +1218,7 @@ fn build_cli_schema(filter: Option<&str>) -> Option<JsonValue> {
         ),
         (
             "init",
-            "Bootstrap thin .agents/interlinked.toml and AGENTS.md.",
+            "Bootstrap AGENTS.md, .agents catalog, and interlinked.toml.",
             &[
                 "--target",
                 "--packs",

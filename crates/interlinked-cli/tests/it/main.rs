@@ -134,16 +134,17 @@ fn init_compile_gates_doctor_verify_and_idempotency() {
         .unwrap();
     assert!(packs.iter().any(|p| p.as_str() == Some("rust")));
 
-    // Thin 2-file footprint strictly under 5 KB
-    let toml_len = fs::metadata(dir.path().join(".agents/interlinked.toml"))
-        .unwrap()
-        .len();
-    let agents_len = fs::metadata(dir.path().join("AGENTS.md")).unwrap().len();
+    assert!(dir.path().join(".agents/interlinked.toml").is_file());
+    assert!(dir.path().join(".agents/INDEX.md").is_file());
     assert!(
-        toml_len + agents_len < 5120,
-        "2-file footprint {} bytes exceeds 5 KB",
-        toml_len + agents_len
+        dir.path()
+            .join(".agents/skills/orient-codebase/SKILL.md")
+            .is_file()
     );
+    let agents = fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+    assert!(agents.contains("cargo test"));
+    assert!(!agents.contains("`interlinked verify`"));
+    assert!(agents.lines().count() < 100);
 
     // Doctor must score 100 / Grade A immediately after init --compile-gates
     let doc_res = run_cli(&["doctor", "--target", root, "--json"]);
