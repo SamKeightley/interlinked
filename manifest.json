@@ -2,7 +2,7 @@
   "schemaVersion": "1.0.0",
   "version": "20.0.0",
   "name": "interlinked",
-  "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
+  "tagline": "Within cells interlinked \u2014 a universal engineering baseline for coding agents.",
   "description": "v20.0.0 zero-dependency 7-crate Rust binary (interlinked) on PATH plus a hub-and-catalog repository layout (AGENTS.md + .agents/ rules and skills). Native hooks, 12 JIT micro-cards, compile-gates, OS sandbox HAL, MCP + distill, and L0-L4 autonomy telemetry. Python fallback interlinked.py provides 30 CLI commands, TUI, localhost ui, and 18-tool MCP. Optional --vendor-fallback for airgap. 32 core items, 10 thin shims, 14 stacks, 26 domains, 12 presets, pack.schema.json, and a 3-arm evals/ harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "upstreamRepo": "https://github.com/SamKeightley/interlinked",
@@ -24,7 +24,7 @@
       "source": "templates/core/.agents/INDEX.md",
       "target": ".agents/INDEX.md",
       "required": true,
-      "purpose": "Expandable on-demand catalog of all installed core rules, skills, language packs, and domain packs—preventing root AGENTS.md bloat."
+      "purpose": "Expandable on-demand catalog of all installed core rules, skills, language packs, and domain packs\u2014preventing root AGENTS.md bloat."
     },
     {
       "id": "agents-fitness",
@@ -200,6 +200,13 @@
       "target": ".agents/skills/garbage-collect/SKILL.md",
       "required": true,
       "purpose": "Run bounded periodic entropy sweeps (doctor health score, expired retire-when tags, stale assurance ledger SHAs, dead links/exports) and open small cleanup Draft PRs."
+    },
+    {
+      "id": "skill-agent-orchestration-frontier",
+      "source": "templates/core/.agents/skills/agent-orchestration/references/frontier-patterns.md",
+      "target": ".agents/skills/agent-orchestration/references/frontier-patterns.md",
+      "required": true,
+      "purpose": "On-demand high-assurance orchestration patterns kept out of the lean agent-orchestration skill body."
     },
     {
       "id": "doc-architecture",
