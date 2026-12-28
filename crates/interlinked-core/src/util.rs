@@ -155,7 +155,14 @@ impl FileLockGuard {
 
 impl Drop for FileLockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.lock_path);
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let retired = self.lock_path.with_extension(format!("del.{pid}.{seq}"));
+        if fs::rename(&self.lock_path, &retired).is_ok() {
+            let _ = fs::remove_file(&retired);
+        } else {
+            let _ = fs::remove_file(&self.lock_path);
+        }
     }
 }
 
@@ -175,7 +182,10 @@ pub fn acquire_advisory_lock(lock_path: &Path) -> Result<FileLockGuard, CoreErro
                     lock_path: lock_path.to_path_buf(),
                 });
             }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            Err(err)
+                if err.kind() == io::ErrorKind::AlreadyExists
+                    || (cfg!(windows) && err.kind() == io::ErrorKind::PermissionDenied) =>
+            {
                 if is_stale_lockfile(lock_path, Duration::from_secs(STALE_LOCK_SECS)) {
                     let _ = fs::remove_file(lock_path);
                     if try_create_lockfile(lock_path).is_ok() {
