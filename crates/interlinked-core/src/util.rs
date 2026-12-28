@@ -12,7 +12,9 @@ use crate::CoreError;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 const STALE_LOCK_SECS: u64 = 30;
-const LOCK_BACKOFF_MS: &[u64] = &[2, 4, 8, 12, 16, 20, 25, 30, 35, 45, 55];
+const LOCK_BACKOFF_MS: &[u64] = &[
+    2, 4, 8, 12, 16, 20, 25, 30, 40, 50, 60, 75, 90, 110, 130, 150, 175, 200, 250,
+];
 
 pub fn home_dir() -> Option<PathBuf> {
     if let Ok(home) = env::var("HOME")

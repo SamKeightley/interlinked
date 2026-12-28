@@ -547,5 +547,21 @@ pub(super) fn write_http_response(
     if !body.is_empty() {
         stream.write_all(body)?;
     }
+    stream.flush()?;
+    // RFC 9112 §9.6 lingering close: send FIN first and briefly drain unread client
+    // bytes on early 4xx/5xx rejections so BSD/macOS kernels do not emit TCP RST
+    // that discards the in-flight HTTP error response before the client reads it.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    if status >= 400 {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+        let mut sink = [0u8; 4096];
+        let mut drained = 0usize;
+        while drained < 256 * 1024 {
+            match stream.read(&mut sink) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => drained += n,
+            }
+        }
+    }
     Ok(())
 }

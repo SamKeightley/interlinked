@@ -683,11 +683,38 @@ mod tests {
         stream
             .set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        let _ = stream.write_all(raw_req);
-        let _ = stream.flush();
 
-        let mut resp_bytes = Vec::new();
-        stream.read_to_end(&mut resp_bytes).unwrap();
+        let mut reader = stream.try_clone().expect("clone loopback socket");
+        let read_handle = thread::spawn(move || {
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+                        ) && !buf.is_empty() =>
+                    {
+                        break;
+                    }
+                    Err(e) => panic!("loopback HTTP read failed: {e:?}"),
+                }
+            }
+            buf
+        });
+
+        for slice in raw_req.chunks(16 * 1024) {
+            if stream.write_all(slice).is_err() {
+                break;
+            }
+        }
+        let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+
+        let resp_bytes = read_handle.join().unwrap();
         let resp_str = String::from_utf8(resp_bytes).unwrap();
         let (head_part, body_part) = resp_str
             .split_once("\r\n\r\n")
