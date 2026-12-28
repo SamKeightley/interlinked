@@ -1,6 +1,6 @@
 # Architecture Overview — `interlinked`
 
-> Concise living architecture for maintainers and coding agents operating in Mode B (`v21.2.0`). Update when module boundaries, build topology, or runtime invariants change.
+> Concise living architecture for maintainers and coding agents operating in Mode B (`v21.3.0`). Update when module boundaries, build topology, or runtime invariants change.
 
 ## System Summary
 
@@ -53,7 +53,7 @@ manifest.json + templates/ + evals/tasks.json ──▶ crates/interlinked-core/
 | Native Rust Workspace | [`Cargo.toml`](../Cargo.toml), `crates/` | 7-crate zero-dependency Rust engine (`core`, `policy`, `jit`, `gates`, `sandbox`, `mcp`, `cli`) powering `setup-global`, `install-hooks`, `init --compile-gates`, `inspect`, `apply`, `upgrade`, `budget`, `sync`, `validate-kit`, `validate-pack`, `scan-skills`, `eval`, `matrix`, topological `map`, `impact`, `exec`, and MCP. |
 | Local & Remote MCP Server | `crates/interlinked-mcp/` | JSON-RPC 2.0 over stdio (`interlinked mcp`) and Streamable HTTP (`interlinked mcp --http`) with constant-time Bearer auth and `Origin` allowlisting for Google Gemini Custom MCP Connectors and cloud agents (14 read-only tools + `interlinked://*` resources + `interlinked_*` prompts). |
 | Release Matrix & Installers | [`.github/workflows/release.yml`](../.github/workflows/release.yml), [`scripts/install.sh`](../scripts/install.sh), [`scripts/install.ps1`](../scripts/install.ps1) | Builds 5 prebuilt release binaries (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`) + `SHA256SUMS.txt` and verifies SHA-256 digests before installation (with Cargo source fallback). |
-| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version (`v21.2.0`), 33 core items, 10 shims, 17 stacks, 31 domains, 18 presets, and 16 core placeholders. |
+| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version (`v21.3.0`), 33 core items, 10 shims, 17 stacks, 31 domains, 18 presets, and 16 core placeholders. |
 | Lifecycle Hooks | `crates/interlinked-cli/`, `crates/interlinked-policy/` | Non-destructive hook installers (`install-hooks` / `setup-global`) and sub-2ms dispatchers across 8 agent CLIs + Git, writing Proof-of-Use receipts to `.agents/.receipt.json`. |
 | Pack Schema & Templates | `templates/`, [`pack.schema.json`](../pack.schema.json) | Portable Markdown rules, skills, thin cross-agent shims (`<= 15` lines), and JSON Schema Draft 2020-12 pack validation. |
 | Benchmark Harness | [`evals/README.md`](../evals/README.md), [`evals/tasks.json`](../evals/tasks.json) | Pure-Rust 3-arm (`bare` / `init-auto` / `interlinked`) isolated fixture validation and run-matrix emitter (`interlinked eval`). |

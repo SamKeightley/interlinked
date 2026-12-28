@@ -892,8 +892,9 @@ mod tests {
         assert!(detect_homograph("echo \u{2060}x").is_some());
         assert!(detect_homograph("echo \u{E0001}tag\u{E007F}").is_some());
         assert!(detect_homograph("echo mid\u{FEFF}bom").is_some());
-        // Leading BOM at index 0 is allowed
+        // Leading BOM at index 0 and ZWJ/ZWNJ (U+200C, U+200D) in composite emojis are allowed
         assert!(detect_homograph("\u{FEFF}git status").is_none());
+        assert!(detect_homograph("git commit -m \"ship 👩‍💻 release\"").is_none());
     }
 
     #[test]

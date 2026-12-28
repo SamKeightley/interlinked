@@ -93,6 +93,7 @@ fn apply_init_flag(
         "--stealth" => opts.stealth = true,
         "--emit-agents" => opts.emit_agents = Some(true),
         "--emit-commands" => opts.emit_commands = Some(true),
+        "-y" | "--yes" => {}
         "--json" => *as_json = true,
         other => return Err(format!("unknown option '{other}' for init")),
     }
@@ -167,6 +168,7 @@ fn apply_catalog_flag(
         "--stealth" => opts.stealth = true,
         "--emit-agents" => opts.emit_agents = Some(true),
         "--emit-commands" => opts.emit_commands = Some(true),
+        "-y" | "--yes" => {}
         "--json" => *as_json = true,
         other => return Err(format!("unknown option '{other}' for apply")),
     }

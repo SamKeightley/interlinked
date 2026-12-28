@@ -24,7 +24,19 @@
       {
         "name": "no-unwrap-in-prod-rust",
         "glob": "{src,crates}/**/*.rs",
-        "excludeGlobs": ["**/tests/**", "**/*_test.rs"],
+        "excludeGlobs": [
+          "**/test/**",
+          "**/tests/**",
+          "**/tests.rs",
+          "**/*_test.rs",
+          "**/*_tests.rs",
+          "**/*_test_*.rs",
+          "**/test_*.rs",
+          "**/test_support.rs",
+          "**/benches/**",
+          "**/examples/**",
+          "**/build.rs"
+        ],
         "pattern": "\\.unwrap\\("
       }
     ],
@@ -33,8 +45,17 @@
         "name": "rust-module-line-cap",
         "glob": "{src,crates}/**/*.rs",
         "excludeGlobs": [
+          "**/test/**",
           "**/tests/**",
+          "**/tests.rs",
           "**/*_test.rs",
+          "**/*_tests.rs",
+          "**/*_test_*.rs",
+          "**/test_*.rs",
+          "**/test_support.rs",
+          "**/benches/**",
+          "**/examples/**",
+          "**/build.rs",
           "**/generated/**"
         ],
         "maxLines": 1500

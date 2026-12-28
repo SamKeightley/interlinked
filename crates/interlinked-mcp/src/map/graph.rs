@@ -3,30 +3,36 @@
 //! and transitive reverse-BFS impact engine.
 
 use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::path::Path;
+use std::collections::HashMap;
 
 use interlinked_core::fs_walk::parallel_map_chunks;
-use interlinked_core::source_scan::scrub_rust_comments_and_strings;
+use interlinked_core::source_scan::{
+    scrub_c_like_comments_and_strings, scrub_hash_comments_and_strings,
+    scrub_rust_comments_and_strings,
+};
 
+use super::impact::is_test_path;
 use super::symbols::{
     CargoWorkspace, RustSymbol, RustVis, extract_file_symbols, is_c_cpp_path, is_go_path,
-    is_python_path, is_rust_path, is_ts_js_path,
+    is_nix_path, is_python_path, is_rust_path, is_ts_js_path,
 };
 
 const PAGERANK_ITERATIONS: usize = 10;
 const PAGERANK_DAMPING: f64 = 0.85;
 const BOOST_TELEPORT_WEIGHT: f64 = 5.0;
+const VENDOR_TELEPORT_WEIGHT: f64 = 0.15;
 const EDGE_RESOLVE_CHUNK_SIZE: usize = 64;
 const MAX_BARE_BASENAME_HEADER_MATCHES: usize = 16;
+const MAX_AMBIGUOUS_HEADER_MATCHES: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum SourceLang {
     Rust,
     Python,
     TsJs,
     Go,
     CCpp,
+    Nix,
     Other,
 }
 
@@ -42,6 +48,8 @@ impl SourceLang {
             Self::Go
         } else if is_c_cpp_path(rel_path) {
             Self::CCpp
+        } else if is_nix_path(rel_path) {
+            Self::Nix
         } else {
             Self::Other
         }
@@ -66,6 +74,9 @@ pub(super) enum ExtractedImports {
     },
     CCpp {
         headers: Vec<String>,
+    },
+    Nix {
+        paths: Vec<String>,
     },
 }
 
@@ -125,16 +136,25 @@ pub(super) fn parse_source_text(rel_path: &str, raw: &str) -> ParsedSourceFile {
         Vec::new()
     };
 
+    let imports = extract_language_imports(lang, raw);
     let scrubbed_storage;
-    let active_src = if is_rust {
-        scrubbed_storage = scrub_rust_comments_and_strings(raw, !is_test);
-        scrubbed_storage.as_str()
-    } else {
-        raw
+    let active_src = match lang {
+        SourceLang::Rust => {
+            scrubbed_storage = scrub_rust_comments_and_strings(raw, !is_test);
+            scrubbed_storage.as_str()
+        }
+        SourceLang::CCpp | SourceLang::TsJs | SourceLang::Go => {
+            scrubbed_storage = scrub_c_like_comments_and_strings(raw);
+            scrubbed_storage.as_str()
+        }
+        SourceLang::Python | SourceLang::Nix => {
+            scrubbed_storage = scrub_hash_comments_and_strings(raw);
+            scrubbed_storage.as_str()
+        }
+        SourceLang::Other => raw,
     };
 
     let extracted = extract_file_symbols(rel_path, active_src);
-    let imports = extract_language_imports(lang, active_src);
     let packed_tokens = extract_packed_identifier_tokens(lang, active_src);
 
     ParsedSourceFile {
@@ -178,6 +198,9 @@ fn extract_language_imports(lang: SourceLang, content: &str) -> ExtractedImports
         },
         SourceLang::CCpp => ExtractedImports::CCpp {
             headers: extract_c_cpp_include_headers(content),
+        },
+        SourceLang::Nix => ExtractedImports::Nix {
+            paths: extract_nix_rel_paths(content),
         },
         SourceLang::Other => ExtractedImports::None,
     }
@@ -267,7 +290,11 @@ where
         let crate_name = crate_info.map(|c| c.name.clone());
         let crate_dir = crate_info.map_or("", |c| c.rel_dir.as_str());
         let mod_path = if is_rust {
-            compute_rust_mod_path(&f.rel_path, crate_dir)
+            if workspace.crates.is_empty() {
+                compute_cargoless_rust_mod_path(&f.rel_path)
+            } else {
+                compute_rust_mod_path(&f.rel_path, crate_dir)
+            }
         } else {
             None
         };
@@ -318,6 +345,7 @@ where
     let rust_index = RustIndex::build(files, rust_metas, workspace);
 
     let poly_ctx = PolyglotIndex {
+        paths,
         path_to_idx: &path_to_idx,
         c_header_suffix_index: &c_header_suffix_index,
         go_pkg_index: &go_pkg_index,
@@ -391,11 +419,11 @@ fn build_go_pkg_dir_index(paths: &[String]) -> GoPkgIndex<'_> {
     }
 }
 
-fn build_polyglot_unique_owners<P>(files: &[P]) -> HashMap<&str, UniqueOwner>
+fn build_polyglot_unique_owners<P>(files: &[P]) -> HashMap<(SourceLang, &str), UniqueOwner>
 where
     P: Borrow<ParsedSourceFile>,
 {
-    let mut owners: HashMap<&str, UniqueOwner> = HashMap::new();
+    let mut owners: HashMap<(SourceLang, &str), UniqueOwner> = HashMap::new();
     for (idx, item) in files.iter().enumerate() {
         let f = item.borrow();
         if f.lang == SourceLang::Rust {
@@ -405,9 +433,10 @@ where
             if sym.len() < 3 {
                 continue;
             }
-            match owners.get_mut(sym.as_str()) {
+            let key = (f.lang, sym.as_str());
+            match owners.get_mut(&key) {
                 None => {
-                    owners.insert(sym.as_str(), UniqueOwner::One(idx));
+                    owners.insert(key, UniqueOwner::One(idx));
                 }
                 Some(slot) => {
                     if *slot != UniqueOwner::One(idx) {
@@ -438,7 +467,7 @@ impl<'a> RustIndex<'a> {
         P: Borrow<ParsedSourceFile>,
     {
         let has_cargo_crates = !workspace.crates.is_empty();
-        let mut mod_files = HashMap::new();
+        let mut mod_files: HashMap<(String, Vec<String>), usize> = HashMap::new();
         let mut crate_symbols: HashMap<(&'a str, &'a str), Vec<(usize, RustVis)>> = HashMap::new();
 
         for (idx, meta) in metas.iter().enumerate() {
@@ -447,7 +476,19 @@ impl<'a> RustIndex<'a> {
             }
             let ckey = meta.crate_key.as_str();
             if let Some(ref mp) = meta.mod_path {
-                mod_files.insert((meta.crate_key.clone(), mp.clone()), idx);
+                let key = (meta.crate_key.clone(), mp.clone());
+                if mp.is_empty()
+                    && let Some(&existing) = mod_files.get(&key)
+                {
+                    let existing_file: &ParsedSourceFile = files[existing].borrow();
+                    let new_file: &ParsedSourceFile = files[idx].borrow();
+                    let existing_path = existing_file.rel_path.as_str();
+                    let new_path = new_file.rel_path.as_str();
+                    if existing_path.ends_with("lib.rs") && new_path.ends_with("main.rs") {
+                        continue;
+                    }
+                }
+                mod_files.insert(key, idx);
             }
             if !meta.is_test {
                 let f = files[idx].borrow();
@@ -468,6 +509,17 @@ impl<'a> RustIndex<'a> {
             crate_symbols,
         }
     }
+}
+
+fn compute_cargoless_rust_mod_path(rel_path: &str) -> Option<Vec<String>> {
+    let local = if let Some(rest) = rel_path.strip_prefix("rust/kernel/") {
+        rest
+    } else if let Some(rest) = rel_path.strip_prefix("rust/") {
+        rest
+    } else {
+        rel_path
+    };
+    compute_rust_mod_path(local, "")
 }
 
 fn compute_rust_mod_path(rel_path: &str, crate_dir: &str) -> Option<Vec<String>> {
@@ -897,10 +949,11 @@ fn extract_rust_qualified_chains(scrubbed: &str) -> Vec<Vec<String>> {
 // ---------------------------------------------------------------------------
 
 struct PolyglotIndex<'a> {
+    paths: &'a [String],
     path_to_idx: &'a HashMap<&'a str, usize>,
     c_header_suffix_index: &'a HashMap<&'a str, Vec<usize>>,
     go_pkg_index: &'a GoPkgIndex<'a>,
-    polyglot_sym_owners: &'a HashMap<&'a str, UniqueOwner>,
+    polyglot_sym_owners: &'a HashMap<(SourceLang, &'a str), UniqueOwner>,
 }
 
 fn extract_python_import_specs(content: &str) -> Vec<String> {
@@ -1027,16 +1080,20 @@ fn resolve_polyglot_file_edges(
             resolve_c_cpp_includes(
                 parent_dir,
                 headers,
+                ctx.paths,
                 ctx.path_to_idx,
                 ctx.c_header_suffix_index,
                 &mut targets,
             );
         }
+        ExtractedImports::Nix { ref paths } => {
+            resolve_nix_imports(parent_dir, paths, ctx.path_to_idx, &mut targets);
+        }
         ExtractedImports::Rust { .. } | ExtractedImports::None => {}
     }
 
     for tok in file.tokens() {
-        if let Some(&UniqueOwner::One(owner_idx)) = ctx.polyglot_sym_owners.get(tok)
+        if let Some(&UniqueOwner::One(owner_idx)) = ctx.polyglot_sym_owners.get(&(file.lang, tok))
             && owner_idx != src_idx
         {
             targets.push(owner_idx);
@@ -1098,15 +1155,88 @@ fn resolve_ts_js_imports(
         ".jsx",
         ".mjs",
         ".cjs",
+        ".mts",
+        ".cts",
         "/index.ts",
         "/index.tsx",
         "/index.js",
         "/index.mjs",
+        "/index.mts",
+        "/index.cts",
     ];
     for spec in rel_specs {
         let resolved = normalize_joined_posix(parent_dir, spec);
         for ext in EXTS {
             let cand = format!("{resolved}{ext}");
+            if let Some(&idx) = path_to_idx.get(cand.as_str()) {
+                targets.push(idx);
+            }
+        }
+        if let Some(stem) = strip_js_esm_suffix(&resolved) {
+            for ext in [".ts", ".tsx", ".mts", ".cts"] {
+                let cand = format!("{stem}{ext}");
+                if let Some(&idx) = path_to_idx.get(cand.as_str()) {
+                    targets.push(idx);
+                }
+            }
+        }
+    }
+}
+
+fn strip_js_esm_suffix(path: &str) -> Option<&str> {
+    path.strip_suffix(".js")
+        .or_else(|| path.strip_suffix(".jsx"))
+        .or_else(|| path.strip_suffix(".mjs"))
+        .or_else(|| path.strip_suffix(".cjs"))
+}
+
+fn extract_nix_rel_paths(content: &str) -> Vec<String> {
+    let bytes = content.as_bytes();
+    let mut paths = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let starts = (bytes[i] == b'.' && bytes.get(i + 1) == Some(&b'/'))
+            || (bytes[i] == b'.'
+                && bytes.get(i + 1) == Some(&b'.')
+                && bytes.get(i + 2) == Some(&b'/'));
+        if starts {
+            let prev_ok = i == 0 || !is_ident_byte(bytes[i - 1]);
+            if prev_ok {
+                let start = i;
+                i += if bytes[i + 1] == b'/' { 2 } else { 3 };
+                while i < bytes.len()
+                    && (is_ident_byte(bytes[i]) || matches!(bytes[i], b'/' | b'.' | b'-' | b'+'))
+                {
+                    i += 1;
+                }
+                if let Some(tok) = content.get(start..i)
+                    && tok.len() > 2
+                {
+                    paths.push(tok.to_string());
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn resolve_nix_imports(
+    parent_dir: &str,
+    rel_paths: &[String],
+    path_to_idx: &HashMap<&str, usize>,
+    targets: &mut Vec<usize>,
+) {
+    for spec in rel_paths {
+        let resolved = normalize_joined_posix(parent_dir, spec);
+        for cand in [
+            resolved.clone(),
+            format!("{resolved}.nix"),
+            format!("{resolved}/default.nix"),
+        ] {
             if let Some(&idx) = path_to_idx.get(cand.as_str()) {
                 targets.push(idx);
             }
@@ -1146,6 +1276,7 @@ fn resolve_go_imports(
 fn resolve_c_cpp_includes(
     parent_dir: &str,
     headers: &[String],
+    paths: &[String],
     path_to_idx: &HashMap<&str, usize>,
     c_header_suffix_index: &HashMap<&str, Vec<usize>>,
     targets: &mut Vec<usize>,
@@ -1176,11 +1307,57 @@ fn resolve_c_cpp_includes(
         };
         if let Some(matches) = c_header_suffix_index.get(lookup_key) {
             let is_bare_basename = !lookup_key.contains('/');
-            if !(is_bare_basename && matches.len() > MAX_BARE_BASENAME_HEADER_MATCHES) {
+            let ambiguous = if is_bare_basename {
+                matches.len() > MAX_BARE_BASENAME_HEADER_MATCHES
+            } else {
+                matches.len() > MAX_AMBIGUOUS_HEADER_MATCHES
+            };
+            if !ambiguous {
                 targets.extend(matches.iter().copied());
+                continue;
+            }
+            if let Some(local) = locality_header_matches(parent_dir, matches, paths)
+                && (1..=MAX_AMBIGUOUS_HEADER_MATCHES).contains(&local.len())
+            {
+                targets.extend(local);
             }
         }
     }
+}
+
+fn locality_header_matches(
+    parent_dir: &str,
+    matches: &[usize],
+    paths: &[String],
+) -> Option<Vec<usize>> {
+    let prefixes = locality_prefixes(parent_dir);
+    for prefix in prefixes {
+        let local: Vec<usize> = matches
+            .iter()
+            .copied()
+            .filter(|&idx| {
+                paths
+                    .get(idx)
+                    .is_some_and(|p| p == &prefix || p.starts_with(&format!("{prefix}/")))
+            })
+            .collect();
+        if (1..=MAX_AMBIGUOUS_HEADER_MATCHES).contains(&local.len()) {
+            return Some(local);
+        }
+    }
+    None
+}
+
+fn locality_prefixes(parent_dir: &str) -> Vec<String> {
+    let segs: Vec<&str> = parent_dir.split('/').filter(|s| !s.is_empty()).collect();
+    let mut out = Vec::new();
+    if segs.len() >= 3 {
+        out.push(segs[..3].join("/"));
+    }
+    if segs.len() >= 2 {
+        out.push(segs[..2].join("/"));
+    }
+    out
 }
 
 fn trim_leading_rel_slashes(mut s: &str) -> &str {
@@ -1262,7 +1439,11 @@ fn normalize_joined_posix(base: &str, rel: &str) -> String {
 // Personalized PageRank & Transitive Impact Discovery
 // ---------------------------------------------------------------------------
 
-pub(super) fn compute_pagerank(out_edges: &[Vec<usize>], boosted: &[bool]) -> Vec<f64> {
+pub(super) fn compute_pagerank(
+    out_edges: &[Vec<usize>],
+    paths: &[String],
+    boosted: &[bool],
+) -> Vec<f64> {
     let n = out_edges.len();
     if n == 0 {
         return Vec::new();
@@ -1272,6 +1453,8 @@ pub(super) fn compute_pagerank(out_edges: &[Vec<usize>], boosted: &[bool]) -> Ve
         .map(|i| {
             if boosted.get(i).copied().unwrap_or(false) {
                 BOOST_TELEPORT_WEIGHT
+            } else if paths.get(i).is_some_and(|p| is_vendored_path(p)) {
+                VENDOR_TELEPORT_WEIGHT
             } else {
                 1.0
             }
@@ -1307,174 +1490,16 @@ pub(super) fn compute_pagerank(out_edges: &[Vec<usize>], boosted: &[bool]) -> Ve
     ranks
 }
 
-pub(super) fn compute_transitive_impact(
-    parsed_files: &[ParsedSourceFile],
-    graph: &ReferenceGraph,
-    changed_set: &BTreeSet<String>,
-) -> (Vec<String>, Vec<String>) {
-    let n = graph.paths.len();
-    let path_to_idx: HashMap<&str, usize> = graph
-        .paths
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.as_str(), i))
-        .collect();
-
-    let mut rev_edges = vec![Vec::new(); n];
-    for (u, edges) in graph.out_edges.iter().enumerate() {
-        for &v in edges {
-            if let Some(slot) = rev_edges.get_mut(v) {
-                slot.push(u);
-            }
-        }
-    }
-
-    let mut visited_deps = BTreeSet::new();
-    let mut queue = VecDeque::new();
-
-    for changed_path in changed_set {
-        if let Some(&c_idx) = path_to_idx.get(changed_path.as_str()) {
-            for &dep_idx in &rev_edges[c_idx] {
-                if !changed_set.contains(&graph.paths[dep_idx]) && visited_deps.insert(dep_idx) {
-                    queue.push_back(dep_idx);
-                }
-            }
-        }
-        for (u_idx, pf) in parsed_files.iter().enumerate() {
-            if !pf.embedded_rel_paths.is_empty()
-                && !changed_set.contains(&pf.rel_path)
-                && pf.embedded_rel_paths.iter().any(|p| p == changed_path)
-                && visited_deps.insert(u_idx)
-            {
-                queue.push_back(u_idx);
-            }
-        }
-    }
-
-    while let Some(curr) = queue.pop_front() {
-        for &dep_idx in &rev_edges[curr] {
-            if !changed_set.contains(&graph.paths[dep_idx]) && visited_deps.insert(dep_idx) {
-                queue.push_back(dep_idx);
-            }
-        }
-    }
-
-    collect_dependents_and_tests(
-        parsed_files,
-        graph,
-        &path_to_idx,
-        changed_set,
-        &mut visited_deps,
-    )
-}
-
-fn collect_dependents_and_tests(
-    parsed_files: &[ParsedSourceFile],
-    graph: &ReferenceGraph,
-    path_to_idx: &HashMap<&str, usize>,
-    changed_set: &BTreeSet<String>,
-    visited_deps: &mut BTreeSet<usize>,
-) -> (Vec<String>, Vec<String>) {
-    let mut affected_crates = BTreeSet::new();
-    let mut affected_stems = BTreeSet::new();
-    let mut affected_tests = BTreeSet::new();
-
-    for changed_path in changed_set {
-        record_affected_metadata(
-            changed_path,
-            parsed_files,
-            graph,
-            path_to_idx,
-            &mut affected_crates,
-            &mut affected_stems,
-            &mut affected_tests,
-        );
-    }
-    for &dep_idx in visited_deps.iter() {
-        let dep_path = &graph.paths[dep_idx];
-        record_affected_metadata(
-            dep_path,
-            parsed_files,
-            graph,
-            path_to_idx,
-            &mut affected_crates,
-            &mut affected_stems,
-            &mut affected_tests,
-        );
-    }
-
-    for (idx, rel_path) in graph.paths.iter().enumerate() {
-        if !is_test_path(rel_path) {
-            continue;
-        }
-        let crate_hit = graph
-            .crate_by_idx
-            .get(idx)
-            .and_then(|c| c.as_ref())
-            .is_some_and(|c| affected_crates.contains(c));
-        let lower_path = rel_path.to_ascii_lowercase();
-        let stem_hit = affected_stems.iter().any(|s| lower_path.contains(s));
-        if crate_hit || stem_hit {
-            affected_tests.insert(rel_path.clone());
-            if !changed_set.contains(rel_path) {
-                visited_deps.insert(idx);
-            }
-        }
-    }
-
-    let dependents: Vec<String> = visited_deps
-        .iter()
-        .map(|&idx| graph.paths[idx].clone())
-        .collect();
-    (dependents, affected_tests.into_iter().collect())
-}
-
-fn record_affected_metadata(
-    rel_path: &str,
-    parsed_files: &[ParsedSourceFile],
-    graph: &ReferenceGraph,
-    path_to_idx: &HashMap<&str, usize>,
-    affected_crates: &mut BTreeSet<String>,
-    affected_stems: &mut BTreeSet<String>,
-    affected_tests: &mut BTreeSet<String>,
-) {
-    let idx_opt = path_to_idx.get(rel_path).copied();
-    let has_inline_tests = idx_opt
-        .and_then(|i| parsed_files.get(i))
-        .is_some_and(|pf| pf.has_inline_rust_tests);
-
-    if is_test_path(rel_path) || has_inline_tests {
-        affected_tests.insert(rel_path.to_string());
-    }
-
-    if let Some(Some(cname)) = idx_opt.and_then(|i| graph.crate_by_idx.get(i)) {
-        affected_crates.insert(cname.clone());
-    }
-
-    if let Some(stem) = Path::new(rel_path).file_stem().and_then(|s| s.to_str()) {
-        let lower = stem.to_ascii_lowercase();
-        if lower.len() >= 3
-            && !matches!(
-                lower.as_str(),
-                "lib" | "mod" | "main" | "index" | "__init__"
-            )
-        {
-            affected_stems.insert(lower);
-        }
-    }
-}
-
-pub(super) fn is_test_path(rel_posix: &str) -> bool {
+fn is_vendored_path(rel_posix: &str) -> bool {
     let lower = rel_posix.to_ascii_lowercase();
-    if lower.starts_with("tests/") || lower.contains("/tests/") {
-        return true;
-    }
-    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
-    file_name.starts_with("test_")
-        || file_name.contains("_test.")
-        || file_name.contains(".test.")
-        || file_name.contains(".spec.")
-        || file_name.contains("_spec.")
+    lower.starts_with("vendor/")
+        || lower.contains("/vendor/")
+        || lower.starts_with("third_party/")
+        || lower.contains("/third_party/")
+        || lower.starts_with("third-party/")
+        || lower.contains("/third-party/")
+        || lower.starts_with("external/")
+        || lower.contains("/external/")
 }
 
 pub(super) fn normalize_rel_path(raw: &str) -> String {
@@ -1493,7 +1518,7 @@ fn is_common_language_keyword(lang: SourceLang, tok: &str) -> bool {
         SourceLang::Python => is_common_python_keyword(tok),
         SourceLang::TsJs => is_common_ts_js_keyword(tok),
         SourceLang::Go => is_common_go_keyword(tok),
-        SourceLang::Other => false,
+        SourceLang::Nix | SourceLang::Other => false,
     }
 }
 

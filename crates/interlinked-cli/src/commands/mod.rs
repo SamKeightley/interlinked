@@ -24,6 +24,15 @@ pub(crate) fn dispatch(args: &[String]) -> i32 {
         return 0;
     };
 
+    if rest
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--help" || a == "-h")
+    {
+        print_help();
+        return 0;
+    }
+
     match cmd.as_str() {
         "--help" | "-h" | "help" => {
             print_help();
@@ -358,10 +367,13 @@ fn cmd_hook(args: &[String]) -> i32 {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--runtime" => match next_flag_val(args, &mut i, "--runtime") {
-                Ok(v) => runtime_str = Some(v.to_string()),
-                Err(e) => return fail_usage(&e),
-            },
+            "--runtime" | "--agent" => {
+                let flag = args[i].as_str();
+                match next_flag_val(args, &mut i, flag) {
+                    Ok(v) => runtime_str = Some(v.to_string()),
+                    Err(e) => return fail_usage(&e),
+                }
+            }
             "--event" => match next_flag_val(args, &mut i, "--event") {
                 Ok(v) => event_str = Some(v.to_string()),
                 Err(e) => return fail_usage(&e),

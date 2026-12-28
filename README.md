@@ -4,11 +4,11 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-**`interlinked` (`v21.2.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness. The entire engine ships as a single 7-crate Rust 2024 binary (`interlinked`, zero Python runtime, zero third-party crates, `#![forbid(unsafe_code)]` across 6/7 crates) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis (Tarjan SCC, coupling hubs, treewidth), a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
+**`interlinked` (`v21.3.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness. The entire engine ships as a single 7-crate Rust 2024 binary (`interlinked`, zero Python runtime, zero third-party crates, `#![forbid(unsafe_code)]` across 6/7 crates) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis (Tarjan SCC, coupling hubs, treewidth), a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
 
 ---
 
-## Pure-Rust Engine & Zero-Dependency Install (`v21.2.0`)
+## Pure-Rust Engine & Zero-Dependency Install (`v21.3.0`)
 
 Install a SHA-256-verified prebuilt binary (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`) to `~/.interlinked/bin/interlinked` with automatic `cargo install` source fallback—or build locally with Cargo:
 
@@ -165,7 +165,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 17 core lifecycle skills (including `review-change` and `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v21.2.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/interlinked.toml`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v21.3.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/interlinked.toml`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
 - **Ring 2 (Open Community & Org Packs):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json) and validate schema + supply-chain safety mechanically with `interlinked validate-pack --pack <path/to/pack.json>` and `interlinked scan-skills`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 17 Packs)

@@ -3,6 +3,8 @@
 //! and USL-bounded lock-free `std::thread::scope` work-stealing parallel chunk mapper.
 
 use std::collections::BTreeSet;
+#[cfg(windows)]
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -15,30 +17,105 @@ use crate::util::resolve_git_common_dir;
 const BINARY_PROBE_BYTES: usize = 8192;
 const MAX_USL_WORKER_THREADS: usize = 16;
 
-/// Opens `path` with a single OS handle (`1` `CreateFileW` / `open` syscall), verifies it is
-/// a regular file `<= max_bytes`, rejects binary NUL bytes in the first 8 KiB, and transfers
-/// the buffer directly into `String::from_utf8` with zero redundant buffer copy.
+/// Outcome of reading a bounded text file with a single OS handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadTextOutcome {
+    /// Decoded UTF-8 (or lossy Latin-1/ISO-8859-1 fallback) text with zero NUL bytes in first 8 KiB.
+    Text(String),
+    /// Non-binary regular file exceeding `max_bytes` (`actual_bytes`).
+    Oversized(u64),
+    /// Missing, directory, unreadable, or binary file (NUL byte within first 8 KiB).
+    BinaryOrUnreadable,
+}
+
+/// Opens `path` with a single OS handle (`1` `CreateFileW` / `open` syscall), probes the first
+/// 8 KiB for binary NUL bytes, reports `Oversized(len)` when a non-binary file exceeds `max_bytes`,
+/// and decodes UTF-8 zero-copy (with `from_utf8_lossy` fallback for legacy ISO-8859-1 files).
 #[must_use]
-pub fn read_utf8_bounded_single_open(path: &Path, max_bytes: u64) -> Option<String> {
-    let file = File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > max_bytes {
-        return None;
+pub fn read_text_bounded_with_outcome(path: &Path, max_bytes: u64) -> ReadTextOutcome {
+    let Ok(mut file) = File::open(path) else {
+        return ReadTextOutcome::BinaryOrUnreadable;
+    };
+    let Ok(meta) = file.metadata() else {
+        return ReadTextOutcome::BinaryOrUnreadable;
+    };
+    if !meta.is_file() {
+        return ReadTextOutcome::BinaryOrUnreadable;
     }
-    let cap = usize::try_from(meta.len()).ok()?.saturating_add(1);
-    let mut raw = Vec::with_capacity(cap);
+    let file_len = meta.len();
+    if file_len > max_bytes {
+        let mut probe = [0u8; BINARY_PROBE_BYTES];
+        let Ok(n) = (&mut file).take(BINARY_PROBE_BYTES as u64).read(&mut probe) else {
+            return ReadTextOutcome::BinaryOrUnreadable;
+        };
+        if probe[..n].contains(&0) {
+            return ReadTextOutcome::BinaryOrUnreadable;
+        }
+        return ReadTextOutcome::Oversized(file_len);
+    }
+    let Ok(cap) = usize::try_from(file_len) else {
+        return ReadTextOutcome::Oversized(file_len);
+    };
+    let mut raw = Vec::with_capacity(cap.saturating_add(1));
     let limit = max_bytes.saturating_add(1);
     if file.take(limit).read_to_end(&mut raw).is_err() {
-        return None;
-    }
-    if u64::try_from(raw.len()).ok()? > max_bytes {
-        return None;
+        return ReadTextOutcome::BinaryOrUnreadable;
     }
     let probe_end = raw.len().min(BINARY_PROBE_BYTES);
     if raw.get(..probe_end).is_some_and(|s| s.contains(&0)) {
-        return None;
+        return ReadTextOutcome::BinaryOrUnreadable;
     }
-    String::from_utf8(raw).ok()
+    if u64::try_from(raw.len()).is_ok_and(|n| n > max_bytes) {
+        return ReadTextOutcome::Oversized(raw.len() as u64);
+    }
+    let text = match String::from_utf8(raw) {
+        Ok(s) => s,
+        Err(err) => String::from_utf8_lossy(&err.into_bytes()).into_owned(),
+    };
+    ReadTextOutcome::Text(text)
+}
+
+/// Opens `path` with a single OS handle (`1` `CreateFileW` / `open` syscall), verifies it is
+/// a regular file `<= max_bytes`, rejects binary NUL bytes in the first 8 KiB, and transfers
+/// the buffer directly into `String::from_utf8` (with lossy ISO-8859-1 fallback).
+#[must_use]
+pub fn read_utf8_bounded_single_open(path: &Path, max_bytes: u64) -> Option<String> {
+    match read_text_bounded_with_outcome(path, max_bytes) {
+        ReadTextOutcome::Text(s) => Some(s),
+        ReadTextOutcome::Oversized(_) | ReadTextOutcome::BinaryOrUnreadable => None,
+    }
+}
+
+/// Normalizes, deduplicates, and filters `candidates` down to clean, non-symlink regular files
+/// under `repo_root` in `$O(|candidates|)$` without enumerating the full repository tree.
+#[must_use]
+pub fn filter_existing_rel_paths(
+    repo_root: &Path,
+    candidates: &[String],
+    skip_dirs: &[&str],
+) -> Vec<String> {
+    let is_kit_root = is_interlinked_kit_root(repo_root);
+    let mut set = BTreeSet::new();
+    for raw in candidates {
+        let norm = raw.trim().replace('\\', "/");
+        let rel = norm.trim_start_matches("./");
+        if !is_clean_tracked_rel_path(rel, skip_dirs, is_kit_root) {
+            continue;
+        }
+        let full = repo_root.join(rel);
+        if let Ok(meta) = fs::symlink_metadata(&full)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+        {
+            set.insert(rel.to_string());
+        }
+    }
+    set.into_iter().collect()
+}
+
+fn is_interlinked_kit_root(repo_root: &Path) -> bool {
+    repo_root.join("manifest.json").is_file()
+        && repo_root.join("templates/core/AGENTS.md").is_file()
 }
 
 /// Lists non-symlink repository-relative POSIX file paths under `repo_root`, skipping any
@@ -105,13 +182,36 @@ fn try_git_list_repo_files(repo_root: &Path, skip_dirs: &[&str]) -> Option<Vec<S
     let staged_out = staged_res?;
     let others_out = others_res?;
 
+    let is_kit_root = is_interlinked_kit_root(repo_root);
     let mut set = BTreeSet::new();
-    parse_git_staged_nul(&staged_out.stdout, skip_dirs, &mut set);
+    parse_git_staged_nul(&staged_out.stdout, skip_dirs, is_kit_root, &mut set);
     parse_git_others_nul(repo_root, &others_out.stdout, skip_dirs, &mut set);
-    Some(set.into_iter().collect())
+    Some(dedup_case_collisions_for_host(set))
 }
 
-fn parse_git_staged_nul(buf: &[u8], skip_dirs: &[&str], out: &mut BTreeSet<String>) {
+#[cfg(windows)]
+fn dedup_case_collisions_for_host(set: BTreeSet<String>) -> Vec<String> {
+    let mut seen_lower = HashSet::with_capacity(set.len());
+    let mut out = Vec::with_capacity(set.len());
+    for p in set {
+        if seen_lower.insert(p.to_ascii_lowercase()) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn dedup_case_collisions_for_host(set: BTreeSet<String>) -> Vec<String> {
+    set.into_iter().collect()
+}
+
+fn parse_git_staged_nul(
+    buf: &[u8],
+    skip_dirs: &[&str],
+    is_kit_root: bool,
+    out: &mut BTreeSet<String>,
+) {
     for rec in buf.split(|&b| b == 0) {
         if rec.is_empty() {
             continue;
@@ -128,10 +228,39 @@ fn parse_git_staged_nul(buf: &[u8], skip_dirs: &[&str], out: &mut BTreeSet<Strin
         if !matches!(mode, "100644" | "100755") {
             continue;
         }
-        if is_clean_non_skipped_rel_path(rel_path, skip_dirs) {
+        if is_clean_tracked_rel_path(rel_path, skip_dirs, is_kit_root) {
             out.insert(rel_path.to_string());
         }
     }
+}
+
+fn is_ambiguous_root_only_skip_dir(seg: &str) -> bool {
+    matches!(seg, "target" | "build" | "dist" | "coverage" | "out")
+}
+
+fn is_clean_tracked_rel_path(rel_posix: &str, skip_dirs: &[&str], is_kit_root: bool) -> bool {
+    if rel_posix.is_empty() || rel_posix.starts_with('/') || rel_posix.contains('\\') {
+        return false;
+    }
+    let mut seg_iter = rel_posix.split('/').peekable();
+    let mut depth = 0usize;
+    while let Some(seg) = seg_iter.next() {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return false;
+        }
+        let is_parent_dir = seg_iter.peek().is_some();
+        if is_parent_dir && skip_dirs.contains(&seg) {
+            if seg == "templates" {
+                if is_kit_root && depth == 0 {
+                    return false;
+                }
+            } else if depth == 0 || !is_ambiguous_root_only_skip_dir(seg) {
+                return false;
+            }
+        }
+        depth += 1;
+    }
+    true
 }
 
 fn parse_git_others_nul(
@@ -417,6 +546,16 @@ mod tests {
         let bin_file = dir.path.join("blob.bin");
         fs::write(&bin_file, b"abc\0def").unwrap();
         assert!(read_utf8_bounded_single_open(&bin_file, 1024).is_none());
+
+        // Legacy ISO-8859-1 / Latin-1 source text (no NUL bytes) decodes lossily instead of dropping
+        let latin1_file = dir.path.join("legacy_driver.c");
+        fs::write(
+            &latin1_file,
+            b"/* Copyright \xa9 1998 */\nint init_drv(void) { return 0; }\n",
+        )
+        .unwrap();
+        let decoded = read_utf8_bounded_single_open(&latin1_file, 1024).unwrap();
+        assert!(decoded.contains("int init_drv(void)"));
     }
 
     #[test]
@@ -456,9 +595,15 @@ mod tests {
             return;
         }
         fs::create_dir_all(dir.path.join("src")).unwrap();
+        fs::create_dir_all(dir.path.join("drivers/target")).unwrap();
         fs::create_dir_all(dir.path.join("rustdoc")).unwrap();
         fs::create_dir_all(dir.path.join("target")).unwrap();
         fs::write(dir.path.join("src/keep.rs"), "pub fn keep() {}\n").unwrap();
+        fs::write(
+            dir.path.join("drivers/target/scsi.c"),
+            "int scsi() { return 0; }\n",
+        )
+        .unwrap();
         fs::write(dir.path.join("rustdoc/tracked_doc.js"), "// tracked gen\n").unwrap();
         fs::write(
             dir.path.join("target/untracked_gen.rs"),
@@ -474,6 +619,7 @@ mod tests {
                 "core.autocrlf=false",
                 "add",
                 "src/keep.rs",
+                "drivers/target/scsi.c",
                 "rustdoc/tracked_doc.js",
             ])
             .status()
@@ -485,7 +631,11 @@ mod tests {
         let listed = list_repo_files(&dir.path, &[".git", "rustdoc", "target"]);
         assert_eq!(
             listed,
-            vec!["src/keep.rs".to_string(), "src/untracked.rs".to_string()]
+            vec![
+                "drivers/target/scsi.c".to_string(),
+                "src/keep.rs".to_string(),
+                "src/untracked.rs".to_string()
+            ]
         );
     }
 }

@@ -3079,3 +3079,127 @@ fn assert_tasks_orchestrate_and_guard_nul(dir_path: &Path, root: &str) {
         "expected secret violation in non-ASCII file, got: {g_json:?}"
     );
 }
+
+#[test]
+fn v213_init_help_yes_hook_agent_and_brownfield_ratchets() {
+    let help = run_cli(&["init", "--help"]);
+    assert_eq!(help.code, 0, "stderr: {}", help.stderr);
+    assert!(
+        help.stdout.contains("init")
+            || help.stderr.contains("init")
+            || help.stdout.contains("Usage")
+            || help.stdout.contains("interlinked")
+    );
+
+    let dir = TempDir::new("v213-init");
+    fs::create_dir_all(dir.path().join(".github")).unwrap();
+    fs::write(
+        dir.path().join(".github/PULL_REQUEST_TEMPLATE.md"),
+        "## PR\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"brown\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/legacy.rs"),
+        "pub fn legacy() { let _ = Some(1).unwrap(); }\n",
+    )
+    .unwrap();
+    let mut agents = String::from("# Brownfield Hub\n");
+    for i in 0..129 {
+        agents.push_str(&format!("line {i}\n"));
+    }
+    fs::write(dir.path().join("AGENTS.md"), agents).unwrap();
+
+    let root = dir.path().to_str().unwrap();
+    let init = run_cli(&["init", "-y", "--target", root, "--json"]);
+    assert_eq!(init.code, 0, "stderr: {}", init.stderr);
+
+    let agents_md = fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+    assert!(agents_md.contains("# Brownfield Hub"));
+    let fitness = fs::read_to_string(dir.path().join(".agents/fitness.json")).unwrap();
+    assert!(
+        fitness.contains("src/legacy.rs"),
+        "Day-1 unwrap debt should be quarantined: {fitness}"
+    );
+    let pem_begin = concat!("-----BEGIN RSA ", "PRIVATE KEY-----");
+    let pem_end = concat!("-----END RSA ", "PRIVATE KEY-----");
+    fs::write(
+        dir.path().join("id_rsa"),
+        format!("{pem_begin}\nMIIB\n{pem_end}\n"),
+    )
+    .unwrap();
+
+    let verify = run_cli(&["verify", "--target", root, "--json"]);
+    let vj = parse_stdout_json(&verify);
+    let errors = vj
+        .get("errors")
+        .and_then(JsonValue::as_array)
+        .map(<[JsonValue]>::to_vec)
+        .unwrap_or_default();
+    assert!(
+        !errors
+            .iter()
+            .any(|e| e.as_str().is_some_and(|s| s.contains("must be <"))),
+        "preserved AGENTS.md budget should ratchet: {errors:?}"
+    );
+
+    fs::write(
+        dir.path().join("src/fresh.rs"),
+        "pub fn fresh() { let _ = Some(1).unwrap(); }\n",
+    )
+    .unwrap();
+    let verify2 = run_cli(&["verify", "--target", root, "--json"]);
+    let v2 = parse_stdout_json(&verify2);
+    let errors2 = v2
+        .get("errors")
+        .and_then(JsonValue::as_array)
+        .map(<[JsonValue]>::to_vec)
+        .unwrap_or_default();
+    assert!(
+        errors2
+            .iter()
+            .any(|e| e.as_str().is_some_and(|s| s.contains("src/fresh.rs"))),
+        "new unwrap after init must still fail: {errors2:?}"
+    );
+    assert!(
+        errors2
+            .iter()
+            .any(|e| e.as_str().is_some_and(|s| s.contains("id_rsa"))),
+        "committed private keys must never be auto-quarantined: {errors2:?}"
+    );
+
+    let hook = run_cli(&[
+        "hook", "--agent", "claude", "--event", "Stop", "--target", root,
+    ]);
+    assert_ne!(
+        hook.code, 2,
+        "hook --agent should be accepted: {}",
+        hook.stderr
+    );
+
+    let fresh = TempDir::new("v213-pr-case");
+    fs::create_dir_all(fresh.path().join(".github")).unwrap();
+    fs::write(
+        fresh.path().join(".github/PULL_REQUEST_TEMPLATE.md"),
+        "## PR\n",
+    )
+    .unwrap();
+    fs::write(
+        fresh.path().join("Cargo.toml"),
+        "[package]\nname = \"case\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let fresh_root = fresh.path().to_str().unwrap();
+    let init_fresh = run_cli(&["init", "-y", "--target", fresh_root, "--json"]);
+    assert_eq!(init_fresh.code, 0, "stderr: {}", init_fresh.stderr);
+    let rendered = fs::read_to_string(fresh.path().join("AGENTS.md")).unwrap();
+    assert!(
+        rendered.contains("./.github/PULL_REQUEST_TEMPLATE.md"),
+        "init must render the on-disk PR template casing, got: {rendered}"
+    );
+}

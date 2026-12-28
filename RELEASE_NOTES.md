@@ -4,6 +4,13 @@ Conflict-free release fragments live in [`release_notes/`](./release_notes/READM
 
 <!-- interlinked:fragments -->
 
+## v21.3.0 (2026-12-29)
+
+- **Performance & Correctness (Mega-Repo Engine Hardening):** Closed remaining `v21.2.0` mega-repo gaps on `vectorcraft`, `artcraft-services`, `nixpkgs`, `linux`, and `llvm-project`:
+  - **`$O(|\text{diff}|)$ `verify --changed`:** Filtered verification now resolves only the changed path set instead of listing the whole tree, skips binary/media extensions before open, and reuses shared Rust/Python scrubbers to drop doctest/string/PEM-comment/`AKIA…EXAMPLE` false positives.
+  - **Single-pass `map` graph:** Builds the reference graph once, raises the source cap to `2 MiB`, de-prioritizes `vendor/` PageRank, bounds topology/impact JSON with exact counts, locality-disambiguates multi-arch `#include`s, and adds `.nix`/`.td`/`.def`/`.mts`/WGSL/WIT plus tokenized `$O(1)$` test-stem impact.
+  - **Deterministic Day-1 CLI:** Sorted BFS pack detection (`Kbuild`, Cargo-less `rust/kernel/`, Nixpkgs `pkgs/` guard, exact `*.ext` globs), single-subprocess dirty-file collection, preserved `AGENTS.md` budget ratchet, case-exact PR-template links, Day-1 brownfield fitness quarantine, and `init -y` / `<cmd> --help` / `hook --agent` ergonomics.
+
 ## v21.2.0 (2026-12-29)
 
 - **Performance (Mega-Repo Performance Engine):** Scaled repository discovery, verification, code-graph mapping, and lifecycle hooks to `80k–200k+`-file monorepos (`torvalds/linux`, `llvm/llvm-project`, `NixOS/nixpkgs`, and `storytold` scale):

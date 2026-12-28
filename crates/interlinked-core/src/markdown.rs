@@ -388,22 +388,37 @@ pub fn extract_relative_links(md: &str) -> Vec<(usize, String)> {
 fn extract_raw_targets_from_line(line: &str) -> Vec<String> {
     let bytes = line.as_bytes();
     let mut out = Vec::new();
-    let mut saw_open_bracket = false;
+    let mut bracket_depth = 0usize;
+    let mut valid_link_open = false;
     let mut i = 0usize;
 
     while i < bytes.len() {
         if bytes[i] == b'[' {
-            saw_open_bracket = true;
+            let prev_is_ident =
+                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if bracket_depth == 0 {
+                valid_link_open = !prev_is_ident;
+            }
+            bracket_depth += 1;
             i += 1;
             continue;
         }
-        if saw_open_bracket
-            && bytes[i] == b']'
-            && bytes.get(i + 1) == Some(&b'(')
-            && let Some((raw, next_i)) = parse_paren_link_target(line, i + 2)
-        {
-            out.push(raw.to_string());
-            i = next_i;
+        if bytes[i] == b']' {
+            bracket_depth = bracket_depth.saturating_sub(1);
+            if bracket_depth == 0
+                && valid_link_open
+                && bytes.get(i + 1) == Some(&b'(')
+                && let Some((raw, next_i)) = parse_paren_link_target(line, i + 2)
+            {
+                valid_link_open = false;
+                out.push(raw.to_string());
+                i = next_i;
+                continue;
+            }
+            if bracket_depth == 0 {
+                valid_link_open = false;
+            }
+            i += 1;
             continue;
         }
         if let Some((attr_val, next_i)) = try_parse_html_link_attr(line, i) {
@@ -501,7 +516,7 @@ fn clean_relative_target(raw: &str) -> Option<String> {
     }
     let no_frag = unwrapped.split('#').next().unwrap_or("");
     let no_query = no_frag.split('?').next().unwrap_or("").trim();
-    if no_query.is_empty() {
+    if no_query.is_empty() || no_query.contains("::") {
         None
     } else {
         Some(no_query.to_string())
@@ -634,6 +649,19 @@ UTF-8 en-dash s–x and h–y and Diátaxis prose before [Wiki](./wiki/Home.md).
                 (7, "../README.md".to_string()),
                 (8, "./wiki/Home.md".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn extract_relative_links_ignores_rustdoc_intradoc_math_indexing_and_preserves_unicode() {
+        let md = "\
+Rustdoc `[Canvas](super::Canvas)`, [Dialog](crate::dialog::DialogHost), [Role](field@KeyRole::pages).
+Math matrix M[i](x) + fn_table[0](arg) vs real ([Guide](./café.md)) and ![Icon](./图标.svg).
+";
+        let links = extract_relative_links(md);
+        assert_eq!(
+            links,
+            vec![(2, "./café.md".to_string()), (2, "./图标.svg".to_string()),]
         );
     }
 }

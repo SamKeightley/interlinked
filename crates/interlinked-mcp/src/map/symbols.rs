@@ -103,10 +103,16 @@ impl CargoWorkspace {
 
     pub(super) fn crate_for_path(&self, rel_posix: &str) -> Option<&CargoCrateInfo> {
         for (dir, name) in &self.by_dir_desc {
-            if dir.is_empty()
-                || rel_posix
-                    .strip_prefix(dir.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
+            if dir.is_empty() {
+                return if is_rust_path(rel_posix) {
+                    self.crates.get(name)
+                } else {
+                    None
+                };
+            }
+            if rel_posix
+                .strip_prefix(dir.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
             {
                 return self.crates.get(name);
             }
@@ -345,6 +351,8 @@ pub(super) fn is_ts_js_path(path: &str) -> bool {
             || e.eq_ignore_ascii_case("jsx")
             || e.eq_ignore_ascii_case("mjs")
             || e.eq_ignore_ascii_case("cjs")
+            || e.eq_ignore_ascii_case("mts")
+            || e.eq_ignore_ascii_case("cts")
     })
 }
 
@@ -360,7 +368,17 @@ pub(super) fn is_c_cpp_path(path: &str) -> bool {
             || e.eq_ignore_ascii_case("hxx")
             || e.eq_ignore_ascii_case("inc")
             || e.eq_ignore_ascii_case("inl")
+            || e.eq_ignore_ascii_case("def")
+            || e.eq_ignore_ascii_case("td")
     })
+}
+
+pub(super) fn is_nix_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| e.eq_ignore_ascii_case("nix"))
+}
+
+pub(super) fn is_shader_or_idl_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| e.eq_ignore_ascii_case("wgsl") || e.eq_ignore_ascii_case("wit"))
 }
 
 pub(super) fn is_supported_source_path(path: &str) -> bool {
@@ -369,6 +387,8 @@ pub(super) fn is_supported_source_path(path: &str) -> bool {
         || is_ts_js_path(path)
         || is_go_path(path)
         || is_c_cpp_path(path)
+        || is_nix_path(path)
+        || is_shader_or_idl_path(path)
 }
 
 // ---------------------------------------------------------------------------
@@ -387,6 +407,9 @@ pub(super) fn extract_file_symbols(
     let is_ts = !is_py && is_ts_js_path(rel_path);
     let is_go = !is_py && !is_ts && is_go_path(rel_path);
     let is_c = !is_py && !is_ts && !is_go && is_c_cpp_path(rel_path);
+    let is_nix = !is_py && !is_ts && !is_go && !is_c && is_nix_path(rel_path);
+    let is_shader =
+        !is_py && !is_ts && !is_go && !is_c && !is_nix && is_shader_or_idl_path(rel_path);
 
     let mut display = Vec::new();
     let mut seen = BTreeSet::new();
@@ -400,6 +423,10 @@ pub(super) fn extract_file_symbols(
             extract_go_symbol(trimmed)
         } else if is_c {
             extract_c_cpp_symbol(trimmed)
+        } else if is_nix {
+            extract_nix_symbol(trimmed)
+        } else if is_shader {
+            extract_shader_or_idl_symbol(trimmed)
         } else {
             None
         };
@@ -704,6 +731,9 @@ fn extract_c_cpp_symbol(trimmed: &str) -> Option<String> {
     if trimmed.starts_with('#') || trimmed.starts_with("//") || trimmed.starts_with("/*") {
         return None;
     }
+    if trimmed.starts_with("static ") {
+        return None;
+    }
     for prefix in ["struct ", "class ", "enum ", "enum class "] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
             return take_ident(rest);
@@ -733,6 +763,30 @@ fn extract_c_cpp_symbol(trimmed: &str) -> Option<String> {
             .first()
             .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
     valid.then(|| candidate.to_string())
+}
+
+fn extract_nix_symbol(trimmed: &str) -> Option<String> {
+    if trimmed.starts_with('#') || trimmed.starts_with('{') || trimmed.starts_with('}') {
+        return None;
+    }
+    let (name, rest) = trimmed.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() || name.contains('.') || name.contains(' ') {
+        return None;
+    }
+    if !rest.contains(';') && !rest.contains('{') {
+        return None;
+    }
+    take_ident(name)
+}
+
+fn extract_shader_or_idl_symbol(trimmed: &str) -> Option<String> {
+    for prefix in ["fn ", "struct ", "interface ", "world "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return take_ident(rest);
+        }
+    }
+    None
 }
 
 fn take_ident(s: &str) -> Option<String> {

@@ -1,8 +1,8 @@
 //! Bounded repository walk plus pack/domain/preset detection for native Day-2 commands.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use interlinked_core::json::JsonValue;
 use interlinked_core::registry::Registry;
@@ -37,41 +37,75 @@ pub(crate) struct RepoScan {
     pub mentions_scientific: bool,
 }
 
-pub(crate) fn scan_repo(root: &Path) -> RepoScan {
-    let mut scan = RepoScan::default();
-    walk(root, root, 0, &mut scan);
-    scan
+fn is_nixpkgs_collection(root: &Path) -> bool {
+    (root.join("flake.nix").is_file() || root.join("default.nix").is_file())
+        && root.join("pkgs").is_dir()
+        && !root.join("Cargo.toml").is_file()
+        && !root.join("package.json").is_file()
+        && !root.join("pyproject.toml").is_file()
 }
 
-fn walk(root: &Path, dir: &Path, depth: usize, scan: &mut RepoScan) {
-    if depth > 5 || scan.files.len() >= 4000 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if scan.files.len() >= 4000 {
-            return;
+pub(crate) fn scan_repo(root: &Path) -> RepoScan {
+    let mut scan = RepoScan::default();
+    let nixpkgs_collection = is_nixpkgs_collection(root);
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    queue.push_back((root.to_path_buf(), 0));
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth > 5 || scan.files.len() >= 4000 {
+            continue;
         }
-        let Ok(ft) = entry.file_type() else {
+        let Ok(read_dir) = fs::read_dir(&dir) else {
             continue;
         };
-        if ft.is_symlink() {
-            continue;
+        let mut entries: Vec<(String, String, PathBuf, fs::FileType)> = Vec::new();
+        for entry in read_dir.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            entries.push((lower, name, entry.path(), ft));
         }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if ft.is_dir() {
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        for (_, name, path, ft) in &entries {
+            if scan.files.len() >= 4000 {
+                break;
+            }
+            if ft.is_file() {
+                record_scanned_file(root, path, name.clone(), &mut scan);
+            }
+        }
+
+        if scan.files.len() >= 4000 {
+            break;
+        }
+
+        for (lower, name, path, ft) in entries {
+            if !ft.is_dir() {
+                continue;
+            }
             if SKIP_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s)) {
                 continue;
             }
-            scan.dirs.insert(name.to_ascii_lowercase());
-            walk(root, &path, depth + 1, scan);
-        } else if ft.is_file() {
-            record_scanned_file(root, &path, name, scan);
+            if depth == 0
+                && nixpkgs_collection
+                && (name.eq_ignore_ascii_case("pkgs") || name.eq_ignore_ascii_case("nixos"))
+            {
+                continue;
+            }
+            scan.dirs.insert(lower);
+            if depth < 5 {
+                queue.push_back((path, depth + 1));
+            }
         }
     }
+
+    scan
 }
 
 fn record_scanned_file(root: &Path, path: &Path, name: String, scan: &mut RepoScan) {
@@ -127,11 +161,48 @@ fn mentions_scientific_token(text: &str) -> bool {
     false
 }
 
-fn glob_match(name: &str, pat: &str) -> bool {
-    if let Some(suffix) = pat.strip_prefix("*.") {
-        return name.ends_with(&format!(".{suffix}")) || name.ends_with(suffix);
+fn glob_match(text: &str, pat: &str) -> bool {
+    if pat.contains('/') {
+        let mut text_segs = text.split('/');
+        let mut pat_segs = pat.split('/');
+        loop {
+            match (text_segs.next(), pat_segs.next()) {
+                (Some(t), Some(p)) => {
+                    if !segment_glob_match(t, p) {
+                        return false;
+                    }
+                }
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
+    } else {
+        segment_glob_match(text, pat)
     }
-    name.eq_ignore_ascii_case(pat)
+}
+
+fn segment_glob_match(seg: &str, pat: &str) -> bool {
+    if pat == "*" {
+        return !seg.is_empty();
+    }
+    let seg_lower = seg.to_ascii_lowercase();
+    if let Some(ext) = pat.strip_prefix("*.") {
+        return seg_lower.ends_with(&format!(".{}", ext.to_ascii_lowercase()));
+    }
+    if let Some(suffix) = pat.strip_prefix('*') {
+        return seg_lower.ends_with(&suffix.to_ascii_lowercase());
+    }
+    if let Some(prefix) = pat.strip_suffix('*') {
+        return seg_lower.starts_with(&prefix.to_ascii_lowercase());
+    }
+    if let Some((prefix, suffix)) = pat.split_once('*') {
+        let p = prefix.to_ascii_lowercase();
+        let s = suffix.to_ascii_lowercase();
+        return seg_lower.len() >= p.len() + s.len()
+            && seg_lower.starts_with(&p)
+            && seg_lower.ends_with(&s);
+    }
+    seg.eq_ignore_ascii_case(pat)
 }
 
 pub(crate) fn detect_packs(root: &Path, manifest: &JsonValue) -> Vec<String> {
@@ -185,6 +256,15 @@ pub(crate) fn detect_packs_from_scan(
                     break;
                 }
             }
+        }
+        if !hit
+            && id == "rust"
+            && scan.files.iter().any(|f| {
+                let lower = f.to_ascii_lowercase();
+                lower.starts_with("rust/") && lower.ends_with(".rs")
+            })
+        {
+            hit = true;
         }
         if hit && !packs.iter().any(|p| p == id) {
             packs.push(id.to_string());
@@ -459,6 +539,53 @@ mod tests {
         assert!(scan.names.contains("pyproject.toml"));
         assert!(scan.exts.contains(".rs"));
         assert!(!scan.files.iter().any(|f| f.contains("node_modules")));
+        Ok(())
+    }
+
+    #[test]
+    fn v213_bfs_glob_kbuild_rust_and_nixpkgs_guard() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(!glob_match("publish", "*.sh"));
+        assert!(glob_match("install.sh", "*.sh"));
+        assert!(glob_match(
+            ".github/workflows/ci.yml",
+            ".github/workflows/*.yml"
+        ));
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "interlinked_detect_v213_{}_{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("rust/kernel"))?;
+        fs::write(root.join("Kbuild"), "obj-y += foo.o\n")?;
+        fs::write(root.join("Makefile"), "all:\n")?;
+        fs::write(root.join("rust/kernel/lib.rs"), "pub fn kernel() {}\n")?;
+        fs::write(root.join("publish"), "echo hi\n")?;
+        let scan = scan_repo(&root);
+        let manifest = parse_json(
+            r#"{"packs":[{"id":"c-cpp","detectFiles":["Kbuild","*.c","*.cpp"]},{"id":"rust","detectFiles":["Cargo.toml"]},{"id":"shell-and-automation","detectFiles":["Makefile","*.sh"]}]}"#,
+        )?;
+        let packs = detect_packs_from_scan(&root, &manifest, &scan);
+        let _ = fs::remove_dir_all(&root);
+        assert!(packs.contains(&"c-cpp".to_string()), "{packs:?}");
+        assert!(packs.contains(&"rust".to_string()), "{packs:?}");
+
+        let nix = std::env::temp_dir().join(format!(
+            "interlinked_detect_nix_{}_{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(nix.join("pkgs/hello"))?;
+        fs::write(nix.join("flake.nix"), "{}\n")?;
+        fs::write(
+            nix.join("pkgs/hello/Cargo.toml"),
+            "[package]\nname=\"hello\"\n",
+        )?;
+        let nix_scan = scan_repo(&nix);
+        let _ = fs::remove_dir_all(&nix);
+        assert!(!nix_scan.files.iter().any(|f| f.starts_with("pkgs/")));
         Ok(())
     }
 }

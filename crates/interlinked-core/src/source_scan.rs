@@ -6,6 +6,17 @@
 /// `#[cfg(test)]` and `#[test]` items/blocks cleanly by tracking `{}` brace depth.
 #[must_use]
 pub fn scrub_rust_comments_and_strings(src: &str, strip_cfg_test: bool) -> String {
+    scrub_rust_internal(src, true, strip_cfg_test)
+}
+
+/// Blanks `#[cfg(test)]`, `#[cfg(all(..., test, ...))]`, and `#[test]` items/blocks in Rust source
+/// (char-literal safely) while preserving all production comments and string literals intact.
+#[must_use]
+pub fn blank_rust_cfg_test_blocks(src: &str) -> String {
+    scrub_rust_internal(src, false, true)
+}
+
+fn scrub_rust_internal(src: &str, scrub_literals: bool, strip_cfg_test: bool) -> String {
     let bytes = src.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(len);
@@ -16,10 +27,15 @@ pub fn scrub_rust_comments_and_strings(src: &str, strip_cfg_test: bool) -> Strin
 
     while i < len {
         let b = bytes[i];
+        let in_test = pending_cfg_test || cfg_brace_depth > 0;
 
         if let Some(end) = try_find_comment_or_literal_end(src, bytes, i) {
             if let Some(slice) = src.get(i..end) {
-                push_spaces_preserving_newlines(slice, &mut out);
+                if scrub_literals || in_test {
+                    push_spaces_preserving_newlines(slice, &mut out);
+                } else {
+                    out.push_str(slice);
+                }
             }
             i = end;
             continue;
@@ -266,10 +282,130 @@ fn find_attribute_end(bytes: &[u8], mut i: usize) -> Option<usize> {
 
 fn is_test_only_attribute(inner: &str) -> bool {
     let compact: String = inner.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    compact == "cfg(test)"
-        || compact == "test"
-        || compact.ends_with("::test")
-        || compact.starts_with("cfg(all(test,")
+    if compact == "cfg(test)" || compact == "test" || compact.ends_with("::test") {
+        return true;
+    }
+    if let Some(body) = compact
+        .strip_prefix("cfg(all(")
+        .and_then(|s| s.strip_suffix("))"))
+    {
+        return body.split(',').any(|part| part == "test");
+    }
+    false
+}
+
+/// Replaces C/C++/TS/JS/Go `//` line comments, `/* ... */` block comments, and `"..."` / `'...'` /
+/// `` `...` `` string literals with spaces while preserving `\n` line counts.
+#[must_use]
+pub fn scrub_c_like_comments_and_strings(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = try_find_c_like_span_end(bytes, i) {
+            if let Some(slice) = src.get(i..end) {
+                push_spaces_preserving_newlines(slice, &mut out);
+            }
+            i = end;
+            continue;
+        }
+        let Some(ch) = src.get(i..).and_then(|s| s.chars().next()) else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn try_find_c_like_span_end(bytes: &[u8], i: usize) -> Option<usize> {
+    let b = *bytes.get(i)?;
+    if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+        return Some(find_line_comment_end(bytes, i + 2));
+    }
+    if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+        return Some(find_c_block_comment_end(bytes, i + 2));
+    }
+    if matches!(b, b'"' | b'\'' | b'`') {
+        return Some(find_delimited_string_end(bytes, i + 1, b));
+    }
+    None
+}
+
+fn find_c_block_comment_end(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() {
+        if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+            return i + 2;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn find_delimited_string_end(bytes: &[u8], mut i: usize, quote: u8) -> usize {
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[i] == quote || (quote != b'`' && bytes[i] == b'\n') {
+            return if bytes[i] == quote { i + 1 } else { i };
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// Replaces Python/Shell/Nix `#` line comments and triple/single quoted string literals
+/// (`"""..."""`, `'''...'''`, `"..."`, `'...'`) with spaces while preserving `\n` line counts.
+#[must_use]
+pub fn scrub_hash_comments_and_strings(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = try_find_hash_lang_span_end(bytes, i) {
+            if let Some(slice) = src.get(i..end) {
+                push_spaces_preserving_newlines(slice, &mut out);
+            }
+            i = end;
+            continue;
+        }
+        let Some(ch) = src.get(i..).and_then(|s| s.chars().next()) else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn try_find_hash_lang_span_end(bytes: &[u8], i: usize) -> Option<usize> {
+    let b = *bytes.get(i)?;
+    if b == b'#' {
+        return Some(find_line_comment_end(bytes, i + 1));
+    }
+    if matches!(b, b'"' | b'\'') {
+        if bytes.get(i + 1) == Some(&b) && bytes.get(i + 2) == Some(&b) {
+            return Some(find_triple_quote_end(bytes, i + 3, b));
+        }
+        return Some(find_delimited_string_end(bytes, i + 1, b));
+    }
+    None
+}
+
+fn find_triple_quote_end(bytes: &[u8], mut i: usize, q: u8) -> usize {
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[i] == q && bytes.get(i + 1) == Some(&q) && bytes.get(i + 2) == Some(&q) {
+            return i + 3;
+        }
+        i += 1;
+    }
+    bytes.len()
 }
 
 #[cfg(test)]
@@ -334,5 +470,37 @@ pub fn after_prod() -> i32 {
         assert!(prod_only.contains("pub fn before()"));
         assert!(prod_only.contains("pub fn after_prod()"));
         assert!(!prod_only.contains("ext_tests"));
+    }
+
+    #[test]
+    fn compound_cfg_all_unix_test_and_c_hash_scrubbers_preserve_lines() {
+        let rust_src = "\
+pub fn prod() -> u32 { 7 }
+#[cfg(all(unix, test))]
+mod unix_tests {
+    fn t() { let _ = Some(1).unwrap(); }
+}
+";
+        let scrubbed_rs = scrub_rust_comments_and_strings(rust_src, true);
+        assert!(!scrubbed_rs.contains(".unwrap()"));
+        assert_eq!(
+            scrubbed_rs.split('\n').count(),
+            rust_src.split('\n').count()
+        );
+
+        let c_src = "// Copyright license_word\n/* block\nsecret_word */\nconst char *s = \"str_word\";\nint real_sym() { return 0; }\n";
+        let scrubbed_c = scrub_c_like_comments_and_strings(c_src);
+        assert_eq!(scrubbed_c.split('\n').count(), c_src.split('\n').count());
+        assert!(!scrubbed_c.contains("license_word"));
+        assert!(!scrubbed_c.contains("secret_word"));
+        assert!(!scrubbed_c.contains("str_word"));
+        assert!(scrubbed_c.contains("int real_sym()"));
+
+        let py_src = "# shell=True in comment\ndoc = \"\"\"multi\npickle.load(x)\"\"\"\ndef run_clean():\n    return 1\n";
+        let scrubbed_py = scrub_hash_comments_and_strings(py_src);
+        assert_eq!(scrubbed_py.split('\n').count(), py_src.split('\n').count());
+        assert!(!scrubbed_py.contains("shell=True"));
+        assert!(!scrubbed_py.contains("pickle.load"));
+        assert!(scrubbed_py.contains("def run_clean():"));
     }
 }

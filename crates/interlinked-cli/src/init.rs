@@ -392,9 +392,8 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
 
     cfg.save(repo_root)?;
 
+    let had_existing_fitness = repo_root.join(".agents/fitness.json").is_file();
     let project_name = resolve_project_name(repo_root);
-    let agents_status =
-        write_root_agents_md(&registry, repo_root, &project_name, &cfg, opts.force)?;
 
     let installed_targets = install_pack_assets(
         &registry,
@@ -405,6 +404,21 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         &active_shims,
         opts.force,
     )?;
+
+    let agents_status =
+        write_root_agents_md(&registry, repo_root, &project_name, &cfg, opts.force)?;
+
+    if agents_status == "preserved"
+        && let Ok(content) = fs::read_to_string(repo_root.join("AGENTS.md"))
+    {
+        let existing_lines = content.lines().count();
+        if existing_lines >= cfg.max_agent_lines.saturating_sub(5) {
+            let ratcheted = existing_lines + 20;
+            cfg.max_agent_lines = ratcheted;
+            cfg.save(repo_root)?;
+            update_fitness_max_agent_lines(repo_root, ratcheted)?;
+        }
+    }
 
     if emit_agents {
         emit_claude_agents(repo_root, opts.force)?;
@@ -419,15 +433,6 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         Vec::new()
     };
 
-    write_lockfile(
-        repo_root,
-        &cfg.packs,
-        &cfg.domains,
-        None,
-        &posture,
-        multi_agent_default,
-    )?;
-
     if opts.stealth {
         apply_stealth_git_exclude(
             repo_root,
@@ -438,6 +443,19 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
     } else {
         ensure_standard_gitignore(repo_root, &manifest)?;
     }
+
+    if !had_existing_fitness {
+        calibrate_day1_brownfield_fitness(repo_root, &cfg)?;
+    }
+
+    write_lockfile(
+        repo_root,
+        &cfg.packs,
+        &cfg.domains,
+        None,
+        &posture,
+        multi_agent_default,
+    )?;
 
     Ok(InitReport {
         config: cfg,
@@ -468,9 +486,232 @@ fn write_root_agents_md(
     let raw_tpl = registry
         .get_file("templates/core/AGENTS.md")
         .unwrap_or_else(|| "# {{PROJECT_NAME}}\n\n> {{PROJECT_SUMMARY}}\n".to_string());
-    let rendered = render_core_template(&raw_tpl, project_name, cfg);
+    let mut rendered = render_core_template(&raw_tpl, project_name, cfg);
+    if let Some(actual_name) = resolve_github_pr_template_name(repo_root)
+        && actual_name != "pull_request_template.md"
+    {
+        rendered = rendered.replace(
+            "./.github/pull_request_template.md",
+            &format!("./.github/{actual_name}"),
+        );
+    }
     atomic_write_lf(&agents_path, &rendered)?;
     Ok(if existed_before { "written" } else { "created" })
+}
+
+fn resolve_github_pr_template_name(repo_root: &Path) -> Option<String> {
+    let entries = fs::read_dir(repo_root.join(".github")).ok()?;
+    let mut ci_match: Option<String> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == "pull_request_template.md" {
+            return Some(name);
+        }
+        if name.eq_ignore_ascii_case("pull_request_template.md") && ci_match.is_none() {
+            ci_match = Some(name);
+        }
+    }
+    ci_match
+}
+
+fn update_fitness_max_agent_lines(repo_root: &Path, max_lines: usize) -> Result<(), CoreError> {
+    let fitness_path = canonicalize_confined(repo_root, Path::new(".agents/fitness.json"))?;
+    if !fitness_path.is_file() {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(&fitness_path)?;
+    let parsed = parse_json(&raw)?;
+    let Some(mut obj) = parsed.as_object().cloned() else {
+        return Ok(());
+    };
+    let target_val = i64::try_from(max_lines).unwrap_or(i64::MAX);
+    if obj.get("maxAgentLines").and_then(JsonValue::as_i64) != Some(target_val) {
+        obj.insert("maxAgentLines".to_string(), JsonValue::Int(target_val));
+        atomic_write_lf(&fitness_path, &JsonValue::Object(obj).to_pretty_string())?;
+    }
+    Ok(())
+}
+
+fn calibrate_day1_brownfield_fitness(repo_root: &Path, cfg: &RepoConfig) -> Result<(), CoreError> {
+    let fitness_path = canonicalize_confined(repo_root, Path::new(".agents/fitness.json"))?;
+    if !fitness_path.is_file() {
+        return Ok(());
+    }
+
+    for _ in 0..4 {
+        let verify_rep = interlinked_mcp::verify::run_verify(repo_root, cfg);
+        if verify_rep.ok {
+            break;
+        }
+
+        let mut max_lines_quarantine: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut banned_quarantine: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+        for err in &verify_rep.errors {
+            if let Some((label, rel_path)) = parse_max_file_lines_violation(err) {
+                max_lines_quarantine
+                    .entry(label.to_string())
+                    .or_default()
+                    .insert(rel_path.to_string());
+            } else if let Some((rule_name, rel_path)) = parse_banned_pattern_violation(err)
+                && !is_secret_fitness_rule(rule_name)
+            {
+                banned_quarantine
+                    .entry(rule_name.to_string())
+                    .or_default()
+                    .insert(rel_path.to_string());
+            }
+        }
+
+        if max_lines_quarantine.is_empty() && banned_quarantine.is_empty() {
+            break;
+        }
+
+        let raw = fs::read_to_string(&fitness_path)?;
+        let parsed = parse_json(&raw)?;
+        let Some(mut fitness_obj) = parsed.as_object().cloned() else {
+            break;
+        };
+
+        let mut changed = false;
+        if !max_lines_quarantine.is_empty()
+            && append_rule_exclusions(
+                &mut fitness_obj,
+                "maxFileLines",
+                "glob",
+                &max_lines_quarantine,
+            )
+        {
+            changed = true;
+        }
+        if !banned_quarantine.is_empty()
+            && append_rule_exclusions(
+                &mut fitness_obj,
+                "bannedPatterns",
+                "name",
+                &banned_quarantine,
+            )
+        {
+            changed = true;
+        }
+
+        if !changed {
+            break;
+        }
+
+        atomic_write_lf(
+            &fitness_path,
+            &JsonValue::Object(fitness_obj).to_pretty_string(),
+        )?;
+
+        if verify_rep.errors.len() < 16 {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+fn is_secret_fitness_rule(rule_name: &str) -> bool {
+    let lower = rule_name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "no-committed-private-key" | "no-aws-akia-literal"
+    ) || lower.contains("private-key")
+        || lower.contains("akia")
+        || lower.contains("secret")
+        || lower.contains("api-key")
+        || lower.contains("credential")
+}
+
+fn parse_max_file_lines_violation(msg: &str) -> Option<(&str, &str)> {
+    let rest = msg.strip_prefix("Fitness maxFileLines (")?;
+    let (label, after_label) = rest.split_once(") exceeded in ")?;
+    let (rel_path, _) = after_label
+        .split_once(": ")
+        .or_else(|| after_label.split_once(':'))?;
+    let rel_path = rel_path.trim();
+    if label.is_empty() || rel_path.is_empty() {
+        return None;
+    }
+    Some((label, rel_path))
+}
+
+fn parse_banned_pattern_violation(msg: &str) -> Option<(&str, &str)> {
+    let rest = msg.strip_prefix("Fitness bannedPattern '")?;
+    let (rule_name, after_name) = rest.split_once("' matched in ")?;
+    let trimmed = after_name.trim().trim_end_matches('.');
+    let rel_path = if let Some((path, line_part)) = trimmed.rsplit_once(':')
+        && line_part.chars().next().is_some_and(|c| c.is_ascii_digit())
+    {
+        path.trim()
+    } else if let Some((path, rem)) = trimmed.split_once(':')
+        && rem.chars().next().is_some_and(|c| c.is_ascii_digit())
+    {
+        path.trim()
+    } else {
+        return None;
+    };
+    if rule_name.is_empty() || rel_path.is_empty() {
+        return None;
+    }
+    Some((rule_name, rel_path))
+}
+
+fn append_rule_exclusions(
+    fitness_obj: &mut BTreeMap<String, JsonValue>,
+    array_key: &str,
+    fallback_key: &str,
+    quarantine: &BTreeMap<String, BTreeSet<String>>,
+) -> bool {
+    let Some(JsonValue::Array(rules)) = fitness_obj.get_mut(array_key) else {
+        return false;
+    };
+    let mut changed = false;
+    for rule in rules.iter_mut() {
+        let JsonValue::Object(rule_obj) = rule else {
+            continue;
+        };
+        let label = rule_obj
+            .get("name")
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| rule_obj.get(fallback_key).and_then(JsonValue::as_str))
+            .map(str::to_string);
+        let Some(label) = label else {
+            continue;
+        };
+        let Some(paths_to_add) = quarantine.get(&label) else {
+            continue;
+        };
+
+        let mut existing_excludes: Vec<String> = rule_obj
+            .get("excludeGlobs")
+            .and_then(JsonValue::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(JsonValue::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut rule_changed = false;
+        for rel_path in paths_to_add {
+            if !existing_excludes.iter().any(|e| e == rel_path) {
+                existing_excludes.push(rel_path.clone());
+                rule_changed = true;
+            }
+        }
+        if rule_changed {
+            rule_obj.insert(
+                "excludeGlobs".to_string(),
+                json_str_array(&existing_excludes),
+            );
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn ensure_standard_gitignore(repo_root: &Path, manifest: &JsonValue) -> Result<(), CoreError> {
@@ -995,6 +1236,12 @@ fn merge_fitness_defaults(repo_root: &Path, defaults_list: &[JsonValue]) -> Resu
     Ok(())
 }
 
+fn fitness_rule_key<'a>(item: &'a JsonValue, dedup_field: &str) -> Option<&'a str> {
+    item.get("name")
+        .and_then(JsonValue::as_str)
+        .or_else(|| item.get(dedup_field).and_then(JsonValue::as_str))
+}
+
 fn merge_fitness_rule_array(
     fitness_obj: &mut BTreeMap<String, JsonValue>,
     array_key: &str,
@@ -1008,13 +1255,13 @@ fn merge_fitness_rule_array(
         .unwrap_or_default();
     let mut seen: BTreeSet<String> = existing_arr
         .iter()
-        .filter_map(|item| item.get(dedup_field).and_then(JsonValue::as_str))
+        .filter_map(|item| fitness_rule_key(item, dedup_field))
         .map(str::to_string)
         .collect();
 
     let mut added = false;
     for rule in incoming {
-        if let Some(k) = rule.get(dedup_field).and_then(JsonValue::as_str)
+        if let Some(k) = fitness_rule_key(rule, dedup_field)
             && !seen.contains(k)
         {
             seen.insert(k.to_string());
