@@ -1,0 +1,31 @@
+{
+  "id": "i18n-time-and-text",
+  "name": "Internationalization, Time & Monetary Exactness",
+  "description": "Unicode grapheme and locale safety, Instant/UTC/IANA time-domain separation, and ISO-4217 integer money.",
+  "globs": [
+    "**/*i18n*",
+    "**/*locale*",
+    "**/*currency*",
+    "**/*money*",
+    "**/*timezone*"
+  ],
+  "files": [
+    {
+      "source": "templates/domains/i18n-time-and-text/rules/i18n-time-and-text.md",
+      "target": ".agents/rules/i18n-time-and-text.md"
+    },
+    {
+      "source": "templates/domains/i18n-time-and-text/skills/unicode-and-locale-safety/SKILL.md",
+      "target": ".agents/skills/unicode-and-locale-safety/SKILL.md"
+    },
+    {
+      "source": "templates/domains/i18n-time-and-text/skills/temporal-and-monetary-exactness/SKILL.md",
+      "target": ".agents/skills/temporal-and-monetary-exactness/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`i18n-time-and-text.md`](./rules/i18n-time-and-text.md) — Grapheme clusters, NFC identifiers, BiDi isolates, Instant/UTC/IANA clocks, and ISO-4217 minor units.",
+    "- Skill: [`unicode-and-locale-safety`](./skills/unicode-and-locale-safety/SKILL.md) — Audit grapheme slicing, NFC identifiers, and locale-explicit case folding.",
+    "- Skill: [`temporal-and-monetary-exactness`](./skills/temporal-and-monetary-exactness/SKILL.md) — Audit monotonic/UTC/IANA clocks and integer minor-unit money."
+  ]
+}

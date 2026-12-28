@@ -608,6 +608,11 @@
       "id": "graphics-rendering",
       "name": "Graphics, Frame Graphs & Rendering",
       "manifest": "templates/domains/graphics-rendering/pack.json"
+    },
+    {
+      "id": "i18n-time-and-text",
+      "name": "Internationalization, Time & Monetary Exactness",
+      "manifest": "templates/domains/i18n-time-and-text/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",
