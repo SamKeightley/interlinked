@@ -310,7 +310,20 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
     let registry = Registry::open_default();
     let manifest = registry.manifest_json()?;
     let project_name = resolve_project_name(repo_root);
-    let mut temp_cfg = RepoConfig::load_opt(repo_root)?.unwrap_or_default();
+    // `load_opt` fail-closes when a lockfile exists without policy. Upgrade is the
+    // recovery path for pre-v17 repos, so missing policy uses defaults and migration
+    // writes `.agents/interlinked.toml` after the catalog refresh.
+    let has_policy_file = repo_root
+        .join(interlinked_core::config::TOML_REL_PATH)
+        .is_file()
+        || repo_root
+            .join(interlinked_core::config::LEGACY_AUTONOMY_REL_PATH)
+            .is_file();
+    let mut temp_cfg = if has_policy_file {
+        RepoConfig::load_opt(repo_root)?.unwrap_or_default()
+    } else {
+        RepoConfig::default()
+    };
     temp_cfg.version = VERSION.to_string();
     temp_cfg.packs = packs;
     temp_cfg.domains = domains;
@@ -382,15 +395,24 @@ fn migrate_legacy_repo_artifacts(
             migrated.deny = legacy.deny;
         }
         migrated.save(repo_root)?;
-    } else if let Ok(Some(legacy)) = load_legacy_policy(repo_root)
-        && let Ok(Some(mut current)) = RepoConfig::load_opt(repo_root)
-        && current.allow.is_empty()
-        && current.deny.is_empty()
-        && (!legacy.allow.is_empty() || !legacy.deny.is_empty())
-    {
-        current.allow = legacy.allow;
-        current.deny = legacy.deny;
-        current.save(repo_root)?;
+    } else if let Ok(Some(mut current)) = RepoConfig::load_opt(repo_root) {
+        let mut changed = false;
+        if current.version != VERSION {
+            current.version = VERSION.to_string();
+            changed = true;
+        }
+        if let Ok(Some(legacy)) = load_legacy_policy(repo_root)
+            && current.allow.is_empty()
+            && current.deny.is_empty()
+            && (!legacy.allow.is_empty() || !legacy.deny.is_empty())
+        {
+            current.allow = legacy.allow;
+            current.deny = legacy.deny;
+            changed = true;
+        }
+        if changed {
+            current.save(repo_root)?;
+        }
     }
 
     // Remove unmodified legacy `.agents/autonomy.json` once migrated to `.agents/interlinked.toml`
@@ -512,5 +534,67 @@ mod tests {
             sha256_hex(normalize_lf(lf).as_bytes()),
             sha256_hex(normalize_lf(crlf).as_bytes())
         );
+    }
+
+    #[test]
+    fn pre_v17_lockfile_without_autonomy_json_upgrades_to_toml_cleanly() {
+        let tmp = std::env::temp_dir().join(format!(
+            "interlinked-pre-v17-upgrade-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".agents")).unwrap();
+        fs::write(tmp.join("AGENTS.md"), "# Hub\n").unwrap();
+        fs::write(tmp.join(".agents/interlinked.py"), "# legacy v16\n").unwrap();
+        fs::write(
+            tmp.join(".agents/interlinked.lock.json"),
+            r#"{"schemaVersion":"1.0.0","interlinkedVersion":"16.0.1","packs":["rust"],"domains":["testing-architecture"],"skipPaths":[],"managedFiles":{}}"#,
+        )
+        .unwrap();
+
+        let res = run_upgrade(&tmp, false).unwrap();
+        assert_eq!(res.get("ok").and_then(JsonValue::as_bool), Some(true));
+        assert!(tmp.join(".agents/interlinked.toml").is_file());
+        assert!(!tmp.join(".agents/interlinked.py").exists());
+        let cfg = RepoConfig::load_opt(&tmp).unwrap().unwrap();
+        assert_eq!(cfg.version, VERSION);
+        assert_eq!(cfg.packs, vec!["rust".to_string()]);
+        assert_eq!(cfg.domains, vec!["testing-architecture".to_string()]);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn upgrade_refreshes_interlinked_toml_version() {
+        let tmp = std::env::temp_dir().join(format!(
+            "interlinked-upgrade-toml-version-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".agents")).unwrap();
+        fs::write(tmp.join("AGENTS.md"), "# Hub\n").unwrap();
+        let cfg = RepoConfig {
+            version: "21.1.0".to_string(),
+            packs: vec!["rust".to_string()],
+            ..RepoConfig::default()
+        };
+        cfg.save(&tmp).unwrap();
+        fs::write(
+            tmp.join(".agents/interlinked.lock.json"),
+            r#"{"schemaVersion":"1.0.0","interlinkedVersion":"21.1.0","packs":["rust"],"domains":[],"skipPaths":[],"managedFiles":{}}"#,
+        )
+        .unwrap();
+
+        let res = run_upgrade(&tmp, false).unwrap();
+        assert_eq!(res.get("ok").and_then(JsonValue::as_bool), Some(true));
+        let loaded = RepoConfig::load_opt(&tmp).unwrap().unwrap();
+        assert_eq!(loaded.version, VERSION);
+        let lock =
+            parse_json(&fs::read_to_string(tmp.join(".agents/interlinked.lock.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            lock.get("interlinkedVersion").and_then(JsonValue::as_str),
+            Some(VERSION)
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

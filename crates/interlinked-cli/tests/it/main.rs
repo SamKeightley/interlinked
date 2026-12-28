@@ -1132,6 +1132,62 @@ fn inspect_apply_budget_upgrade_detect_game_and_refresh_catalog() {
 }
 
 #[test]
+fn upgrade_migrates_pre_v17_lockfile_and_refreshes_toml_version() {
+    let legacy = TempDir::new("pre-v17-upgrade");
+    fs::create_dir_all(legacy.path().join(".agents")).unwrap();
+    fs::write(legacy.path().join("AGENTS.md"), "# Hub\n").unwrap();
+    fs::write(
+        legacy.path().join(".agents/interlinked.py"),
+        "# legacy v16\n",
+    )
+    .unwrap();
+    fs::write(
+        legacy.path().join(".agents/interlinked.lock.json"),
+        r#"{"schemaVersion":"1.0.0","interlinkedVersion":"16.0.1","packs":["rust"],"domains":["testing-architecture"],"skipPaths":[],"managedFiles":{}}"#,
+    )
+    .unwrap();
+    let root = legacy.path().to_str().unwrap();
+    let upgraded = run_cli(&["upgrade", "--target", root, "--json"]);
+    assert_eq!(upgraded.code, 0, "stderr: {}", upgraded.stderr);
+    assert!(legacy.path().join(".agents/interlinked.toml").is_file());
+    assert!(!legacy.path().join(".agents/interlinked.py").exists());
+    let toml = fs::read_to_string(legacy.path().join(".agents/interlinked.toml")).unwrap();
+    assert!(
+        toml.contains(&format!("version = \"{}\"", interlinked_core::VERSION)),
+        "toml: {toml}"
+    );
+
+    let current = TempDir::new("toml-version-upgrade");
+    let current_root = current.path().to_str().unwrap();
+    fs::write(
+        current.path().join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        run_cli(&["init", "--target", current_root, "--json"]).code,
+        0
+    );
+    let toml_path = current.path().join(".agents/interlinked.toml");
+    let lock_path = current.path().join(".agents/interlinked.lock.json");
+    let stale_toml = fs::read_to_string(&toml_path)
+        .unwrap()
+        .replace(interlinked_core::VERSION, "21.1.0");
+    let stale_lock = fs::read_to_string(&lock_path)
+        .unwrap()
+        .replace(interlinked_core::VERSION, "21.1.0");
+    fs::write(&toml_path, stale_toml).unwrap();
+    fs::write(&lock_path, stale_lock).unwrap();
+    let refreshed = run_cli(&["upgrade", "--target", current_root, "--json"]);
+    assert_eq!(refreshed.code, 0, "stderr: {}", refreshed.stderr);
+    let toml_after = fs::read_to_string(&toml_path).unwrap();
+    assert!(
+        toml_after.contains(&format!("version = \"{}\"", interlinked_core::VERSION)),
+        "toml: {toml_after}"
+    );
+}
+
+#[test]
 fn rust_security_parity_shell_wrappers_unmapped_mutating_tools_and_lock_fail_closed() {
     let dir = TempDir::new("sec-parity");
     let root = dir.path().to_str().unwrap();
