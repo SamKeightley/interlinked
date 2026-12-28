@@ -5,11 +5,15 @@ use std::path::Path;
 
 use crate::CoreError;
 use crate::json::{JsonValue, parse_json};
-use crate::util::atomic_write_lf;
+use crate::util::{acquire_advisory_lock, atomic_write_lf};
 
 pub const TOML_REL_PATH: &str = ".agents/interlinked.toml";
 pub const LEGACY_AUTONOMY_REL_PATH: &str = ".agents/autonomy.json";
 pub const LOCK_REL_PATH: &str = ".agents/interlinked.lock.json";
+pub const SESSION_REL_PATH: &str = ".agents/.autonomy-session.json";
+pub const CONFIG_LOCK_REL_PATH: &str = ".agents/.autonomy.lock";
+pub const CORRUPT_TOML_REL_PATH: &str = ".agents/.interlinked.toml.corrupt";
+pub const CORRUPT_LEGACY_REL_PATH: &str = ".agents/.autonomy.json.corrupt";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AutonomyLevel {
@@ -215,13 +219,63 @@ impl RepoConfig {
         Ok(None)
     }
 
+    /// Loads repo policy and merges gitignored session grants from
+    /// `.agents/.autonomy-session.json`. Session grants never rewrite repo policy.
+    pub fn load_opt_with_session(repo_root: &Path) -> Result<Option<Self>, CoreError> {
+        let mut cfg = Self::load_opt(repo_root)?;
+        if let Some(ref mut loaded) = cfg {
+            merge_session_allows(repo_root, loaded)?;
+        }
+        Ok(cfg)
+    }
+
     pub fn load_or_default(repo_root: &Path) -> Result<Self, CoreError> {
-        Ok(Self::load_opt(repo_root)?.unwrap_or_default())
+        Ok(Self::load_opt_with_session(repo_root)?.unwrap_or_default())
     }
 
     pub fn save(&self, repo_root: &Path) -> Result<(), CoreError> {
+        let lock_path = repo_root.join(CONFIG_LOCK_REL_PATH);
+        let _guard = acquire_advisory_lock(&lock_path)?;
+        self.save_unlocked(repo_root)
+    }
+
+    fn save_unlocked(&self, repo_root: &Path) -> Result<(), CoreError> {
         let dest = repo_root.join(TOML_REL_PATH);
-        atomic_write_lf(&dest, &self.to_toml_string())
+        let rendered = self.to_toml_string();
+        atomic_write_lf(&dest, &rendered)?;
+        let written = fs::read_to_string(&dest)?;
+        Self::parse_toml(&written)?;
+        Ok(())
+    }
+
+    /// Adds a family to the gitignored session allowlist without mutating repo policy.
+    pub fn add_session_allow(repo_root: &Path, family: &str) -> Result<Vec<String>, CoreError> {
+        let lock_path = repo_root.join(CONFIG_LOCK_REL_PATH);
+        let _guard = acquire_advisory_lock(&lock_path)?;
+        let mut allow = load_session_allows(repo_root)?;
+        if !allow.iter().any(|x| x.eq_ignore_ascii_case(family)) {
+            allow.push(family.to_string());
+        }
+        save_session_allows(repo_root, &allow)?;
+        Ok(allow)
+    }
+
+    /// Rewrites a malformed policy file to a valid default after quarantining the corrupt bytes.
+    /// Other commands stay fail-closed until this explicit repair runs.
+    pub fn repair(repo_root: &Path) -> Result<Self, CoreError> {
+        let lock_path = repo_root.join(CONFIG_LOCK_REL_PATH);
+        let _guard = acquire_advisory_lock(&lock_path)?;
+        quarantine_if_present(
+            &repo_root.join(TOML_REL_PATH),
+            &repo_root.join(CORRUPT_TOML_REL_PATH),
+        )?;
+        quarantine_if_present(
+            &repo_root.join(LEGACY_AUTONOMY_REL_PATH),
+            &repo_root.join(CORRUPT_LEGACY_REL_PATH),
+        )?;
+        let cfg = Self::default();
+        cfg.save_unlocked(repo_root)?;
+        Ok(cfg)
     }
 
     pub fn to_toml_string(&self) -> String {
@@ -616,6 +670,69 @@ fn format_toml_list(items: &[String]) -> String {
     JsonValue::Array(vals).to_compact_string()
 }
 
+fn merge_session_allows(repo_root: &Path, cfg: &mut RepoConfig) -> Result<(), CoreError> {
+    for family in load_session_allows(repo_root)? {
+        if !cfg.allow.iter().any(|x| x.eq_ignore_ascii_case(&family)) {
+            cfg.allow.push(family);
+        }
+    }
+    Ok(())
+}
+
+fn load_session_allows(repo_root: &Path) -> Result<Vec<String>, CoreError> {
+    let path = repo_root.join(SESSION_REL_PATH);
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&path)?;
+    let parsed = parse_json(&text)
+        .map_err(|e| CoreError::MalformedConfig(format!("invalid {SESSION_REL_PATH}: {e}")))?;
+    let obj = parsed.as_object().ok_or_else(|| {
+        CoreError::MalformedConfig(format!("{SESSION_REL_PATH} root must be an object"))
+    })?;
+    let Some(JsonValue::Array(items)) = obj.get("allow") else {
+        return Err(CoreError::MalformedConfig(format!(
+            "{SESSION_REL_PATH} 'allow' must be an array"
+        )));
+    };
+    let mut allow = Vec::new();
+    for item in items {
+        let Some(family) = item.as_str() else {
+            return Err(CoreError::MalformedConfig(format!(
+                "{SESSION_REL_PATH} allow items must be strings"
+            )));
+        };
+        if !family.trim().is_empty() {
+            allow.push(family.trim().to_string());
+        }
+    }
+    Ok(allow)
+}
+
+fn save_session_allows(repo_root: &Path, allow: &[String]) -> Result<(), CoreError> {
+    let mut map = std::collections::BTreeMap::new();
+    map.insert(
+        "allow".to_string(),
+        JsonValue::Array(allow.iter().cloned().map(JsonValue::Str).collect()),
+    );
+    atomic_write_lf(
+        &repo_root.join(SESSION_REL_PATH),
+        &JsonValue::Object(map).to_pretty_string(),
+    )
+}
+
+fn quarantine_if_present(src: &Path, dest: &Path) -> Result<(), CoreError> {
+    if src.is_file() {
+        let bytes = fs::read(src)?;
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(dest, bytes)?;
+        fs::remove_file(src)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -745,6 +862,40 @@ max_agent_lines = 95
             err.to_string().contains("fail-closed"),
             "unexpected error: {err}"
         );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn session_allows_merge_without_rewriting_repo_policy() {
+        let tmp =
+            std::env::temp_dir().join(format!("interlinked-core-session-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".agents")).unwrap();
+        RepoConfig::default().save(&tmp).unwrap();
+        RepoConfig::add_session_allow(&tmp, "git push").unwrap();
+
+        let loaded = RepoConfig::load_or_default(&tmp).unwrap();
+        assert!(loaded.allow.iter().any(|x| x == "git push"));
+        let repo_only = RepoConfig::load_opt(&tmp).unwrap().unwrap();
+        assert!(repo_only.allow.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn repair_quarantines_malformed_toml_and_restores_valid_default() {
+        let tmp =
+            std::env::temp_dir().join(format!("interlinked-core-repair-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".agents")).unwrap();
+        fs::write(tmp.join(TOML_REL_PATH), "[autonomy]\nlevel = 9\n").unwrap();
+        assert!(RepoConfig::load_opt(&tmp).is_err());
+
+        let repaired = RepoConfig::repair(&tmp).unwrap();
+        assert_eq!(repaired.level, AutonomyLevel::L2Standard);
+        assert!(tmp.join(CORRUPT_TOML_REL_PATH).is_file());
+        assert!(RepoConfig::load_opt(&tmp).unwrap().is_some());
 
         let _ = fs::remove_dir_all(&tmp);
     }

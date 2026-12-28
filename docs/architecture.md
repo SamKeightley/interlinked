@@ -65,7 +65,7 @@ manifest.json + templates/ + evals/tasks.json ──▶ crates/interlinked-core/
 2. **Quarantined `unsafe` & strict lints:** `#![forbid(unsafe_code)]` holds across 6/7 crates, with `unwrap_used`, `expect_used`, `panic`, `todo`, `dbg_macro`, and `redundant_clone` denied workspace-wide.
 3. **Cross-artifact version parity:** `Cargo.toml`, `manifest.json`, `README.md`, `RELEASE_NOTES.md`, and `wiki/Home.md` stay locked to the same semantic version (`interlinked validate-kit --target .`).
 4. **Manifest authority:** Every core template, shim, stack, domain, preset, and `{{PLACEHOLDER}}` is declared in [`manifest.json`](../manifest.json) and verified in CI.
-5. **Fail-closed security gates:** Malformed `.agents/interlinked.toml` (or legacy `.agents/autonomy.json`), depth-exceeding JSON, unauthenticated non-loopback `--http` binds, disallowed HTTP `Origin` headers, Unicode homograph/BiDi payloads, and path-traversal inputs fail closed (see [`docs/assurance-ledger.md`](./assurance-ledger.md)).
+5. **Fail-closed security gates:** Malformed `.agents/interlinked.toml` (or legacy `.agents/autonomy.json`), depth-exceeding JSON, unauthenticated non-loopback `--http` binds, disallowed HTTP `Origin` headers, Unicode homograph/BiDi payloads, and path-traversal inputs fail closed (see [`docs/assurance-ledger.md`](./assurance-ledger.md)). Recovery is explicit: `interlinked autonomy repair` quarantines the corrupt file and writes a valid default; gitignored `.agents/.autonomy-session.json` grants stay local to the checkout.
 6. **Thin shims & lean hub:** `AGENTS.md` and `templates/core/AGENTS.md` stay strictly `< 100` lines; every shim in `templates/shims/` stays `<= 15` lines with zero duplicated rules.
 
 ## Decision & Failure History

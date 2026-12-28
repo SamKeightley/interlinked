@@ -131,6 +131,32 @@ fn toggle_quote(ch: char, in_sq: &mut bool, in_dq: &mut bool) -> bool {
     false
 }
 
+/// Consumes a PowerShell here-string (`@"..."@` / `@'...'@`) so embedded newlines
+/// stay inside one command family instead of being treated as new statements.
+fn consume_powershell_herestring(chars: &[char], i: usize, buf: &mut String) -> Option<usize> {
+    if chars.get(i).copied() != Some('@') {
+        return None;
+    }
+    let quote = chars.get(i + 1).copied()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    buf.push('@');
+    buf.push(quote);
+    let mut j = i + 2;
+    while j < chars.len() {
+        let at_line_start = j == 0 || matches!(chars[j - 1], '\n' | '\r');
+        if at_line_start && chars[j] == quote && chars.get(j + 1).copied() == Some('@') {
+            buf.push(quote);
+            buf.push('@');
+            return Some(j + 2);
+        }
+        buf.push(chars[j]);
+        j += 1;
+    }
+    Some(chars.len())
+}
+
 fn is_standalone_ampersand(chars: &[char], i: usize) -> bool {
     if chars.get(i).copied() != Some('&') {
         return false;
@@ -178,6 +204,14 @@ fn split_segments_inner(cmd: &str, depth: usize, out: &mut Vec<String>) {
         if matches!(ch, '\'' | '"') && toggle_quote(ch, &mut in_sq, &mut in_dq) {
             buf.push(ch);
             i += 1;
+            continue;
+        }
+
+        if !in_sq
+            && !in_dq
+            && let Some(next_i) = consume_powershell_herestring(&chars, i, &mut buf)
+        {
+            i = next_i;
             continue;
         }
 
@@ -640,9 +674,11 @@ pub fn normalize_command_family(segment: &str) -> String {
         "cargo" => normalize_cargo_family(rest),
         "python" => normalize_python_family(rest),
         "find" => normalize_find_family(rest),
+        "gh" => normalize_gh_family(rest),
         "npm" | "pnpm" | "yarn" | "bun" | "go" | "zig" | "dotnet" | "mix" | "flutter" | "dart"
-        | "swift" | "uv" | "poetry" | "ruff" | "gh" | "interlinked" | "rustup" | "docker"
-        | "kubectl" => normalize_subcommand_family(&exe, rest),
+        | "swift" | "uv" | "poetry" | "ruff" | "interlinked" | "rustup" | "docker" | "kubectl" => {
+            normalize_subcommand_family(&exe, rest)
+        }
         _ => exe,
     }
 }
@@ -779,6 +815,20 @@ fn unwrap_joined_tail_after_flag(rest: &[String], flags: &[&str]) -> Option<Stri
         }
     }
     None
+}
+
+fn normalize_gh_family(rest: &[String]) -> String {
+    let mut tokens = rest.iter().filter(|t| !t.starts_with('-'));
+    let Some(first) = tokens.next() else {
+        return "gh".to_string();
+    };
+    let first = first.to_ascii_lowercase();
+    if matches!(first.as_str(), "pr" | "issue" | "run" | "repo" | "api")
+        && let Some(second) = tokens.next()
+    {
+        return format!("gh {first} {}", second.to_ascii_lowercase());
+    }
+    format!("gh {first}")
 }
 
 fn normalize_git_family(rest: &[String]) -> String {

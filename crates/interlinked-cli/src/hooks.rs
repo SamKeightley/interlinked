@@ -133,7 +133,7 @@ pub(crate) fn run_hook(
         .unwrap_or(stdin_text)
         .trim();
 
-    let cfg = match RepoConfig::load_opt(target) {
+    let cfg = match RepoConfig::load_opt_with_session(target) {
         Ok(Some(c)) => c,
         Ok(None) => {
             return (0, "{}".to_string());
@@ -212,13 +212,27 @@ fn handle_malformed_config(
     reason: &str,
 ) -> (i32, String) {
     match event {
-        HookEvent::PreTool => format_pre_tool_response(
-            runtime,
-            Decision::Deny,
-            AutonomyLevel::L0Supervised,
-            "malformed-config",
-            reason,
-        ),
+        HookEvent::PreTool => {
+            if malformed_config_recovery_allowed(cleaned_stdin) {
+                return format_pre_tool_response(
+                    runtime,
+                    Decision::Allow,
+                    AutonomyLevel::L0Supervised,
+                    "malformed-config-repair",
+                    "Policy config is malformed; recovery command or policy-file repair is allowed.",
+                );
+            }
+            let recovery = format!(
+                "{reason} Recovery: run `interlinked autonomy repair --target .` or edit `.agents/interlinked.toml` / `.agents/autonomy.json`."
+            );
+            format_pre_tool_response(
+                runtime,
+                Decision::Deny,
+                AutonomyLevel::L0Supervised,
+                "malformed-config",
+                &recovery,
+            )
+        }
         HookEvent::SessionStart => (0, format_context_json(runtime, reason)),
         HookEvent::PostTool => (0, "{}".to_string()),
         HookEvent::Stop => {
@@ -226,6 +240,27 @@ fn handle_malformed_config(
             (0, stop_continue_false())
         }
     }
+}
+
+fn malformed_config_recovery_allowed(cleaned_stdin: &str) -> bool {
+    let Ok(payload) = parse_json(cleaned_stdin) else {
+        return false;
+    };
+    if let CommandExtraction::Command(command) = extract_command_value(&payload) {
+        let family = interlinked_policy::normalize_command_family(&command);
+        return family == "interlinked autonomy repair"
+            || family == "interlinked autonomy show"
+            || command
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("interlinked autonomy repair");
+    }
+    collect_edit_paths(&payload).iter().any(|path| {
+        let normalized = path.replace('\\', "/");
+        normalized.ends_with(".agents/interlinked.toml")
+            || normalized.ends_with(".agents/autonomy.json")
+            || normalized.ends_with(".agents/.autonomy-session.json")
+    })
 }
 
 fn handle_session_start(target: &Path, runtime: RuntimeKind, cfg: &RepoConfig) -> (i32, String) {
@@ -817,7 +852,7 @@ fn handle_stop(
                 None,
                 &[],
             );
-            (0, stop_continue_false())
+            (0, stop_with_receipt(runtime, target))
         }
         StopGateMode::Enforce => handle_enforced_stop(target, runtime, cfg),
     }
@@ -921,7 +956,7 @@ fn cursor_hook_permission(decision: Decision, reason: &str) -> (&'static str, St
         reason.trim_end().to_string()
     };
     mapped.push_str(
-        " This Cursor host cannot present an approval prompt, so the command was denied. Allow the command family with `interlinked autonomy allow \"<family>\"` if it should run unattended.",
+        " This Cursor host cannot present an approval prompt, so the command was denied. Recovery: ask the user in chat, then run `interlinked autonomy allow --session \"<family>\"` for this checkout or `interlinked autonomy allow \"<family>\"` to persist repo policy.",
     );
     ("deny", mapped)
 }
@@ -1029,6 +1064,35 @@ fn decision_label(decision: Decision) -> &'static str {
 fn stop_continue_false() -> String {
     let mut root = BTreeMap::new();
     root.insert("continue".to_string(), JsonValue::Bool(false));
+    JsonValue::Object(root).to_compact_string()
+}
+
+fn stop_with_receipt(runtime: RuntimeKind, target: &Path) -> String {
+    let receipt = Receipt::load(target);
+    let line = format!(
+        "interlinked v{} · allow={} · ask={} · deny={} · checks={}",
+        env!("CARGO_PKG_VERSION"),
+        receipt.allow_count,
+        receipt.ask_count,
+        receipt.deny_count,
+        receipt.tool_checks
+    );
+    let mut root = BTreeMap::new();
+    root.insert("continue".to_string(), JsonValue::Bool(false));
+    match runtime {
+        RuntimeKind::Cursor | RuntimeKind::Copilot | RuntimeKind::Windsurf => {
+            root.insert("systemMessage".to_string(), JsonValue::Str(line));
+        }
+        RuntimeKind::Claude | RuntimeKind::Gemini | RuntimeKind::Codex | RuntimeKind::Opencode => {
+            root.insert("additionalContext".to_string(), JsonValue::Str(line));
+        }
+        RuntimeKind::Antigravity => {
+            root.insert(
+                "injectSteps".to_string(),
+                JsonValue::Array(vec![JsonValue::Str(line)]),
+            );
+        }
+    }
     JsonValue::Object(root).to_compact_string()
 }
 

@@ -351,7 +351,10 @@ fn evaluate_families_against_policy(
     let mut unapproved = Vec::new();
 
     for fam in &families {
-        let by_allow = cfg.allow.iter().any(|rule| family_matches(fam, rule));
+        let by_allow = cfg
+            .allow
+            .iter()
+            .any(|rule| family_matches_allow(fam, rule, &cfg.allow));
         let by_level = is_allowed_by_level(cfg.level, fam);
         if by_allow {
             used_explicit_allow = true;
@@ -427,6 +430,42 @@ fn family_matches(family: &str, rule: &str) -> bool {
         return true;
     }
     glob_match(&r, &f)
+}
+
+fn family_matches_allow(family: &str, rule: &str, allow: &[String]) -> bool {
+    if family_matches(family, rule) {
+        return true;
+    }
+    let f = family.trim().to_ascii_lowercase();
+    let r = rule.trim().to_ascii_lowercase();
+    if r == "pr-workflow" && is_pr_workflow_family(&f) {
+        return true;
+    }
+    is_gh_pr_read_family(&f) && allow.iter().any(|item| grants_gh_pr_reads(item))
+}
+
+fn is_pr_workflow_family(family: &str) -> bool {
+    matches!(
+        family,
+        "git push" | "git merge" | "git ls-remote" | "gh api" | "gh pr"
+    ) || family.starts_with("gh pr ")
+}
+
+fn is_gh_pr_read_family(family: &str) -> bool {
+    matches!(
+        family,
+        "gh pr" | "gh pr list" | "gh pr view" | "gh pr checks" | "gh pr diff" | "gh pr status"
+    )
+}
+
+fn grants_gh_pr_reads(rule: &str) -> bool {
+    let r = rule.trim().to_ascii_lowercase();
+    r == "pr-workflow"
+        || r == "gh pr"
+        || r == "gh pr create"
+        || r == "gh pr edit"
+        || r == "gh pr merge"
+        || r == "gh pr ready"
 }
 
 fn glob_match(pattern: &str, text: &str) -> bool {
@@ -1667,5 +1706,44 @@ mod tests {
             json.get("controlPlaneHit").and_then(JsonValue::as_str),
             Some(".claude/settings.json")
         );
+    }
+
+    #[test]
+    fn evaluate_command_pr_workflow_alias_and_gh_pr_reads() {
+        let mut cfg = cfg_with_level(AutonomyLevel::L2Standard);
+        cfg.allow = vec!["pr-workflow".to_string()];
+        assert_eq!(
+            evaluate_command(&cfg, "git push origin feat").decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate_command(&cfg, "gh pr create --draft").decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate_command(&cfg, "gh pr view 12").decision,
+            Decision::Allow
+        );
+
+        let mut create_only = cfg_with_level(AutonomyLevel::L2Standard);
+        create_only.allow = vec!["gh pr create".to_string()];
+        assert_eq!(
+            evaluate_command(&create_only, "gh pr view 12").decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate_command(&create_only, "gh pr merge 12").decision,
+            Decision::Ask
+        );
+    }
+
+    #[test]
+    fn evaluate_command_keeps_powershell_herestring_as_one_family() {
+        let mut cfg = cfg_with_level(AutonomyLevel::L2Standard);
+        cfg.allow = vec!["gh pr create".to_string()];
+        let cmd = "gh pr create --draft --body @\"\n## What\nline two\n\"@";
+        let eval = evaluate_command(&cfg, cmd);
+        assert_eq!(eval.decision, Decision::Allow, "{eval:?}");
+        assert_eq!(eval.families, vec!["gh pr create".to_string()]);
     }
 }
