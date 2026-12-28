@@ -8773,6 +8773,14 @@ EXT_TO_PACK_ID = {
     ".dart": "dart-flutter",
     ".ex": "elixir-beam",
     ".exs": "elixir-beam",
+    ".wit": "wasm-wasi",
+    ".nix": "nix-and-hermetic-builds",
+    ".ml": "functional-typed",
+    ".mli": "functional-typed",
+    ".hs": "functional-typed",
+    ".gleam": "functional-typed",
+    ".fs": "functional-typed",
+    ".scala": "functional-typed",
 }
 INSPECT_MANIFEST_NAMES = {
     "cargo.toml", "package.json", "pyproject.toml", "requirements.txt", "go.mod",
@@ -8795,6 +8803,7 @@ def _inspect_signal_patterns() -> tuple[tuple[re.Pattern[str], tuple[str, ...]],
         (re.compile(r"(?<![a-z0-9])(?:opentelemetry|prometheus|sentry|datadog)(?![a-z0-9])", re.I), ("observability",)),
         (re.compile(r"(?<![a-z0-9])(?:mcp|modelcontextprotocol|openai|anthropic|transformers|safetensors|onnx|langchain)(?![a-z0-9])", re.I), ("ai-and-agent-systems",)),
         (re.compile(r"(?<![a-z0-9])(?:nom|pest|tree-sitter|antlr|llvm|chumsky|winnow|lalrpop|z3)(?![a-z0-9])", re.I), ("parsers-compilers-and-provers",)),
+        (re.compile(r"(?<![a-z0-9])(?:i18n|locale|unicode|grapheme|timezone|iso-?4217|currency)(?![a-z0-9])", re.I), ("i18n-time-and-text",)),
     )
 
 
