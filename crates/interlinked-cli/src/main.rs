@@ -2,6 +2,7 @@
 //! `interlinked` v20 single-binary Rust CLI.
 
 mod commands;
+mod detect;
 mod hooks;
 mod init;
 mod setup_global;

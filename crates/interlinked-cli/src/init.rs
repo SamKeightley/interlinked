@@ -119,23 +119,10 @@ pub(crate) fn gate_status_label(status: GateWriteStatus) -> &'static str {
 }
 
 pub(crate) fn detect_packs(repo_root: &Path) -> Vec<String> {
-    let mut packs = Vec::new();
-    if repo_root.join("Cargo.toml").is_file() {
-        packs.push("rust".to_string());
+    match crate::detect::load_manifest() {
+        Ok(manifest) => crate::detect::detect_packs(repo_root, &manifest),
+        Err(_) => Vec::new(),
     }
-    if repo_root.join("pyproject.toml").is_file() || repo_root.join("requirements.txt").is_file() {
-        packs.push("python".to_string());
-    }
-    if repo_root.join("package.json").is_file() || repo_root.join("tsconfig.json").is_file() {
-        packs.push("typescript-node".to_string());
-    }
-    if repo_root.join("go.mod").is_file() {
-        packs.push("go".to_string());
-    }
-    if repo_root.join("CMakeLists.txt").is_file() {
-        packs.push("c-cpp".to_string());
-    }
-    packs
 }
 
 pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitReport, CoreError> {
@@ -151,6 +138,11 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
     };
     if !opts.domains.is_empty() {
         cfg.domains = opts.domains.clone();
+    } else if cfg.domains.is_empty()
+        && let Ok(manifest) = crate::detect::load_manifest()
+    {
+        let scan = crate::detect::scan_repo(repo_root);
+        cfg.domains = crate::detect::detect_domains(&manifest, &scan, &cfg.packs);
     }
     if let Some(level) = opts.level {
         cfg.level = level;
@@ -303,7 +295,11 @@ fn copy_registry_file(
     Ok(())
 }
 
-fn install_catalog(repo_root: &Path, cfg: &RepoConfig, force: bool) -> Result<(), CoreError> {
+pub(crate) fn install_catalog(
+    repo_root: &Path,
+    cfg: &RepoConfig,
+    force: bool,
+) -> Result<(), CoreError> {
     let registry = Registry::open_default();
     let manifest = registry.manifest_json()?;
     if let Some(core) = manifest.get("core").and_then(JsonValue::as_array) {
