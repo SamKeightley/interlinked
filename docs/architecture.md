@@ -1,14 +1,14 @@
 # Architecture Overview — `interlinked`
 
-> Concise living architecture for maintainers and coding agents operating in Mode B (`v21.0.0`). Update when module boundaries, build topology, or runtime invariants change.
+> Concise living architecture for maintainers and coding agents operating in Mode B (`v21.1.0`). Update when module boundaries, build topology, or runtime invariants change.
 
 ## System Summary
 
 `interlinked` is a **3-Ring Composable Hub-and-Spoke** agent engineering harness delivered as a **100% pure-Rust, zero-dependency 7-crate Rust 2024 single binary (`interlinked`)** with zero Python runtime:
 
-- **Ring 0 (Frozen Core):** `templates/core/` provides the permanently lean `AGENTS.md` hub (`< 100` lines), `.agents/INDEX.md` catalog, 6 universal rules, 17 lifecycle skills (`<= 160`-char frontmatter), `.agents/fitness.json`, `.agents/autonomy.json`, `.agents/hooks.json`, living docs, and PR template. Native init also writes `.agents/interlinked.toml` for policy. The engine itself stays on `PATH`; see [`docs/decisions/0001-cli-engine-catalog-in-repo.md`](./decisions/0001-cli-engine-catalog-in-repo.md).
+- **Ring 0 (Frozen Core):** `templates/core/` provides the permanently lean `AGENTS.md` hub (`< 100` lines), `.agents/INDEX.md` catalog, 6 universal rules, 17 lifecycle skills (`<= 160`-char frontmatter), `.agents/fitness.json`, `.agents/hooks.json`, living docs, and PR template. Native init writes `.agents/interlinked.toml` for policy (with read-only fallback for legacy `.agents/autonomy.json`). The engine itself stays on `PATH`; see [`docs/decisions/0001-cli-engine-catalog-in-repo.md`](./decisions/0001-cli-engine-catalog-in-repo.md).
 - **Ring 1 (Official Pack Matrix):** 17 language/compute stacks (`templates/stacks/`) and 31 orthogonal domain packs (`templates/domains/`) selected by repository signal, composed into 18 named presets, and compiled directly into `interlinked-core` at build time.
-- **Ring 2 (Community Packs & Overlays):** External `agentskills.io`-compliant packs validated against [`pack.schema.json`](../pack.schema.json) via `interlinked validate-pack` and layered via `--overlay` / `extends`.
+- **Ring 2 (Community & Org Packs):** External `agentskills.io`-compliant packs validated against [`pack.schema.json`](../pack.schema.json) via `interlinked validate-pack` and `interlinked scan-skills`.
 
 ## 7-Crate Acyclic Rust Workspace DAG (`Cargo.toml`)
 
@@ -53,7 +53,7 @@ manifest.json + templates/ + evals/tasks.json ──▶ crates/interlinked-core/
 | Native Rust Workspace | [`Cargo.toml`](../Cargo.toml), `crates/` | 7-crate zero-dependency Rust engine (`core`, `policy`, `jit`, `gates`, `sandbox`, `mcp`, `cli`) powering `setup-global`, `install-hooks`, `init --compile-gates`, `inspect`, `apply`, `upgrade`, `budget`, `sync`, `validate-kit`, `validate-pack`, `scan-skills`, `eval`, `matrix`, topological `map`, `impact`, `exec`, and MCP. |
 | Local & Remote MCP Server | `crates/interlinked-mcp/` | JSON-RPC 2.0 over stdio (`interlinked mcp`) and Streamable HTTP (`interlinked mcp --http`) with constant-time Bearer auth and `Origin` allowlisting for Google Gemini Custom MCP Connectors and cloud agents (14 read-only tools + `interlinked://*` resources + `interlinked_*` prompts). |
 | Release Matrix & Installers | [`.github/workflows/release.yml`](../.github/workflows/release.yml), [`scripts/install.sh`](../scripts/install.sh), [`scripts/install.ps1`](../scripts/install.ps1) | Builds 5 prebuilt release binaries (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`) + `SHA256SUMS.txt` and verifies SHA-256 digests before installation (with Cargo source fallback). |
-| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version (`v21.0.0`), 34 core items, 10 shims, 17 stacks, 31 domains, 18 presets, and 16 core placeholders. |
+| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version (`v21.1.0`), 33 core items, 10 shims, 17 stacks, 31 domains, 18 presets, and 16 core placeholders. |
 | Lifecycle Hooks | `crates/interlinked-cli/`, `crates/interlinked-policy/` | Non-destructive hook installers (`install-hooks` / `setup-global`) and sub-2ms dispatchers across 8 agent CLIs + Git, writing Proof-of-Use receipts to `.agents/.receipt.json`. |
 | Pack Schema & Templates | `templates/`, [`pack.schema.json`](../pack.schema.json) | Portable Markdown rules, skills, thin cross-agent shims (`<= 15` lines), and JSON Schema Draft 2020-12 pack validation. |
 | Benchmark Harness | [`evals/README.md`](../evals/README.md), [`evals/tasks.json`](../evals/tasks.json) | Pure-Rust 3-arm (`bare` / `init-auto` / `interlinked`) isolated fixture validation and run-matrix emitter (`interlinked eval`). |
@@ -65,7 +65,7 @@ manifest.json + templates/ + evals/tasks.json ──▶ crates/interlinked-core/
 2. **Quarantined `unsafe` & strict lints:** `#![forbid(unsafe_code)]` holds across 6/7 crates, with `unwrap_used`, `expect_used`, `panic`, `todo`, `dbg_macro`, and `redundant_clone` denied workspace-wide.
 3. **Cross-artifact version parity:** `Cargo.toml`, `manifest.json`, `README.md`, `RELEASE_NOTES.md`, and `wiki/Home.md` stay locked to the same semantic version (`interlinked validate-kit --target .`).
 4. **Manifest authority:** Every core template, shim, stack, domain, preset, and `{{PLACEHOLDER}}` is declared in [`manifest.json`](../manifest.json) and verified in CI.
-5. **Fail-closed security gates:** Malformed `.agents/interlinked.toml` or `.agents/autonomy.json`, depth-exceeding JSON, unauthenticated non-loopback `--http` binds, disallowed HTTP `Origin` headers, Unicode homograph/BiDi payloads, and path-traversal inputs fail closed (see [`docs/assurance-ledger.md`](./assurance-ledger.md)).
+5. **Fail-closed security gates:** Malformed `.agents/interlinked.toml` (or legacy `.agents/autonomy.json`), depth-exceeding JSON, unauthenticated non-loopback `--http` binds, disallowed HTTP `Origin` headers, Unicode homograph/BiDi payloads, and path-traversal inputs fail closed (see [`docs/assurance-ledger.md`](./assurance-ledger.md)).
 6. **Thin shims & lean hub:** `AGENTS.md` and `templates/core/AGENTS.md` stay strictly `< 100` lines; every shim in `templates/shims/` stays `<= 15` lines with zero duplicated rules.
 
 ## Decision & Failure History

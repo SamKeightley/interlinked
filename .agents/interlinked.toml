@@ -1,0 +1,17 @@
+# Thin interlinked repository manifest
+version = "21.1.0"
+packs = ["rust", "shell-and-automation"]
+domains = ["testing-architecture", "architecture-health", "devops-release", "ai-and-agent-systems", "i18n-time-and-text"]
+
+[autonomy]
+level = 2
+profile = "standard"
+stop_gate = "advisory"
+allow = []
+deny = []
+
+[sandbox]
+mode = "workspace-rw"
+
+[context]
+max_agent_lines = 100

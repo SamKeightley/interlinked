@@ -4,6 +4,12 @@ Conflict-free release fragments live in [`release_notes/`](./release_notes/READM
 
 <!-- interlinked:fragments -->
 
+## v21.1.0
+
+- **Security:** Hardened dogfood policy, OS sandbox, and bounded `interlinked mcp --http` worker-pool execution, unified secret scanning in `interlinked-core`, and replaced `.agents/hooks.json` with the canonical v1 Antigravity schema (eliminating `--target ..` parent-directory escape).
+- **Added:** Linear-time Thompson-NFA `.agents/fitness.json` enforcement (`importRules`, `bannedPatterns`, `maxFileLines`, `maxAgentLines`) in `interlinked verify` / `interlinked_verify`, import-anchored + Cargo workspace crate-DAG resolution in `interlinked map` & `interlinked impact`, and `~/.interlinked.json` personal defaults + full 16-placeholder template rendering in `init` / `apply`.
+- **Changed:** Dogfooded `.agents/interlinked.toml` and `deny.toml` (retiring dual-config `.agents/autonomy.json` from Ring 0 while preserving read-only legacy auto-migration), widened Rust `fitnessDefaults` globs to `{src,crates}/**/*.rs`, normalized all repository text files to strict LF, hardened `scripts/install.ps1` (WOW64 64-bit host detection, in-use `interlinked.exe` rename upgrade avoiding `ERROR_SHARING_VIOLATION`, persistent user `PATH` hint), and decomposed workspace monoliths below the 1,800-line module cap.
+
 ## v21.0.0
 
 - **Added:** **Streamable HTTP Remote MCP Connector (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents (`POST` / `DELETE` / `OPTIONS /mcp` + stateless `405` on `GET /mcp`, fixed-time SHA-256 Bearer token auth via `--auth-token` / `INTERLINKED_MCP_TOKEN`, `Origin` allowlisting, `Mcp-Session-Id`), expanding the MCP server to **14 read-only tools** (adding stateless `interlinked_check_diff` cloud diff oracle, `interlinked_scan_skills`, and `interlinked_catalog`), `interlinked://*` catalog/theory **resources**, and `interlinked_*` workflow **prompts** (`interlinked_review`, `interlinked_audit`, `interlinked_spec`, `interlinked_architect`).

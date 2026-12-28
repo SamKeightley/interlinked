@@ -23,7 +23,7 @@
     "bannedPatterns": [
       {
         "name": "no-unwrap-in-prod-rust",
-        "glob": "src/**/*.rs",
+        "glob": "{src,crates}/**/*.rs",
         "excludeGlobs": ["**/tests/**", "**/*_test.rs"],
         "pattern": "\\.unwrap\\("
       }
@@ -31,7 +31,7 @@
     "maxFileLines": [
       {
         "name": "rust-module-line-cap",
-        "glob": "src/**/*.rs",
+        "glob": "{src,crates}/**/*.rs",
         "excludeGlobs": [
           "**/tests/**",
           "**/*_test.rs",

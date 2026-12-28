@@ -1,7 +1,29 @@
 {
   "schemaVersion": "1.0.0",
   "maxAgentLines": 100,
-  "importRules": [],
+  "importRules": [
+    {
+      "fromGlob": "crates/interlinked-core/**/*.rs",
+      "forbidImportPatterns": [
+        "\\binterlinked_(?:policy|jit|gates|sandbox|mcp|cli)\\b"
+      ],
+      "reason": "interlinked-core is a Tier-0 foundation crate and must not depend on higher crates."
+    },
+    {
+      "fromGlob": "crates/interlinked-jit/**/*.rs",
+      "forbidImportPatterns": [
+        "\\binterlinked_(?:policy|gates|sandbox|mcp|cli)\\b"
+      ],
+      "reason": "interlinked-jit depends only on interlinked-core."
+    },
+    {
+      "fromGlob": "crates/interlinked-mcp/**/*.rs",
+      "forbidImportPatterns": [
+        "\\binterlinked_cli\\b"
+      ],
+      "reason": "interlinked-mcp must never depend on interlinked-cli."
+    }
+  ],
   "bannedPatterns": [
     {
       "name": "no-todo-macro-in-crates",
@@ -34,12 +56,39 @@
       "name": "no-committed-private-key",
       "glob": "**/*",
       "excludeGlobs": [
+        "tests/**",
         "**/tests/**",
         "**/fixtures/**",
-        "**/testdata/**"
+        "**/testdata/**",
+        "crates/**/tests/**",
+        "crates/interlinked-core/src/secrets.rs",
+        "crates/interlinked-mcp/src/scan.rs"
       ],
       "pattern": "-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"
+    },
+    {
+      "name": "no-aws-akia-literal",
+      "glob": "**/*",
+      "excludeGlobs": [
+        "tests/**",
+        "**/tests/**",
+        "**/fixtures/**",
+        "**/testdata/**",
+        "templates/**",
+        "crates/**/tests/**",
+        "crates/interlinked-core/src/secrets.rs",
+        "crates/interlinked-mcp/src/scan.rs"
+      ],
+      "pattern": "AKIA[0-9A-Z]{16}"
     }
   ],
-  "maxFileLines": []
+  "maxFileLines": [
+    {
+      "glob": "crates/**/*.rs",
+      "excludeGlobs": [
+        "crates/**/tests/**"
+      ],
+      "maxLines": 1800
+    }
+  ]
 }

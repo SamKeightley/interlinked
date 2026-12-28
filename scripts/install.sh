@@ -18,7 +18,7 @@ interlinked installer (Linux & macOS)
 
 OPTIONS:
   --from-source       Build and install from Git source via Cargo instead of downloading a release binary
-  --version <tag>     Install a specific release tag (e.g. v21.0.0); defaults to latest
+  --version <tag>     Install a specific release tag (e.g. v21.1.0); defaults to latest
   -h, --help          Show this help text
 
 ENVIRONMENT:

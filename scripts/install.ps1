@@ -36,11 +36,15 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
 }
 
 function Show-PathHint {
-    $pathEntries = ($env:PATH -split ';') | ForEach-Object { $_.TrimEnd('\') }
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $pathEntries = ((@($env:PATH, $userPath) -join ';') -split ';') |
+        Where-Object { $_ } |
+        ForEach-Object { $_.TrimEnd('\') }
     $normalizedBin = $BinDir.TrimEnd('\')
     if ($pathEntries -notcontains $normalizedBin) {
         Write-Host ''
-        Write-Host "Add $BinDir to your user PATH:"
+        Write-Host "Add $BinDir to your persistent user PATH (and current session):"
+        Write-Host "  [Environment]::SetEnvironmentVariable('Path', `"$BinDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
         Write-Host "  `$env:PATH = `"$BinDir;`$env:PATH`""
     }
 }
@@ -69,8 +73,9 @@ if ($FromSource) {
     exit 0
 }
 
-$Arch = [System.Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE')
-if ($Arch -ne 'AMD64') {
+$IsAmd64 = ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') -or ($env:PROCESSOR_ARCHITEW6432 -eq 'AMD64')
+if (-not $IsAmd64) {
+    $Arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     Write-Host "No prebuilt Windows binary for architecture '$Arch'; falling back to Cargo build."
     Install-FromSource
     exit 0
@@ -127,7 +132,13 @@ try {
     }
 
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
-    Move-Item -Path $TmpBin -Destination $DestBin -Force
+    $OldBin = "$DestBin.old"
+    if (Test-Path -LiteralPath $DestBin) {
+        Remove-Item -LiteralPath $OldBin -Force -ErrorAction SilentlyContinue
+        Move-Item -LiteralPath $DestBin -Destination $OldBin -Force
+    }
+    Move-Item -LiteralPath $TmpBin -Destination $DestBin -Force
+    Remove-Item -LiteralPath $OldBin -Force -ErrorAction SilentlyContinue
     Write-Host "Verified SHA-256 ($ActualHash) and installed $DestBin"
     Show-PathHint
 } finally {

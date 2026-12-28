@@ -1,6 +1,6 @@
 # <img src="../assets/interlinked-logo.jpg" width="32" height="32" align="top" alt="interlinked logo" /> Engineering Wiki — `interlinked`
 
-> *Within cells interlinked* — the 12 First-Principles Laws, empirical research, and operational playbooks behind `interlinked` (`v21.0.0`).
+> *Within cells interlinked* — the 12 First-Principles Laws, empirical research, and operational playbooks behind `interlinked` (`v21.1.0`).
 
 ![Hub-and-Spoke Agent Context Architecture](./assets/hub-and-spoke-architecture.svg)
 
@@ -23,6 +23,6 @@ Choose the page that matches your immediate question:
 - **[Project README](../README.md)** — Quickstart prompts, prerequisites, expected output, and pack catalog.
 - **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Native binary setup (Option 0), Full bootstrap (Mode 1), Day-N Add Pack (Mode 2), Non-Destructive Upgrade (Mode 3), Stealth Mode via `.git/info/exclude` (Mode 4), & stdio / Streamable HTTP MCP (`interlinked mcp` & `interlinked mcp --http`) via the pure-Rust [`Cargo.toml`](../Cargo.toml) workspace.
 - **[Frontier CS & Agentic Engineering Theories (`docs/frontier-theories.md`)](../docs/frontier-theories.md)** — $\mathsf{TC}^0$ barrier, Shannon DPI, Correlated Condorcet collapse, Anti-Goodhart covering arrays, Incorrectness Logic, Epistemic Reflexion, perceptual UI physics, & CBF/Simplex runtime assurance.
-- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 34 core items, 10 shims, 17 stacks, 31 domains, 18 presets, [`pack.schema.json`](../pack.schema.json), and [`defaults.example.json`](../defaults.example.json).
+- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 33 core items, 10 shims, 17 stacks, 31 domains, 18 presets, [`pack.schema.json`](../pack.schema.json), and [`defaults.example.json`](../defaults.example.json).
 - **[Empirical Evaluation Harness (`evals/`)](../evals/README.md)** — Reproducible 3-arm A/B/C benchmark comparing bare repos, auto `/init`, and `interlinked`.
 - **[Language & Compute Packs](../templates/stacks/README.md)** · **[Domain Packs](../templates/domains/README.md)** — How to author and register new modular packs.

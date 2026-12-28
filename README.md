@@ -4,11 +4,11 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-**`interlinked` (`v21.0.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness. The entire engine ships as a single 7-crate Rust 2024 binary (`interlinked`, zero Python runtime, zero third-party crates, `#![forbid(unsafe_code)]` across 6/7 crates) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `autonomy.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis (Tarjan SCC, coupling hubs, treewidth), a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
+**`interlinked` (`v21.1.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness. The entire engine ships as a single 7-crate Rust 2024 binary (`interlinked`, zero Python runtime, zero third-party crates, `#![forbid(unsafe_code)]` across 6/7 crates) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis (Tarjan SCC, coupling hubs, treewidth), a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
 
 ---
 
-## Pure-Rust Engine & Zero-Dependency Install (`v21.0.0`)
+## Pure-Rust Engine & Zero-Dependency Install (`v21.1.0`)
 
 Install a SHA-256-verified prebuilt binary (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`) to `~/.interlinked/bin/interlinked` with automatic `cargo install` source fallback—or build locally with Cargo:
 
@@ -34,7 +34,7 @@ interlinked init --compile-gates              # Write AGENTS.md, .agents catalog
 interlinked doctor --target .                 # Score harness health (0-100 / A-F) and verify invariants
 ```
 
-- **Hub + Catalog Repo Layout:** Root `AGENTS.md` stays `< 100` lines. Rules and skills live under `.agents/` so agents can Read and auto-discover them. Policy lives in `.agents/interlinked.toml`, `.agents/fitness.json`, and `.agents/autonomy.json`—with zero vendored scripts inside your repo.
+- **Hub + Catalog Repo Layout:** Root `AGENTS.md` stays `< 100` lines. Rules and skills live under `.agents/` so agents can Read and auto-discover them. Policy lives in `.agents/interlinked.toml` and `.agents/fitness.json` (legacy `.agents/autonomy.json` is auto-migrated read-only)—with zero vendored scripts inside your repo.
 - **Native Hooks & 13 JIT Micro-Cards:** Dispatches `PreToolUse`, `PostToolUse`, `SessionStart`, and `Stop` hooks in ~1–2 ms and injects matching 2–3 line JIT micro-cards (including `floor-guard-ratchet` anti-Goodhart suppression/skip guards) for the file or command in flight.
 - **OS-Level Sandbox HAL (`interlinked-sandbox`):** Timeouts, pipe draining, and secret env scrubbing on all platforms (`interlinked exec -- <cmd>`). Windows uses Job Objects for process-tree kill. macOS Seatbelt confines writes and denies network in `strict-no-net`. Linux uses `NO_NEW_PRIVS` + Landlock for filesystem rules and Landlock ABI v4+ TCP rules (with `CLONE_NEWUSER | CLONE_NEWNET` fallback) for `strict-no-net`.
 - **Topological `map`, IPOG `matrix` & Pure-Rust `eval`:** Generates PageRank symbol maps (with Tarjan SCC cycles, coupling hubs vs. shared kernels, and min-fill dependency treewidth), $t$-way combinatorial covering arrays (`interlinked matrix`), supply-chain skill scans (`interlinked scan-skills`), kit/pack validation (`validate-kit`, `validate-pack`), and reproducible 3-arm worktree evaluations (`interlinked eval`).
@@ -128,7 +128,7 @@ Install deterministic lifecycle hooks non-destructively across **9 runtimes** (`
 
 ### Per-Repo Autonomy (`L0`–`L4`), Hardened Guards & `.agents/.receipt.json` Telemetry
 
-Configure per-repo command-family policy in `.agents/interlinked.toml` / `.agents/autonomy.json` (`L0` `supervised`, `L1` `readonly-verify`, `L2` `standard`, `L3` `branch-autonomous`, `L4` `full-autonomous`) with **fail-closed malformed-config denial**, **Unicode homograph/BiDi blocking even at `L4`**, **control-plane mutation protection** (`.git/hooks`, `.git/config`, shell RC/profile files at `L0`–`L3`), and inspect Proof-of-Use telemetry receipts in `.agents/.receipt.json`:
+Configure per-repo command-family policy in `.agents/interlinked.toml` (legacy `.agents/autonomy.json` is auto-migrated read-only; `L0` `supervised`, `L1` `readonly-verify`, `L2` `standard`, `L3` `branch-autonomous`, `L4` `full-autonomous`) with **fail-closed malformed-config denial**, **Unicode homograph/BiDi blocking even at `L4`**, **control-plane mutation protection** (`.git/hooks`, `.git/config`, shell RC/profile files at `L0`–`L3`), and inspect Proof-of-Use telemetry receipts in `.agents/.receipt.json`:
 
 ```bash
 interlinked install-hooks --target . --agent all                # Install all 9 runtime hooks (or --agent agents / CSV / --uninstall)
@@ -165,8 +165,8 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ## 3-Ring Modular Pack Catalog
 
 - **Ring 0 (Frozen Core):** `AGENTS.md` (52-line template), `.agents/INDEX.md`, `.agents/fitness.json`, 6 universal rules, 17 core lifecycle skills (including `review-change` and `garbage-collect`), living docs + `TOMBSTONES.md`.
-- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v21.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/interlinked.toml` & `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
-- **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `interlinked validate-pack --pack <path/to/pack.json>`, and layer via `--overlay` / `extends`.
+- **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v21.1.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/interlinked.toml`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
+- **Ring 2 (Open Community & Org Packs):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json) and validate schema + supply-chain safety mechanically with `interlinked validate-pack --pack <path/to/pack.json>` and `interlinked scan-skills`.
 
 ### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 17 Packs)
 - **Core Systems & Apps:** [`rust`](./templates/stacks/rust/pack.json) · [`typescript-node`](./templates/stacks/typescript-node/pack.json) · [`python`](./templates/stacks/python/pack.json) · [`go`](./templates/stacks/go/pack.json) · [`c-cpp`](./templates/stacks/c-cpp/pack.json)
@@ -220,6 +220,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── .github/pull_request_template.md# Reviewer-first 5-section Pull Request template
 ├── Cargo.toml                      # Zero-dependency 7-crate Rust 2024 workspace (unsafe_code = "forbid" across 6/7 crates)
 ├── clippy.toml                     # Strict workspace Clippy configuration
+├── deny.toml                       # Zero-dependency Cargo supply-chain, license & source policy
 ├── rustfmt.toml                    # Workspace Rust formatting rules
 ├── crates/                         # 7-crate pure-Rust engine (core, policy, jit, gates, sandbox, mcp, cli)
 ├── scripts/install.sh              # SHA-256-verified Linux/macOS binary installer (with Cargo source fallback)
@@ -228,7 +229,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── RELEASE_NOTES.md                # Release history rolled up from conflict-free release_notes/ fragments
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Option 0 native binary + Mode 1 Bootstrap, Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
-├── manifest.json                   # Authoritative catalog (34 core, 10 shims, 17 stacks, 31 domains, 18 presets)
+├── manifest.json                   # Authoritative catalog (33 core, 10 shims, 17 stacks, 31 domains, 18 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io + fitnessDefaults Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
 ├── docs/                           # Living architecture, frontier CS theories, assurance ledger, ADRs, and Tombstone failure memory

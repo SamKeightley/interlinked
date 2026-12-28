@@ -1,42 +1,24 @@
 {
-  "interlinked": {
-    "enabled": true,
+  "version": 1,
+  "hooks": {
     "SessionStart": [
       {
-        "type": "command",
-        "command": "interlinked hook --runtime antigravity --event session-start --target ..",
-        "timeout": 10
+        "command": "interlinked hook --runtime antigravity --event session-start"
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "interlinked hook --runtime antigravity --event pre-tool --target ..",
-            "timeout": 10
-          }
-        ]
+        "command": "interlinked hook --runtime antigravity --event pre-tool"
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "interlinked hook --runtime antigravity --event post-tool --target ..",
-            "timeout": 10
-          }
-        ]
+        "command": "interlinked hook --runtime antigravity --event post-tool"
       }
     ],
     "Stop": [
       {
-        "type": "command",
-        "command": "interlinked hook --runtime antigravity --event stop --target ..",
-        "timeout": 15
+        "command": "interlinked hook --runtime antigravity --event stop"
       }
     ]
   }

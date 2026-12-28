@@ -16,7 +16,7 @@ The 2026-04-17 tombstone already noted that single-file script vendoring should 
 ## Decision
 
 - The engine is a single zero-dependency Rust command-line binary on `PATH` (`interlinked`), distributed via SHA-256-verified 5-target release installers (`scripts/install.sh` / `scripts/install.ps1`) and `cargo install`.
-- Target repositories hold only declarative contracts and Markdown skill/rule files: lean `AGENTS.md`, `.agents/INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `autonomy.json`, and `interlinked.lock.json`.
+- Target repositories hold only declarative contracts and Markdown skill/rule files: lean `AGENTS.md`, `.agents/INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`, and `interlinked.lock.json`.
 - Hooks invoke `interlinked hook` directly across all 8 supported agent CLIs and Git.
 - Native `init` and `apply` install the unified hub + catalog contract. Local stdio MCP (`interlinked mcp`) and remote Streamable HTTP MCP (`interlinked mcp --http` for Google Gemini Custom MCP Connectors and cloud agents) serve read-only tools, `interlinked://*` resources, and workflow prompts; repository Markdown files remain the primary source local agents Read.
 
