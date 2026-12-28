@@ -74,9 +74,9 @@ Human cognitive budget matters just as much as LLM token budget. Every onboardin
 
 | HCI Principle | Mechanism in `interlinked` | Developer & Agent Benefit |
 | :--- | :--- | :--- |
-| **KLM-GOMS Keystroke Elimination** | `python interlinked.py init -y` & 1-click Setup Card confirmation | Collapses manual `vars.json` authoring and multi-flag CLI invocations into a single action. |
-| **Recognition over Recall (Nielsen)** | Native 1-click chat choice pills (`ask_question` / `AskUserQuestion`) & zero-arg Arrow-Key TUI (`python interlinked.py`) | Surfaces concrete options (`Apply detected setup`, `Stealth Mode`, `Customize`) instead of free-text recall. |
-| **Hick's Law Contextual Routing** | `inspect` auto-detects stack, topology, and domain presets upfront | Presents **1 pre-selected Setup Card** with 3 clear choices rather than an overwhelming 40-pack menu. |
-| **Shneiderman Direct Manipulation** | Local browser Visual Control Center (`python .agents/interlinked.py ui`) | Visual Harness Health (`doctor`), live pack inspection, and active worker lease monitoring with zero cloud dependencies. |
-| **Fitts's Law `/` Slash Commands** | `--emit-commands` palette (`/orchestrate`, `/doctor`, `/ship`, `/audit`, `/spec`, `/gc`, `/handoff`) | Places high-frequency Day-2 workflows 1 keystroke away right at the IDE/CLI prompt cursor. |
-| **Calm Profile Persistence** | Reusable `~/.interlinked.json` (`--save-defaults`, `multiAgentDefault`, `shims`, `posture`) | Remembers team/personal preferences quietly so subsequent repositories onboard with zero repetitive prompts. |
+| **KLM-GOMS Keystroke Elimination** | `interlinked init --compile-gates` & 1-click Setup Card confirmation | Collapses manual configuration authoring and multi-step setup into a single deterministic command. |
+| **Recognition over Recall (Nielsen)** | Native 1-click chat choice pills (`ask_question` / `AskUserQuestion`) & MCP `interlinked_*` workflow prompts | Surfaces concrete options (`Apply detected setup`, `Stealth Mode`, `Customize`) instead of free-text recall. |
+| **Hick's Law Contextual Routing** | `interlinked inspect --json` auto-detects stack, topology, and domain presets upfront | Presents **1 pre-selected Setup Card** with 3 clear choices rather than an overwhelming 48-pack menu. |
+| **Zero-Install Cloud & Local MCP** | Stdio & Streamable HTTP MCP (`interlinked mcp --http`) for Google Gemini & IDE clients | Exposes `interlinked_doctor`, `interlinked_check_diff`, and `interlinked://*` catalog resources over HTTPS with zero local repo bloat. |
+| **Sub-2ms JIT Micro-Cards** | Native `interlinked hook` dispatcher across 8 agent CLIs + Git | Injects 2–3 line contextual micro-cards right on matching tool invocations without polling overhead. |
+| **Calm Profile Persistence** | Reusable `~/.interlinked.json` & `interlinked setup-global` | Remembers team/personal preferences quietly so subsequent repositories onboard with zero repetitive prompts. |

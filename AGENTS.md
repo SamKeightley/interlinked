@@ -22,15 +22,12 @@ If the user asked you to edit, extend, or improve this boilerplate itself:
 - **Non-coercive rigor:** Workflows must scale to task complexity (Tier 1 / 2 / 3) rather than forcing heavy ceremony on trivial edits.
 - **Keep `manifest.json` authoritative:** Whenever you add, rename, or remove a template, shim, placeholder, stack pack, or domain pack, update `manifest.json` in the same change.
 - **Placeholder convention:** Use `{{UPPER_SNAKE_CASE}}` placeholders consistently across templates and list every core placeholder in `manifest.json`.
-- **Cross-agent compatibility:** Keep Markdown standard and portable. Every `SKILL.md` must include YAML frontmatter with lowercase hyphenated `name` and third-person `description` stating *what* and *when* to use it.
-- **Modular source & maintainer dogfooding:** Edit native Rust crates in `crates/` (zero third-party deps, `unsafe_code = "forbid"` in 6/7 crates) and Python fallback modules in `src/interlinked/`, rebuilding `interlinked.py` via `python scripts/build_bundle.py` (verify parity with `python scripts/build_bundle.py --check`). This repo keeps the Mode A/B router in this file and dogfoods the consumer catalog under `.agents/` (`INDEX.md`, rules, skills). `.agents/fitness.json` and `.agents/autonomy.json` remain maintainer configs.
+- **Cross-agent compatibility:** Keep Markdown standard and portable. Every `SKILL.md` must include YAML frontmatter with lowercase hyphenated `name` and third-person `description` (`<= 160` chars) stating *what* and *when* to use it.
+- **100% pure-Rust workspace & maintainer dogfooding:** Edit the 7-crate native Rust workspace in `crates/` (zero third-party crate dependencies, `unsafe_code = "forbid"` in 6/7 crates; OS FFI quarantined to `interlinked-sandbox`) and templates in `templates/`. Zero Python files exist in this repo. Keep the Mode A/B router in this file and sync consumer catalog edits from `templates/core/.agents/` into `.agents/` (`INDEX.md`, `hooks.json`, `rules/`, `skills/`), while `.agents/fitness.json` and `.agents/autonomy.json` remain maintainer configs.
 
 ### Verification After Edits
-1. Confirm `manifest.json` and all stack/domain `pack.json` files are valid JSON.
-2. Confirm every `source` and `manifest` path in `manifest.json` exists on disk.
-3. Confirm `templates/core/AGENTS.md` is under 100 lines.
-4. Confirm every `SKILL.md` and rule `.md` has valid frontmatter.
-5. Confirm every relative link inside `templates/core/`, `templates/stacks/README.md`, and `templates/domains/README.md` resolves cleanly.
-6. Confirm 100% parity between `{{PLACEHOLDERS}}` used in `templates/core/` and keys documented in `manifest.json`.
-7. Run `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` whenever modifying Rust crates or `manifest.json`.
-8. On-demand catalog: [`.agents/INDEX.md`](./.agents/INDEX.md).
+1. Confirm `manifest.json`, `pack.schema.json`, and all stack/domain `pack.json` files are valid JSON and all `source`/`manifest` paths exist on disk.
+2. Confirm both `AGENTS.md` and `templates/core/AGENTS.md` are strictly under 100 lines.
+3. Confirm every `SKILL.md` (`<= 160`-char description) and rule `.md` has valid frontmatter, 100% `{{PLACEHOLDER}}` parity holds with `manifest.json`, and every relative Markdown link resolves cleanly.
+4. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `interlinked validate-kit --target .`, `interlinked scan-skills --target templates`, and `interlinked eval --check-fixtures`.
+5. On-demand catalog: [`.agents/INDEX.md`](./.agents/INDEX.md).

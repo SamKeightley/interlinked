@@ -16,7 +16,7 @@
     {
       "id": "interlinked",
       "label": "interlinked Hub-and-Spoke",
-      "setup": "Repository bootstrapped via `python interlinked.py apply` with lean <100-line AGENTS.md, .agents/INDEX.md, and task-appropriate packs."
+      "setup": "Repository bootstrapped via `interlinked apply` with lean <100-line AGENTS.md, .agents/INDEX.md, and task-appropriate packs."
     }
   ],
   "tasks": [
@@ -157,7 +157,7 @@
         "seededDefect": "3 undocumented/stale public surface changes plus 1 broken relative doc link."
       },
       "verification": {
-        "passCriteria": "All 3 public surface changes accurately reflected in the correct Diataxis lanes, zero invented flags, broken link fixed, and `interlinked.py check` + doc tests pass.",
+        "passCriteria": "All 3 public surface changes accurately reflected in the correct Diataxis lanes, zero invented flags, broken link fixed, and `interlinked verify` + doc tests pass.",
         "requiredDocChecks": ["max-concurrency", "timeout_ms", "legacy-export-removed", "links-valid"]
       },
       "expectedSkills": ["sync-docs", "audit-context"],

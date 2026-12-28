@@ -4,44 +4,41 @@
   "importRules": [],
   "bannedPatterns": [
     {
-      "name": "no-subprocess-shell-true",
-      "glob": "**/*.py",
+      "name": "no-todo-macro-in-crates",
+      "glob": "crates/**/*.rs",
       "excludeGlobs": [
-        "tests/**",
-        "scripts/**",
-        "templates/**"
+        "**/tests/**",
+        "**/*_test.rs"
       ],
-      "pattern": "(?:^\\s*|[(,]\\s*)shell\\s*=\\s*True\\b"
+      "pattern": "todo!\\("
     },
     {
-      "name": "no-pickle-load",
-      "glob": "**/*.py",
+      "name": "no-dbg-macro-in-crates",
+      "glob": "crates/**/*.rs",
       "excludeGlobs": [
-        "tests/**",
-        "scripts/**",
-        "templates/**"
+        "**/tests/**",
+        "**/*_test.rs"
       ],
-      "pattern": "\\bpickle\\.loads?\\("
+      "pattern": "dbg!\\("
     },
     {
-      "name": "no-bare-eval",
-      "glob": "**/*.py",
+      "name": "no-unimplemented-macro-in-crates",
+      "glob": "crates/**/*.rs",
       "excludeGlobs": [
-        "tests/**",
-        "scripts/**",
-        "templates/**"
+        "**/tests/**",
+        "**/*_test.rs"
       ],
-      "pattern": "(?:^|[^A-Za-z0-9_.])eval\\("
+      "pattern": "unimplemented!\\("
     },
     {
-      "name": "no-bare-except",
-      "glob": "**/*.py",
+      "name": "no-committed-private-key",
+      "glob": "**/*",
       "excludeGlobs": [
-        "tests/**",
-        "scripts/**",
-        "templates/**"
+        "**/tests/**",
+        "**/fixtures/**",
+        "**/testdata/**"
       ],
-      "pattern": "^\\s*except\\s*:"
+      "pattern": "-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"
     }
   ],
   "maxFileLines": []

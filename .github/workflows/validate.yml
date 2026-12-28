@@ -16,285 +16,31 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.12"
+          persist-credentials: false
 
-      - name: Verify modular bundle parity
-        run: python3 scripts/build_bundle.py --check
-
-      - name: Validate manifest, packs, frontmatter, budget, placeholders, CLI parity, and links
+      - name: Verify zero tracked Python files remain
         run: |
-          python3 - <<'PY'
-          import json, pathlib, re, subprocess, sys
+          py_files="$(git ls-files '*.py')"
+          if [ -n "$py_files" ]; then
+            echo "Unexpected tracked Python files:"
+            echo "$py_files"
+            exit 1
+          fi
 
-          def parse_frontmatter(text: str):
-              lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
-              if len(lines) < 3 or lines[0].strip() != "---":
-                  return None
-              end_idx = -1
-              for i in range(1, len(lines)):
-                  if lines[i].strip() == "---":
-                      end_idx = i
-                      break
-              if end_idx == -1:
-                  return None
-              data = {}
-              i = 1
-              while i < end_idx:
-                  ln = lines[i]
-                  if not ln.strip() or ln.lstrip().startswith("#"):
-                      i += 1
-                      continue
-                  m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$", ln)
-                  if not m:
-                      return None
-                  key, raw_val = m.group(1), m.group(2).strip()
-                  if raw_val in ("", ">", ">-", "|", "|-"):
-                      block = []
-                      i += 1
-                      while i < end_idx:
-                          nxt = lines[i]
-                          if nxt.startswith((" ", "\t")):
-                              block.append(nxt.strip())
-                              i += 1
-                          elif not nxt.strip():
-                              i += 1
-                          else:
-                              break
-                      data[key] = " ".join(" ".join(block).split())
-                  else:
-                      if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ("'", '"'):
-                          raw_val = raw_val[1:-1]
-                      data[key] = " ".join(raw_val.split())
-                      i += 1
-              return data
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
-          root = pathlib.Path(".")
-          manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-          example_pack = json.loads((root / "templates/stacks/_example-pack/pack.json").read_text(encoding="utf-8"))
-          defaults = json.loads((root / "defaults.example.json").read_text(encoding="utf-8"))
-          json.loads((root / "pack.schema.json").read_text(encoding="utf-8"))
-          json.loads((root / "templates/core/.agents/fitness.json").read_text(encoding="utf-8"))
-          json.loads((root / ".agents/fitness.json").read_text(encoding="utf-8"))
-          json.loads((root / ".agents/autonomy.json").read_text(encoding="utf-8"))
-          print(f"JSON OK: manifest.json v{manifest['version']} (schema {manifest['schemaVersion']}), pack.schema.json, fitness.json, autonomy.json & defaults.example.json")
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-          shim_ids = {s["id"] for s in manifest.get("shims", [])}
-          domain_ids = {d["id"] for d in manifest.get("domains", [])}
-          bad_default_shims = [s for s in defaults.get("shims", []) if s not in shim_ids]
-          bad_default_domains = [d for d in defaults.get("defaultDomains", []) if d not in domain_ids]
-          if bad_default_shims or bad_default_domains:
-              sys.exit(f"Invalid IDs in defaults.example.json: shims={bad_default_shims}, domains={bad_default_domains}")
-
-          ver_tag = f"v{manifest['version']}"
-          for doc_path in (root / "README.md", root / "wiki/Home.md", root / "RELEASE_NOTES.md"):
-              if ver_tag not in doc_path.read_text(encoding="utf-8"):
-                  sys.exit(f"Version parity mismatch: {ver_tag} not found in {doc_path}")
-          print(f"Defaults schema & cross-doc version parity OK ({ver_tag})")
-
-          help_res = subprocess.run([sys.executable, "interlinked.py", "--help"], capture_output=True, text=True, check=True)
-          m_cmds = re.search(r"\{([a-z0-9,-]+)\}", help_res.stdout)
-          if not m_cmds:
-              sys.exit("Could not parse CLI subcommands from interlinked.py --help")
-          subcmd_count = len([c for c in m_cmds.group(1).split(",") if c.strip()])
-          readme_text = (root / "README.md").read_text(encoding="utf-8")
-          if f"{subcmd_count} CLI commands" not in readme_text:
-              sys.exit(f"README.md CLI subcommand count parity mismatch: expected '{subcmd_count} CLI commands'")
-          print(f"CLI subcommand count parity OK ({subcmd_count} CLI commands)")
-
-          for preset_id, preset in manifest.get("presets", {}).items():
-              unknown = [d for d in preset.get("domains", []) if d not in domain_ids]
-              if unknown:
-                  sys.exit(f"Unknown domain(s) in preset '{preset_id}': {unknown}")
-          print(f"Presets OK ({len(manifest.get('presets', {}))} presets validated)")
-
-          if not (root / manifest["assemblerScript"]).exists():
-              sys.exit(f"Missing assemblerScript: {manifest['assemblerScript']}")
-
-          missing = []
-          for item in manifest["core"] + manifest["shims"]:
-              if not (root / item["source"]).exists():
-                  missing.append(item["source"])
-
-          indexable_target_re = re.compile(
-              r"^\.agents/(?:rules/[^\s/]+\.md|skills/[a-z][a-z0-9-]*/SKILL\.md)$"
-          )
-          aux_skill_target_re = re.compile(
-              r"^\.agents/skills/[a-z][a-z0-9-]*/(?:scripts|references|assets)/.+"
-          )
-          for group_key in ("packs", "domains"):
-              for entry in manifest.get(group_key, []):
-                  p_path = root / entry["manifest"]
-                  if not p_path.exists():
-                      missing.append(entry["manifest"])
-                      continue
-                  pj = json.loads(p_path.read_text(encoding="utf-8"))
-                  if pj["id"] != entry["id"]:
-                      sys.exit(f"Pack ID mismatch in {group_key}: {entry['id']} vs {pj['id']}")
-                  targets = set()
-                  for f in pj.get("files", []):
-                      if not (root / f["source"]).exists() and not (p_path.parent / f["source"]).exists():
-                          missing.append(f["source"])
-                      tgt = f["target"]
-                      if indexable_target_re.match(tgt):
-                          targets.add("./" + tgt[len(".agents/"):])
-                      elif not aux_skill_target_re.match(tgt):
-                          sys.exit(f"Invalid pack file target in {entry['manifest']}: {tgt}")
-                  idx_links = set()
-                  for line in pj.get("indexEntries", []):
-                      for m in re.finditer(r"\]\((\./[^)]+)\)", line):
-                          idx_links.add(m.group(1))
-                  if not pj.get("indexEntries") or idx_links != targets:
-                      sys.exit(f"indexEntries mismatch in {entry['manifest']}: {sorted(idx_links)} != {sorted(targets)}")
-
-          for f in example_pack.get("files", []):
-              if not (root / f["source"]).exists():
-                  missing.append(f["source"])
-
-          if missing:
-              sys.exit(f"Missing source files: {', '.join(missing)}")
-          print(f"Paths OK ({len(manifest['core'])} core, {len(manifest['shims'])} shims, {len(manifest.get('packs', []))} stacks, {len(manifest.get('domains', []))} domains)")
-
-          for agents_rel in ("templates/core/AGENTS.md", "AGENTS.md"):
-              agents_lines = len((root / agents_rel).read_text(encoding="utf-8").splitlines())
-              if agents_lines >= 100:
-                  sys.exit(f"{agents_rel} exceeds 100-line budget ({agents_lines} lines)")
-              print(f"Line budget OK: {agents_rel} = {agents_lines} lines (< 100)")
-
-          skill_files = sorted(root.glob("templates/**/SKILL.md"))
-          for sf in skill_files:
-              fm = parse_frontmatter(sf.read_text(encoding="utf-8"))
-              if not fm:
-                  sys.exit(f"Missing or invalid YAML frontmatter in {sf}")
-              sname = fm.get("name", "")
-              norm_desc = " ".join(fm.get("description", "").split())
-              if not re.fullmatch(r"[a-z0-9-]+", sname) or not norm_desc:
-                  sys.exit(f"Invalid SKILL.md frontmatter in {sf}")
-              if sname != sf.parent.name:
-                  sys.exit(f"Skill name '{sname}' != folder '{sf.parent.name}' in {sf}")
-              if len(norm_desc) > 160:
-                  sys.exit(f"SKILL.md description exceeds 160-char budget ({len(norm_desc)} chars > 160) in {sf}")
-          print(f"Skills frontmatter OK ({len(skill_files)} skills validated, all descriptions <= 160 chars)")
-
-          rule_files = sorted(list(root.glob("templates/core/.agents/rules/*.md")) +
-                              list(root.glob("templates/stacks/*/rules/*.md")) +
-                              list(root.glob("templates/domains/*/rules/*.md")))
-          for rf in rule_files:
-              fm = parse_frontmatter(rf.read_text(encoding="utf-8"))
-              if not fm or not fm.get("description", "").strip():
-                  sys.exit(f"Missing description frontmatter in rule {rf}")
-          print(f"Rules frontmatter OK ({len(rule_files)} rules validated)")
-
-          used = set()
-          for f in (root / "templates/core").rglob("*"):
-              if f.is_file():
-                  for m in re.finditer(r"\{\{([A-Z0-9_]+)\}\}", f.read_text(encoding="utf-8")):
-                      used.add(m.group(1))
-          declared = set(manifest["placeholders"].keys())
-          undeclared = sorted(used - declared)
-          unused = sorted(declared - used)
-          if undeclared or unused:
-              sys.exit(f"Placeholder mismatch! Undeclared: {undeclared}, Unused: {unused}")
-          print(f"Placeholder parity OK ({len(declared)} placeholders declared and used)")
-
-          broken = []
-          md_files = (
-              list((root / "templates/core").rglob("*.md"))
-              + list((root / "templates/stacks").rglob("*.md"))
-              + list((root / "templates/domains").rglob("*.md"))
-              + list((root / "wiki").rglob("*.md"))
-              + list((root / "evals").rglob("*.md"))
-              + list((root / "docs").rglob("*.md"))
-              + list((root / "release_notes").rglob("*.md"))
-              + [
-                  root / "README.md",
-                  root / "RELEASE_NOTES.md",
-                  root / "AGENTS.md",
-                  root / "BOOTSTRAP.md",
-              ]
-          )
-          for mf in md_files:
-              text = re.sub(r"```.*?```", "", mf.read_text(encoding="utf-8"), flags=re.S)
-              for m in re.finditer(r'\]\((\.{1,2}/[^)#\s]+)|src="(\.{1,2}/[^"]+)"', text):
-                  rel = m.group(1) or m.group(2)
-                  # Skip .agents-relative links inside pack rules that resolve after install into .agents/rules/
-                  if "templates/domains/" in mf.as_posix() and rel.startswith("./") and (root / "templates/core/.agents/rules" / rel[2:]).exists():
-                      continue
-                  target = (mf.parent / rel).resolve()
-                  if not target.exists():
-                      broken.append(f"{mf} -> {rel}")
-          for shim in manifest["shims"]:
-              shim_lines = len((root / shim["source"]).read_text(encoding="utf-8").splitlines())
-              if shim_lines > 15:
-                  sys.exit(f"Shim exceeds 15-line thin pointer budget: {shim['source']} ({shim_lines}L)")
-          if broken:
-              sys.exit(f"Broken relative links: {'; '.join(broken)}")
-          print(f"Internal links & thin shims OK ({len(md_files)} markdown files checked)")
-          PY
-
-      - name: Run Ring 1 validate-pack sweep, skill security scan, unit tests & eval harness validation
+      - name: Validate kit, skills, eval harness, and repository health
         run: |
-          python3 - <<'PY'
-          import json, pathlib, subprocess, sys
-          m = json.loads(pathlib.Path("manifest.json").read_text(encoding="utf-8"))
-          packs = [p["manifest"] for p in m["packs"]] + [d["manifest"] for d in m["domains"]]
-          for p in packs:
-              res = subprocess.run([sys.executable, "interlinked.py", "validate-pack", "--pack", p], capture_output=True, text=True)
-              if res.returncode != 0:
-                  sys.exit(f"validate-pack failed for {p}:\n{res.stdout}\n{res.stderr}")
-          print(f"validate-pack OK ({len(packs)} Ring 1 packs validated)")
-          PY
-          python3 interlinked.py scan-skills --target templates/core
-          python3 -m unittest discover -s tests -v
-          python3 evals/run_eval.py --validate
-          python3 evals/run_eval.py --check-fixtures
-
-  test-matrix:
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-
-      - name: Verify bundle, unit tests, skill scan, and eval harness
-        run: |
-          python scripts/build_bundle.py --check
-          python -m unittest discover -s tests -v
-          python interlinked.py scan-skills --target templates/core
-          python evals/run_eval.py --validate
-          python evals/run_eval.py --check-fixtures
-
-  lint:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-
-      - name: Install ruff
-        run: python -m pip install --no-cache-dir ruff==0.9.9
-
-      - name: Run targeted ruff correctness and security lint
-        run: ruff check --select F,E9,S102,S301,S307,S602,B006 --ignore F541,F841 src/interlinked interlinked.py evals scripts tests
+          cargo run --locked -p interlinked-cli -- validate-kit --target .
+          cargo run --locked -p interlinked-cli -- scan-skills --target templates
+          cargo run --locked -p interlinked-cli -- eval --validate
+          cargo run --locked -p interlinked-cli -- eval --check-fixtures
+          cargo run --locked -p interlinked-cli -- doctor --target .
 
   rust-workspace:
     runs-on: ${{ matrix.os }}
@@ -307,6 +53,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -316,3 +64,9 @@ jobs:
 
       - name: Run workspace tests
         run: cargo test --workspace
+
+      - name: Validate kit via CLI
+        run: cargo run --locked -p interlinked-cli -- validate-kit --target .
+
+      - name: Verify eval fixtures via CLI
+        run: cargo run --locked -p interlinked-cli -- eval --check-fixtures

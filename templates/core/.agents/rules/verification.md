@@ -18,7 +18,7 @@ description: Evidence-based verification, DPI external-entropy grounding, first-
 - **Be explicit about gaps & sandbox limits:** If a check cannot run or fails due to sandbox/OS constraints (missing credentials, read-only caches, blocked DACL/symlink syscalls), classify environment-blocked failures separately from code regressions and state clearly what was *not* verified and why.
 - **Explicit `Ran` vs. `Not Run` honesty & red-`main` triage:** Report exact checks executed (with observed pass/fail results) vs. checks *not* run (with reason)—never claim an unexecuted check passed. If a failure reproduces identically on unmodified `main`, cite the `main` failure and stop rather than hacking unrelated modules.
 - **Approval-Friendly Command Shapes:** When running commands that may prompt for user approval, prefer clean, single, prefix-matchable commands (`git pull`, `git merge`, `cargo test ...`) over chained (`&&`/`;`), wrapped (`bash -c`, `env`, `xargs`), or `$(...)`-substituted strings so clicking **"Always Allow"** generalizes to the whole action family (or register families per-repo via `interlinked autonomy allow "<family>"`).
-- **Visible Proof-of-Use Receipt (Tier 2/3):** On Tier 2/3 tasks, end your final summary with the compact 1-line receipt from `interlinked receipt --target .` (or `python interlinked.py receipt --target .` on the fallback engine) so the user can verify immediately which gates ran.
+- **Visible Proof-of-Use Receipt (Tier 2/3):** On Tier 2/3 tasks, end your final summary with the compact 1-line receipt from `interlinked receipt --target .` so the user can verify immediately which gates ran.
 
 ## Anti-Rationalization Table ("Iron Laws")
 

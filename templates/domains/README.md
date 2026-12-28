@@ -49,4 +49,4 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 
 1. Create `templates/domains/<pack-id>/` with `pack.json`, `rules/<pack-id>.md`, and optional `skills/<skill-name>/SKILL.md`.
 2. Include `indexEntries` in `pack.json` (using paths relative to `.agents/INDEX.md`, e.g., `./rules/<id>.md` and `./skills/<name>/SKILL.md`) so installation registers cleanly without inflating root `AGENTS.md`.
-3. Register the pack in the root [`manifest.json`](../../manifest.json) under `"domains"`, and validate it against [`pack.schema.json`](../../pack.schema.json) via `python interlinked.py validate-pack --pack templates/domains/<pack-id>/pack.json`.
+3. Register the pack in the root [`manifest.json`](../../manifest.json) under `"domains"`, and validate it against [`pack.schema.json`](../../pack.schema.json) via `interlinked validate-pack --pack templates/domains/<pack-id>/pack.json`.

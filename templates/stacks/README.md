@@ -51,4 +51,4 @@ templates/stacks/<pack-id>/
 }
 ```
 
-3. Keep pack rules focused strictly on **stack-specific** deterministic gates, language footguns, and verification tools—never repeat universal rules from `templates/core/.agents/rules/`. Validate Ring 1 & Ring 2 packs against [`pack.schema.json`](../../pack.schema.json) via `python interlinked.py validate-pack --pack templates/stacks/<pack-id>/pack.json`.
+3. Keep pack rules focused strictly on **stack-specific** deterministic gates, language footguns, and verification tools—never repeat universal rules from `templates/core/.agents/rules/`. Validate Ring 1 & Ring 2 packs against [`pack.schema.json`](../../pack.schema.json) via `interlinked validate-pack --pack templates/stacks/<pack-id>/pack.json`.

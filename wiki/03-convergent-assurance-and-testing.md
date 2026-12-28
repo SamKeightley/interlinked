@@ -37,7 +37,7 @@ This kit replaces open-ended audits with a **5-Pillar Bounded Assurance Contract
 | **Two-Layer Visual Regression** | Combine **Layer 1 structural/DOM + accessibility assertions** (`axe-core`, layout/bounding-box invariants) with **Layer 2 perceptual screenshot diffs** on masked, deterministic viewports to catch visual breakage without font-antialiasing flake. | Playwright/Storybook snapshots + `axe-core` |
 | **Foreground Hardware Counters** | Measure latency/memory regressions on critical hot paths with **foreground hardware performance counters** (instructions retired, cache misses, branch mispredictions, allocations) rather than noisy wall-clock microbenchmarks alone. | `perf stat`, `dhat`/`valgrind`, `cargo bench` |
 
-### Beyond-Pass-Rate Empirical Evals (`evals/run_eval.py`)
+### Beyond-Pass-Rate Empirical Evals (`interlinked eval`)
 
 Raw pass rate alone hides runaway retry spend, brittle tool loops, and non-reproducible builds. The `evals/` harness tracks four **Beyond-Pass-Rate Metrics** alongside solve rate and mutation kill rate:
 

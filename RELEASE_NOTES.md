@@ -1,8 +1,14 @@
 # Release Notes — `interlinked`
 
-Conflict-free release fragments live in [`release_notes/`](./release_notes/README.md) and roll up into this file via `python interlinked.py fragment rollup --target . --dir release_notes --into RELEASE_NOTES.md`.
+Conflict-free release fragments live in [`release_notes/`](./release_notes/README.md) and roll up into this file.
 
 <!-- interlinked:fragments -->
+
+## v21.0.0
+
+- **Added:** **Streamable HTTP Remote MCP Connector (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents (`POST` / `DELETE` / `OPTIONS /mcp` + stateless `405` on `GET /mcp`, fixed-time SHA-256 Bearer token auth via `--auth-token` / `INTERLINKED_MCP_TOKEN`, `Origin` allowlisting, `Mcp-Session-Id`), expanding the MCP server to **14 read-only tools** (adding stateless `interlinked_check_diff` cloud diff oracle, `interlinked_scan_skills`, and `interlinked_catalog`), `interlinked://*` catalog/theory **resources**, and `interlinked_*` workflow **prompts** (`interlinked_review`, `interlinked_audit`, `interlinked_spec`, `interlinked_architect`).
+- **Added:** 5-target prebuilt GitHub Release binary matrix (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`) with `SHA256SUMS.txt` and zero-dependency SHA-256-verified installers (`scripts/install.sh` and `scripts/install.ps1`) with automatic `cargo install` source fallback.
+- **Changed:** **100% Pure-Rust Consolidation (Zero Python Runtime):** Migrated `validate-kit`, `validate-pack`, `scan-skills`, `install-hooks` (all 9 runtimes), and the 3-arm `eval` benchmark harness into the zero-dependency 7-crate Rust workspace, retired all Python scripts/tests/bundlers (`interlinked.py`, `src/interlinked/`, `scripts/build_bundle.py`, `evals/run_eval.py`, `tests/*.py`), and added a CI gate enforcing zero tracked `.py` files.
 
 ## v20.0.0
 

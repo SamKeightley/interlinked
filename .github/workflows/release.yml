@@ -21,6 +21,10 @@ jobs:
             target: x86_64-unknown-linux-gnu
             asset: interlinked-linux-x86_64
             bin: interlinked
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: interlinked-linux-arm64
+            bin: interlinked
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: interlinked-windows-x86_64.exe
@@ -29,16 +33,24 @@ jobs:
             target: aarch64-apple-darwin
             asset: interlinked-macos-arm64
             bin: interlinked
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: interlinked-macos-x86_64
+            bin: interlinked
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
+      - name: Install Rust target
+        shell: bash
+        run: rustup target add "${{ matrix.target }}"
+
       - name: Build release binary
         shell: bash
         run: |
-          cargo build --release --locked -p interlinked-cli --target ${{ matrix.target }}
+          cargo build --release --locked -p interlinked-cli --target "${{ matrix.target }}"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
 

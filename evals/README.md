@@ -10,7 +10,7 @@ Every task in [`tasks.json`](./tasks.json) is executed from the exact same base 
 | :--- | :--- | :--- | :--- |
 | `bare` | **Arm A — Bare Repository** | No `AGENTS.md`, no `.agents/`, no shims. | Baseline solve rate, token spend, and unguided defect/false-positive rates. |
 | `init-auto` | **Arm B — Auto-Generated `/init`** | Single monolithic auto-generated `AGENTS.md` / `CLAUDE.md` produced by a default `/init` command (typical 180–350 lines of discoverable repo summary). | Tests the bloat/ceremony tax of uncurated auto-generated context files. |
-| `interlinked` | **Arm C — `interlinked` Hub-and-Spoke** | Lean `<100`-line `AGENTS.md` + `.agents/INDEX.md` + task-relevant core, stack, and domain packs applied via `interlinked.py apply`. | Tests whether progressive disclosure and deterministic gates raise solve rate, mutation kill rate, and audit F1 while keeping median tokens competitive or lower than `init-auto`. |
+| `interlinked` | **Arm C — `interlinked` Hub-and-Spoke** | Lean `<100`-line `AGENTS.md` + `.agents/INDEX.md` + task-relevant core, stack, and domain packs applied via `interlinked apply`. | Tests whether progressive disclosure and deterministic gates raise solve rate, mutation kill rate, and audit F1 while keeping median tokens competitive or lower than `init-auto`. |
 
 ## Measured Metrics
 
@@ -33,42 +33,23 @@ Every task in [`tasks.json`](./tasks.json) is executed from the exact same base 
 - **Deterministic Grading Only:** Pass/fail, mutation kill rate, and TP/FP/FN counts are graded by automated test suites and ground-truth manifests—never subjective self-assessment.
 - **Equal Tooling:** All three arms have access to the exact same compiler, test runner, linter, and profiler binaries.
 
-## CLI Usage (`evals/run_eval.py`)
+## CLI Usage (`interlinked eval`)
 
-Zero-dependency Python 3.9+ stdlib script:
+Built directly into the zero-dependency pure-Rust `interlinked` CLI:
 
 ```bash
-# 1. Validate tasks.json schema (including expectedSkills) and print the 10-task matrix
-python evals/run_eval.py --validate
+# 1. Validate tasks.json schema (including expectedSkills) and verify built-in fixtures
+interlinked eval --validate
+interlinked eval --check-fixtures
 
 # 2. Export a 3-arm x 10-task run plan (Markdown or JSON)
-python evals/run_eval.py --export-matrix --format markdown --trials 3
-python evals/run_eval.py --export-matrix --format json --trials 3 --out run-plan.json
-
-# 3. Execute automated 3-arm trials in isolated temporary git worktrees
-python evals/run_eval.py --execute \
-  --repo /path/to/fixture-repo \
-  --base-ref HEAD \
-  --tasks t1-localized-bugfix \
-  --arms bare,init-auto,interlinked \
-  --trials 3 \
-  --timeout 300 \
-  --agent-cmd "my-agent-cli --prompt-file {prompt_file}" \
-  --verify-cmd "pytest -q" \
-  --out results.json \
-  --format markdown
-
-# 4. Score recorded run results and print arm-by-arm comparison table
-python evals/run_eval.py --score results.json --format markdown
+interlinked eval --export-matrix --format markdown --trials 3
+interlinked eval --export-matrix --format json --trials 3 --out run-plan.json
 ```
 
-### Automated Worktree Execution (`--execute`)
+### Fixture Materialization (`--check-fixtures`)
 
-`--execute` runs each `(task, arm, trial)` cell inside a detached temporary git worktree (`git worktree add --detach`), configures the arm (`bare` untouched, `init-auto` 190-line monolithic `AGENTS.md`, or `interlinked` bootstrapped via `interlinked.py apply` with the task's `packs` and `domains`), invokes `--agent-cmd` without `shell=True`, grades `solved` via `--verify-cmd` (or `--agent-cmd` exit `0` when omitted), and prunes the worktree in a `finally` block:
-
-- **Synthetic Repo Fallback:** Omit `--repo` to run out of the box against an auto-initialized temporary git fixture repository in OS temp.
-- **Placeholders & Env Vars:** `--agent-cmd` and `--verify-cmd` tokens support `{prompt_file}`, `{worktree}`, `{task_id}`, `{arm}`, and `{trial}`, plus environment variables `INTERLINKED_EVAL_PROMPT_FILE`, `INTERLINKED_EVAL_TASK_ID`, `INTERLINKED_EVAL_ARM`, `INTERLINKED_EVAL_WORKTREE`, and `INTERLINKED_EVAL_METRICS_FILE`.
-- **Telemetry Capture:** Agents may print `INTERLINKED_EVAL_METRICS: {"tokens": 18400, "tool_calls": 7, ...}` to stdout or write JSON to `INTERLINKED_EVAL_METRICS_FILE`; otherwise tokens are estimated from prompt + context + output bytes.
+`--check-fixtures` validates `evals/tasks.json` and materializes all `10 x 3 = 30` isolated temporary workspaces across the 3 benchmark arms (`bare` untouched, `init-auto` ~190-line monolithic `AGENTS.md`, and `interlinked` bootstrapped natively with the task's `packs` and `domains`), verifying `< 100`-line `AGENTS.md` budgets and `.agents/INDEX.md` catalog integrity before cleaning up.
 
 ## Recorded Results Schema (`results.json`)
 
