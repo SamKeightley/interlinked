@@ -16,13 +16,12 @@ use std::ptr;
 use interlinked_core::config::SandboxMode;
 
 const PR_SET_NO_NEW_PRIVS: c_int = 38;
+const CLONE_NEWUSER: c_int = 0x1000_0000;
 const CLONE_NEWNET: c_int = 0x4000_0000;
 #[cfg(target_arch = "x86_64")]
 const SYS_UNSHARE: c_long = 272;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 const SYS_UNSHARE: c_long = 97;
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-const SYS_UNSHARE: c_long = 272;
 
 // Unified Linux asm-generic Landlock syscall numbers (Linux >= 5.13).
 const SYS_LANDLOCK_CREATE_RULESET: c_long = 444;
@@ -48,6 +47,12 @@ const LANDLOCK_ACCESS_FS_MAKE_SYM: u64 = 1 << 12;
 const LANDLOCK_ACCESS_FS_REFER: u64 = 1 << 13;
 const LANDLOCK_ACCESS_FS_TRUNCATE: u64 = 1 << 14;
 
+// Landlock ABI v4+ TCP network restrictions (Linux >= 6.7, works unprivileged).
+const LANDLOCK_ACCESS_NET_BIND_TCP: u64 = 1 << 0;
+const LANDLOCK_ACCESS_NET_CONNECT_TCP: u64 = 1 << 1;
+const LANDLOCK_NET_DENY_ALL_TCP: u64 =
+    LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
+
 const LANDLOCK_READ_EXEC: u64 =
     LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
 
@@ -65,8 +70,14 @@ const LANDLOCK_WRITE_V1: u64 = LANDLOCK_ACCESS_FS_WRITE_FILE
 const O_RDONLY: c_int = 0;
 
 #[repr(C)]
-struct LandlockRulesetAttr {
+struct LandlockRulesetAttrV1 {
     handled_access_fs: u64,
+}
+
+#[repr(C)]
+struct LandlockRulesetAttrV4 {
+    handled_access_fs: u64,
+    handled_access_net: u64,
 }
 
 #[repr(C, packed)]
@@ -148,25 +159,41 @@ fn add_landlock_path_rule(ruleset_fd: c_int, path_cstr: &CString, allowed_access
 #[allow(unsafe_code)]
 fn apply_landlock_in_child(
     abi: i32,
+    deny_net_via_landlock: bool,
     root_path: &CString,
     cwd_path: &CString,
     tmp_path: &CString,
     dev_null_path: &CString,
 ) -> io::Result<()> {
     let handled = handled_fs_access_for_abi(abi);
-    let attr = LandlockRulesetAttr {
-        handled_access_fs: handled,
-    };
 
-    // SAFETY: `attr` is a valid `LandlockRulesetAttr` with exact size passed to
-    // `landlock_create_ruleset(2)`.
-    let ruleset_fd_long = unsafe {
-        syscall(
-            SYS_LANDLOCK_CREATE_RULESET,
-            (&raw const attr).cast::<c_void>(),
-            size_of::<LandlockRulesetAttr>(),
-            0u32,
-        )
+    let ruleset_fd_long = if deny_net_via_landlock && abi >= 4 {
+        let attr = LandlockRulesetAttrV4 {
+            handled_access_fs: handled,
+            handled_access_net: LANDLOCK_NET_DENY_ALL_TCP,
+        };
+        // SAFETY: `attr` matches kernel ABI v4+ `struct landlock_ruleset_attr` (16 bytes).
+        unsafe {
+            syscall(
+                SYS_LANDLOCK_CREATE_RULESET,
+                (&raw const attr).cast::<c_void>(),
+                size_of::<LandlockRulesetAttrV4>(),
+                0u32,
+            )
+        }
+    } else {
+        let attr = LandlockRulesetAttrV1 {
+            handled_access_fs: handled,
+        };
+        // SAFETY: `attr` matches kernel ABI v1..v3 `struct landlock_ruleset_attr` (8 bytes).
+        unsafe {
+            syscall(
+                SYS_LANDLOCK_CREATE_RULESET,
+                (&raw const attr).cast::<c_void>(),
+                size_of::<LandlockRulesetAttrV1>(),
+                0u32,
+            )
+        }
     };
     if ruleset_fd_long < 0 {
         return Err(io::Error::last_os_error());
@@ -216,6 +243,10 @@ pub(crate) fn configure_command(
         SandboxMode::WorkspaceRw | SandboxMode::StrictNoNet => {
             let landlock_abi = landlock_abi_version();
             let deny_net = matches!(mode, SandboxMode::StrictNoNet);
+            // Prefer unprivileged Landlock ABI v4+ TCP denial when available so unprivileged
+            // users and CI runners work cleanly without CAP_SYS_ADMIN or overflowuid mapping issues.
+            let deny_net_via_landlock = deny_net && landlock_abi.is_some_and(|abi| abi >= 4);
+            let deny_net_via_netns = deny_net && !deny_net_via_landlock;
             let resolved_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
 
             let root_cstr = CString::new("/")
@@ -242,9 +273,14 @@ pub(crate) fn configure_command(
                     if rc != 0 {
                         return Err(io::Error::last_os_error());
                     }
-                    if deny_net {
-                        // SAFETY: `unshare(CLONE_NEWNET)` is async-signal-safe and takes only a flag argument.
-                        let net_rc = unsafe { syscall(SYS_UNSHARE, CLONE_NEWNET) };
+                    if deny_net_via_netns {
+                        // SAFETY: Enclosing `pre_exec` block is already `unsafe`; `unshare` is
+                        // async-signal-safe and takes only a flag bitmask. Try privileged
+                        // `CLONE_NEWNET` first, then unprivileged `CLONE_NEWUSER | CLONE_NEWNET`.
+                        let mut net_rc = syscall(SYS_UNSHARE, CLONE_NEWNET);
+                        if net_rc != 0 {
+                            net_rc = syscall(SYS_UNSHARE, CLONE_NEWUSER | CLONE_NEWNET);
+                        }
                         if net_rc != 0 {
                             return Err(io::Error::last_os_error());
                         }
@@ -252,6 +288,7 @@ pub(crate) fn configure_command(
                     if let Some(abi) = landlock_abi {
                         apply_landlock_in_child(
                             abi,
+                            deny_net_via_landlock,
                             &root_cstr,
                             &cwd_cstr,
                             &tmp_cstr,
@@ -267,11 +304,42 @@ pub(crate) fn configure_command(
             } else {
                 "linux-no-new-privs"
             };
-            if deny_net {
+            if deny_net_via_landlock {
+                Ok(format!("{fs_label}+net"))
+            } else if deny_net_via_netns {
                 Ok(format!("{fs_label}+netns"))
             } else {
                 Ok(fs_label.to_string())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExecRequest, run_sandboxed};
+
+    #[test]
+    fn strict_no_net_runs_unprivileged_when_kernel_supports_landlock_v4() {
+        let Some(abi) = landlock_abi_version() else {
+            return;
+        };
+        if abi < 4 {
+            return;
+        }
+        let req = ExecRequest {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), "echo strict-ok".to_string()],
+            cwd: std::env::temp_dir(),
+            sandbox: SandboxMode::StrictNoNet,
+            timeout_secs: 10,
+            scrub_secrets: true,
+        };
+        let res =
+            run_sandboxed(&req).expect("StrictNoNet should work unprivileged on Landlock v4+");
+        assert_eq!(res.exit_code, 0);
+        assert!(res.stdout.contains("strict-ok"));
+        assert_eq!(res.enforcement, "linux-landlock+net");
     }
 }

@@ -9,6 +9,7 @@ use crate::util::atomic_write_lf;
 
 pub const TOML_REL_PATH: &str = ".agents/interlinked.toml";
 pub const LEGACY_AUTONOMY_REL_PATH: &str = ".agents/autonomy.json";
+pub const LOCK_REL_PATH: &str = ".agents/interlinked.lock.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AutonomyLevel {
@@ -153,8 +154,9 @@ impl Default for RepoConfig {
 
 impl RepoConfig {
     /// Load `.agents/interlinked.toml` (preferred) or legacy `.agents/autonomy.json`.
-    /// Fails closed (`Err(CoreError::MalformedConfig)`) if either file exists and is invalid.
-    /// Returns `Ok(None)` if neither file exists (non-interlinked repository).
+    /// Fails closed (`Err(CoreError::MalformedConfig)`) if either file is invalid or if
+    /// `.agents/interlinked.lock.json` exists without either policy file.
+    /// Returns `Ok(None)` only for unbootstrapped repositories.
     pub fn load_opt(repo_root: &Path) -> Result<Option<Self>, CoreError> {
         let toml_path = repo_root.join(TOML_REL_PATH);
         if toml_path.is_file() {
@@ -175,6 +177,11 @@ impl RepoConfig {
                 ))
             })?;
             return Self::parse_legacy_json(&text).map(Some);
+        }
+        if repo_root.join(LOCK_REL_PATH).is_file() {
+            return Err(CoreError::MalformedConfig(format!(
+                "Missing {TOML_REL_PATH} or {LEGACY_AUTONOMY_REL_PATH} after bootstrap (fail-closed)"
+            )));
         }
         Ok(None)
     }
@@ -480,5 +487,28 @@ mod tests {
         let legacy_warn =
             RepoConfig::parse_legacy_json("{\"level\": 2, \"stopGate\": \"warn\"}").unwrap();
         assert_eq!(legacy_warn.stop_gate, StopGateMode::Advisory);
+    }
+
+    #[test]
+    fn load_opt_fails_closed_when_lockfile_exists_without_policy_config() {
+        let tmp = std::env::temp_dir().join(format!(
+            "interlinked-core-lock-failclosed-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".agents")).unwrap();
+
+        // Unbootstrapped repo returns Ok(None)
+        assert_eq!(RepoConfig::load_opt(&tmp).unwrap(), None);
+
+        // Lockfile present without interlinked.toml or autonomy.json must fail closed
+        fs::write(tmp.join(LOCK_REL_PATH), "{\"schemaVersion\":\"1.0.0\"}\n").unwrap();
+        let err = RepoConfig::load_opt(&tmp).unwrap_err();
+        assert!(
+            err.to_string().contains("fail-closed"),
+            "unexpected error: {err}"
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

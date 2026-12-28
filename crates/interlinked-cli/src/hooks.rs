@@ -223,11 +223,20 @@ fn handle_pre_tool(
     cfg: &RepoConfig,
     payload: &JsonValue,
 ) -> (i32, String) {
-    let cmd = find_string_field(payload, &["command", "cmd"]);
+    let cmd = find_string_field(payload, &["command", "cmd", "CommandLine", "command_line"]);
     let file_path = find_string_field(
         payload,
-        &["file_path", "filePath", "path", "target_file", "targetFile"],
+        &[
+            "file_path",
+            "filePath",
+            "path",
+            "Path",
+            "target_file",
+            "targetFile",
+            "TargetFile",
+        ],
     );
+    let tool_name = find_string_field(payload, &["tool_name", "toolName", "tool", "name"]);
 
     let (decision, level, matched_rule, reason, detail) = if let Some(command) = cmd
         && !command.trim().is_empty()
@@ -250,6 +259,20 @@ fn handle_pre_tool(
             eval.matched_rule,
             eval.reason,
             format!("edit:{path}"),
+        )
+    } else if let Some(tname) = tool_name
+        && cfg.level.as_u8() <= 2
+        && is_unmapped_mutating_tool(tname)
+    {
+        (
+            Decision::Ask,
+            cfg.level,
+            "unmapped-mutating-tool".to_string(),
+            format!(
+                "[interlinked:autonomy L{}] Unmapped mutating tool '{tname}' requires approval.",
+                cfg.level.as_u8()
+            ),
+            format!("tool:{tname}"),
         )
     } else {
         (
@@ -467,7 +490,7 @@ fn cursor_hook_permission(decision: Decision, reason: &str) -> (&'static str, St
         reason.trim_end().to_string()
     };
     mapped.push_str(
-        " This Cursor host cannot present an approval prompt, so the command was denied. Allow the command family with `python .agents/interlinked.py autonomy allow \"<family>\"` if it should run unattended.",
+        " This Cursor host cannot present an approval prompt, so the command was denied. Allow the command family with `interlinked autonomy allow \"<family>\"` if it should run unattended.",
     );
     ("deny", mapped)
 }
@@ -591,6 +614,15 @@ fn is_continuation_active(payload: &JsonValue) -> bool {
     false
 }
 
+fn is_unmapped_mutating_tool(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    [
+        "write", "edit", "delete", "remove", "apply", "patch", "create", "move",
+    ]
+    .iter()
+    .any(|tok| lower.contains(tok))
+}
+
 fn find_string_field<'a>(payload: &'a JsonValue, keys: &[&str]) -> Option<&'a str> {
     for &key in keys {
         if let Some(s) = payload.get(key).and_then(JsonValue::as_str) {
@@ -598,6 +630,8 @@ fn find_string_field<'a>(payload: &'a JsonValue, keys: &[&str]) -> Option<&'a st
         }
     }
     for container in [
+        "toolCall",
+        "args",
         "tool_input",
         "toolInput",
         "input",
@@ -610,6 +644,13 @@ fn find_string_field<'a>(payload: &'a JsonValue, keys: &[&str]) -> Option<&'a st
             for &key in keys {
                 if let Some(s) = sub.get(key).and_then(JsonValue::as_str) {
                     return Some(s);
+                }
+            }
+            if let Some(nested) = sub.get("args") {
+                for &key in keys {
+                    if let Some(s) = nested.get(key).and_then(JsonValue::as_str) {
+                        return Some(s);
+                    }
                 }
             }
         }

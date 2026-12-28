@@ -1087,3 +1087,130 @@ fn inspect_apply_budget_upgrade_detect_game_and_refresh_catalog() {
     let upgrade = run_cli(&["upgrade", "--target", root, "--dry-run", "--json"]);
     assert_eq!(upgrade.code, 0, "stderr: {}", upgrade.stderr);
 }
+
+#[test]
+fn rust_security_parity_shell_wrappers_unmapped_mutating_tools_and_lock_fail_closed() {
+    let dir = TempDir::new("sec-parity");
+    let root = dir.path().to_str().unwrap();
+    assert_eq!(run_cli(&["init", "--target", root, "--level", "2"]).code, 0);
+
+    // 1. Shell-wrapped destructive commands denied even via autonomy simulate
+    for wrapped in [
+        "bash -c \"rm -rf /\"",
+        "cmd /c \"git reset --hard\"",
+        "powershell -Command \"git push --force origin main\"",
+    ] {
+        let sim = parse_stdout_json(&run_cli(&[
+            "autonomy", "simulate", wrapped, "--target", root, "--json",
+        ]));
+        assert_eq!(
+            sim.get("decision").and_then(JsonValue::as_str),
+            Some("deny"),
+            "expected deny for wrapped command: {wrapped}"
+        );
+    }
+
+    // 2. Unmapped mutating tool asks at L2; read-only unmapped tool allows at L2
+    let mut_hook = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "claude",
+            "--event",
+            "pre-tool",
+            "--target",
+            root,
+        ],
+        Some(r#"{"tool_name":"custom_write_blob","tool_input":{"blob":"abc"}}"#),
+        &[],
+    );
+    assert_eq!(mut_hook.code, 0);
+    let mut_json = parse_stdout_json(&mut_hook);
+    assert_eq!(
+        mut_json
+            .get("hookSpecificOutput")
+            .and_then(|o| o.get("permissionDecision"))
+            .and_then(JsonValue::as_str),
+        Some("ask")
+    );
+
+    let read_hook = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "claude",
+            "--event",
+            "pre-tool",
+            "--target",
+            root,
+        ],
+        Some(r#"{"tool_name":"custom_read_blob","tool_input":{"id":"1"}}"#),
+        &[],
+    );
+    assert_eq!(read_hook.code, 0);
+    let read_json = parse_stdout_json(&read_hook);
+    assert_eq!(
+        read_json
+            .get("hookSpecificOutput")
+            .and_then(|o| o.get("permissionDecision"))
+            .and_then(JsonValue::as_str),
+        Some("allow")
+    );
+
+    // 3. Non-interactive Cursor hook references PATH-first `interlinked autonomy allow` (no stale python path)
+    let cursor_bg = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "cursor",
+            "--event",
+            "pre-tool",
+            "--target",
+            root,
+        ],
+        Some(r#"{"command":"docker ps"}"#),
+        &[("CURSOR_CONVERSATION_ID", "bc-bg-session-123")],
+    );
+    assert_eq!(cursor_bg.code, 2);
+    let cursor_json = parse_stdout_json(&cursor_bg);
+    assert_eq!(
+        cursor_json.get("permission").and_then(JsonValue::as_str),
+        Some("deny")
+    );
+    let msg = cursor_json
+        .get("user_message")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    assert!(msg.contains("interlinked autonomy allow"), "msg={msg}");
+    assert!(
+        !msg.contains("python .agents/interlinked.py"),
+        "stale python path leaked: {msg}"
+    );
+
+    // 4. Bootstrapped repo with lockfile but deleted policy config fails closed on hooks
+    fs::remove_file(dir.path().join(".agents/interlinked.toml")).unwrap();
+    let _ = fs::remove_file(dir.path().join(".agents/autonomy.json"));
+    assert!(dir.path().join(".agents/interlinked.lock.json").is_file());
+    let fail_closed = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "claude",
+            "--event",
+            "pre-tool",
+            "--target",
+            root,
+        ],
+        Some(r#"{"command":"git status"}"#),
+        &[],
+    );
+    assert_eq!(fail_closed.code, 0);
+    let fc_json = parse_stdout_json(&fail_closed);
+    assert_eq!(
+        fc_json
+            .get("hookSpecificOutput")
+            .and_then(|o| o.get("permissionDecision"))
+            .and_then(JsonValue::as_str),
+        Some("deny")
+    );
+}

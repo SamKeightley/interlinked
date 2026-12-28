@@ -97,7 +97,7 @@ pub(crate) fn write_lockfile(
     let managed_src = collect_managed(&registry, &manifest, packs, domains)?;
     let mut managed = BTreeMap::new();
     for (target, (source, content)) in managed_src {
-        let up_sha = sha256_hex(content.as_bytes());
+        let up_sha = sha256_hex(&content.as_bytes().replace_crlf());
         let disk = repo_root.join(&target);
         if disk.is_file() {
             let current = fs::read(&disk)?;
@@ -415,7 +415,7 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
 
     for (rel, (source, content)) in &upstream {
         let dest = repo_root.join(rel);
-        let up_sha = sha256_hex(content.as_bytes());
+        let up_sha = sha256_hex(&content.as_bytes().replace_crlf());
         let prev_sha = managed_lock
             .get(rel)
             .and_then(|v| v.get("sha256"))
@@ -501,5 +501,20 @@ impl ReplaceCrlf for [u8] {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crlf_and_lf_template_bytes_produce_identical_sha256() {
+        let lf = b"line1\nline2\nline3\n";
+        let crlf = b"line1\r\nline2\r\nline3\r\n";
+        assert_eq!(
+            sha256_hex(&lf.replace_crlf()),
+            sha256_hex(&crlf.replace_crlf())
+        );
     }
 }

@@ -472,6 +472,92 @@ pub fn normalize_command_family(segment: &str) -> String {
     }
 }
 
+const MAX_SHELL_WRAPPER_DEPTH: usize = 4;
+
+/// Unwraps nested shell-invocation wrappers (`bash -c`, `sh -c`, `zsh -c`, `dash -c`,
+/// `cmd /c`, `powershell -Command`, `pwsh -Command`) into their inner command strings.
+pub(crate) fn extract_wrapped_commands(segments: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut queue: Vec<(String, usize)> = segments.iter().cloned().map(|s| (s, 0)).collect();
+
+    while let Some((seg, depth)) = queue.pop() {
+        if depth >= MAX_SHELL_WRAPPER_DEPTH {
+            continue;
+        }
+        if let Some(inner) = unwrap_single_shell_wrapper(&seg) {
+            out.push(inner.clone());
+            for child in split_shell_segments(&inner) {
+                queue.push((child, depth + 1));
+            }
+        }
+    }
+    out
+}
+
+fn unwrap_single_shell_wrapper(segment: &str) -> Option<String> {
+    let tokens = tokenize_segment(segment);
+    let effective = strip_command_wrappers(&tokens);
+    let (first, rest) = effective.split_first()?;
+    let exe = normalize_exe_name(first);
+
+    match exe.as_str() {
+        "bash" | "sh" | "zsh" | "dash" | "ash" | "ksh" => {
+            for (idx, tok) in rest.iter().enumerate() {
+                if tok == "--" || !tok.starts_with('-') || tok == "-" {
+                    break;
+                }
+                if tok == "-c"
+                    || (!tok.starts_with("--") && tok.len() > 1 && tok[1..].contains('c'))
+                {
+                    let payload = rest.get(idx + 1)?.trim();
+                    if !payload.is_empty() {
+                        return Some(payload.to_string());
+                    }
+                    return None;
+                }
+            }
+            None
+        }
+        "cmd" => {
+            for (idx, tok) in rest.iter().enumerate() {
+                let lower = tok.to_ascii_lowercase();
+                if lower == "/c" || lower == "/k" {
+                    let tail = rest.get(idx + 1..)?;
+                    if tail.is_empty() {
+                        return None;
+                    }
+                    let joined = tail.join(" ");
+                    let trimmed = joined.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                    return None;
+                }
+            }
+            None
+        }
+        "powershell" | "pwsh" => {
+            for (idx, tok) in rest.iter().enumerate() {
+                let lower = tok.to_ascii_lowercase();
+                if matches!(lower.as_str(), "-command" | "-c" | "/command" | "/c") {
+                    let tail = rest.get(idx + 1..)?;
+                    if tail.is_empty() {
+                        return None;
+                    }
+                    let joined = tail.join(" ");
+                    let trimmed = joined.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                    return None;
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 fn normalize_git_family(rest: &[String]) -> String {
     let mut i = 0;
     while i < rest.len() {
