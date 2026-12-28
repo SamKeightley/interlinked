@@ -508,7 +508,14 @@ fn reconcile_managed_file(
     }
 
     counts.skipped += 1;
-    Ok(prev_sha.to_string())
+    // Keep the last managed template hash so a later upgrade still sees the
+    // file as customized. A newly discovered custom file has an empty
+    // `prev_sha`; pin the current upstream hash instead of writing "".
+    if prev_sha.is_empty() {
+        Ok(up_sha.to_string())
+    } else {
+        Ok(prev_sha.to_string())
+    }
 }
 
 fn extract_lock_str_list(lock: &JsonValue, key: &str) -> Vec<String> {
@@ -595,6 +602,57 @@ mod tests {
             lock.get("interlinkedVersion").and_then(JsonValue::as_str),
             Some(VERSION)
         );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn upgrade_pins_upstream_hash_for_unlocked_custom_file() {
+        let tmp = std::env::temp_dir().join(format!(
+            "interlinked-upgrade-custom-unlocked-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".agents")).unwrap();
+        fs::write(tmp.join("AGENTS.md"), "# Hub\n").unwrap();
+        let cfg = RepoConfig {
+            version: "21.2.0".to_string(),
+            packs: vec!["rust".to_string()],
+            ..RepoConfig::default()
+        };
+        cfg.save(&tmp).unwrap();
+        fs::write(
+            tmp.join(".agents/fitness.json"),
+            "{\n  \"bannedPatterns\": []\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.join(".agents/interlinked.lock.json"),
+            r#"{"schemaVersion":"1.0.0","interlinkedVersion":"21.2.0","packs":["rust"],"domains":[],"skipPaths":[],"managedFiles":{}}"#,
+        )
+        .unwrap();
+
+        let res = run_upgrade(&tmp, false).unwrap();
+        assert_eq!(res.get("ok").and_then(JsonValue::as_bool), Some(true));
+        assert!(
+            res.get("skippedCustom")
+                .and_then(JsonValue::as_i64)
+                .unwrap_or(0)
+                >= 1
+        );
+        let custom = fs::read_to_string(tmp.join(".agents/fitness.json")).unwrap();
+        assert!(custom.contains("\"bannedPatterns\": []"));
+        let lock =
+            parse_json(&fs::read_to_string(tmp.join(".agents/interlinked.lock.json")).unwrap())
+                .unwrap();
+        let recorded = lock
+            .get("managedFiles")
+            .and_then(|v| v.get(".agents/fitness.json"))
+            .and_then(|v| v.get("sha256"))
+            .and_then(JsonValue::as_str)
+            .unwrap_or("");
+        assert!(!recorded.is_empty());
+        let custom_sha = sha256_hex(normalize_lf(&custom).as_bytes());
+        assert_ne!(recorded, custom_sha);
         let _ = fs::remove_dir_all(&tmp);
     }
 }
