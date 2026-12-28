@@ -265,6 +265,36 @@ fn autonomy_simulate_homograph_cjk_control_plane_and_rules_round_trip() {
         Some("ask")
     );
 
+    assert_eq!(
+        run_cli(&[
+            "autonomy",
+            "allow",
+            "--session",
+            "git push",
+            "--target",
+            root
+        ])
+        .code,
+        0
+    );
+    let session_sim = parse_stdout_json(&run_cli(&[
+        "autonomy",
+        "simulate",
+        "git push origin feat",
+        "--target",
+        root,
+        "--json",
+    ]));
+    assert_eq!(
+        session_sim.get("decision").and_then(JsonValue::as_str),
+        Some("allow")
+    );
+    let repo_toml = fs::read_to_string(dir.path().join(".agents/interlinked.toml")).unwrap();
+    assert!(
+        !repo_toml.contains("git push"),
+        "session grant leaked into repo policy: {repo_toml}"
+    );
+
     // Escalate to L4
     assert_eq!(run_cli(&["autonomy", "set", "4", "--target", root]).code, 0);
 
@@ -287,6 +317,14 @@ fn autonomy_simulate_homograph_cjk_control_plane_and_rules_round_trip() {
             .and_then(JsonValue::as_str)
             .is_some()
     );
+
+    fs::write(
+        dir.path().join(".agents/interlinked.toml"),
+        "[autonomy]\nlevel = 9\n",
+    )
+    .unwrap();
+    assert_eq!(run_cli(&["autonomy", "repair", "--target", root]).code, 0);
+    assert_eq!(run_cli(&["autonomy", "show", "--target", root]).code, 0);
 
     // Benign CJK and micro sign `10µs` MUST be allowed at L4
     let cjk = parse_stdout_json(&run_cli(&[

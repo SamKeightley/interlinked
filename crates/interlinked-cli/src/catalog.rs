@@ -374,7 +374,23 @@ fn migrate_legacy_repo_artifacts(
         Path::new(interlinked_core::config::TOML_REL_PATH),
     )?;
     if !toml_path.is_file() {
-        cfg.save(repo_root)?;
+        let mut migrated = cfg.clone();
+        if let Ok(Some(legacy)) = load_legacy_policy(repo_root) {
+            migrated.level = legacy.level;
+            migrated.stop_gate = legacy.stop_gate;
+            migrated.allow = legacy.allow;
+            migrated.deny = legacy.deny;
+        }
+        migrated.save(repo_root)?;
+    } else if let Ok(Some(legacy)) = load_legacy_policy(repo_root)
+        && let Ok(Some(mut current)) = RepoConfig::load_opt(repo_root)
+        && current.allow.is_empty()
+        && current.deny.is_empty()
+        && (!legacy.allow.is_empty() || !legacy.deny.is_empty())
+    {
+        current.allow = legacy.allow;
+        current.deny = legacy.deny;
+        current.save(repo_root)?;
     }
 
     // Remove unmodified legacy `.agents/autonomy.json` once migrated to `.agents/interlinked.toml`
@@ -399,6 +415,15 @@ fn migrate_legacy_repo_artifacts(
         let _ = fs::remove_file(&legacy_py);
     }
     Ok(())
+}
+
+fn load_legacy_policy(repo_root: &Path) -> Result<Option<RepoConfig>, CoreError> {
+    let legacy_auto = repo_root.join(interlinked_core::config::LEGACY_AUTONOMY_REL_PATH);
+    if !legacy_auto.is_file() {
+        return Ok(None);
+    }
+    let raw = fs::read_to_string(&legacy_auto)?;
+    RepoConfig::parse_legacy_json(&raw).map(Some)
 }
 
 #[derive(Default)]

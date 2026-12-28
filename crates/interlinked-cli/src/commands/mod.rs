@@ -95,7 +95,7 @@ COMMANDS:
   install-hooks   Install or remove repo-local lifecycle hooks across 9 runtimes (--target, --agent, --dry-run, --uninstall, --json)
   sync            Sync local kit templates into INTERLINKED_HOME registry (--from, --json)
   hook            Run lifecycle hook (--runtime <rt> --event <ev> [--target <dir>])
-  autonomy        Manage autonomy policy (show | set <lvl> | allow <fam> | deny <fam> | remove <fam> | simulate <cmd>)
+  autonomy        Manage autonomy policy (show | set <lvl> | allow <fam> | deny <fam> | remove <fam> | simulate <cmd> | repair) [--session]
   compile-gates   Compile deterministic quality-gate files (--target, --dry-run, --force, --json)
   exec            Evaluate policy and execute a command inside OS sandbox (--target, --sandbox, --timeout, --no-scrub, --allow-ask -- <cmd> [args...])
   verify / check  Verify AGENTS.md budget, placeholders, links, and fitness rules (--target, --changed, --base, --json)

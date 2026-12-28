@@ -847,7 +847,9 @@
   },
   "gitignoreRecommended": [
     ".agents/handoff.md",
-    ".agents/.receipt.json"
+    ".agents/.receipt.json",
+    ".agents/.autonomy-session.json",
+    ".agents/.autonomy.lock"
   ],
   "placeholders": {
     "PROJECT_NAME": "Human-readable name of the target project.",

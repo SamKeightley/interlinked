@@ -92,8 +92,8 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "autonomy",
-        description: "Inspect, modify, or simulate repository autonomy policy.",
-        flags: &["--target", "--json"],
+        description: "Inspect, modify, repair, or simulate repository autonomy policy.",
+        flags: &["--target", "--json", "--session"],
     },
     CommandSpec {
         name: "compile-gates",

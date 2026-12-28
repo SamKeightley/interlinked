@@ -409,11 +409,14 @@ pub(crate) fn cmd_compile_gates(args: &[String]) -> i32 {
 
 pub(crate) fn cmd_autonomy(args: &[String]) -> i32 {
     let Some((action, rest)) = args.split_first() else {
-        return fail_usage("autonomy requires subcommand: show|set|allow|deny|remove|simulate");
+        return fail_usage(
+            "autonomy requires subcommand: show|set|allow|deny|remove|simulate|repair",
+        );
     };
 
     let mut target: Option<String> = None;
     let mut as_json = false;
+    let mut session = false;
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -424,13 +427,14 @@ pub(crate) fn cmd_autonomy(args: &[String]) -> i32 {
                 Err(e) => return fail_usage(&e),
             },
             "--json" => as_json = true,
+            "--session" => session = true,
             other => positional.push(other.to_string()),
         }
         i += 1;
     }
 
     let root = resolve_target(target.as_deref());
-    dispatch_autonomy_action(action, &root, &positional, as_json)
+    dispatch_autonomy_action(action, &root, &positional, as_json, session)
 }
 
 fn dispatch_autonomy_action(
@@ -438,6 +442,7 @@ fn dispatch_autonomy_action(
     root: &Path,
     positional: &[String],
     as_json: bool,
+    session: bool,
 ) -> i32 {
     match action {
         "show" => autonomy_show(root, as_json),
@@ -455,6 +460,24 @@ fn dispatch_autonomy_action(
             if fam.trim().is_empty() {
                 return fail_usage("autonomy allow requires <family>");
             }
+            if session {
+                return match RepoConfig::add_session_allow(root, fam.trim()) {
+                    Ok(allow) => {
+                        if as_json {
+                            let mut m = BTreeMap::new();
+                            m.insert(
+                                "allow".to_string(),
+                                JsonValue::Array(allow.into_iter().map(JsonValue::Str).collect()),
+                            );
+                            println!("{}", JsonValue::Object(m).to_pretty_string().trim_end());
+                        } else {
+                            println!("Updated session autonomy allow: [{}]", allow.join(", "));
+                        }
+                        0
+                    }
+                    Err(err) => fail_err(&err.to_string()),
+                };
+            }
             autonomy_mutate(root, as_json, |cfg| {
                 cfg.deny.retain(|x| !x.eq_ignore_ascii_case(&fam));
                 if !cfg.allow.iter().any(|x| x.eq_ignore_ascii_case(&fam)) {
@@ -462,6 +485,23 @@ fn dispatch_autonomy_action(
                 }
             })
         }
+        "repair" => match RepoConfig::repair(root) {
+            Ok(cfg) => {
+                if as_json {
+                    println!("{}", autonomy_json(&cfg).to_pretty_string().trim_end());
+                } else {
+                    println!(
+                        "Repaired autonomy config: L{} ({}) | allow=[{}] | deny=[{}]",
+                        cfg.level.as_u8(),
+                        cfg.level.profile_name(),
+                        cfg.allow.join(", "),
+                        cfg.deny.join(", ")
+                    );
+                }
+                0
+            }
+            Err(err) => fail_err(&err.to_string()),
+        },
         "deny" => {
             let fam = positional.join(" ");
             if fam.trim().is_empty() {
@@ -521,8 +561,9 @@ fn autonomy_json(cfg: &RepoConfig) -> JsonValue {
 }
 
 fn autonomy_show(root: &Path, as_json: bool) -> i32 {
-    let cfg = match RepoConfig::load_or_default(root) {
-        Ok(c) => c,
+    let cfg = match RepoConfig::load_opt(root) {
+        Ok(Some(c)) => c,
+        Ok(None) => RepoConfig::default(),
         Err(err) => return fail_err(&err.to_string()),
     };
     if as_json {
@@ -541,8 +582,9 @@ fn autonomy_show(root: &Path, as_json: bool) -> i32 {
 }
 
 fn autonomy_mutate<F: FnOnce(&mut RepoConfig)>(root: &Path, as_json: bool, f: F) -> i32 {
-    let mut cfg = match RepoConfig::load_or_default(root) {
-        Ok(c) => c,
+    let mut cfg = match RepoConfig::load_opt(root) {
+        Ok(Some(c)) => c,
+        Ok(None) => RepoConfig::default(),
         Err(err) => return fail_err(&err.to_string()),
     };
     if cfg.packs.is_empty() {
