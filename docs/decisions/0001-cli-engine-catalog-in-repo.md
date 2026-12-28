@@ -18,7 +18,7 @@ The 2026-04-17 tombstone already said single-file vendoring should be revisited 
 - Hooks invoke `interlinked hook` when the binary is present, otherwise the Python fallback.
 - `.agents/interlinked.py` is optional (`--vendor-fallback`) for airgap or stealth, not the default Day-2 payload.
 - Native `init` installs the same hub + catalog contract as Python `apply`. MCP remains an accelerator; files stay the source agents can Read.
-- Python remains the catalog installer until native `apply`/`upgrade` parity exists, and the fallback engine.
+- Native `inspect`, `apply`, `upgrade`, and `budget` are the Day-2 PATH commands. Python remains the fallback engine and still owns TUI/UI and the broader 30-command surface.
 
 ## Alternatives Considered
 

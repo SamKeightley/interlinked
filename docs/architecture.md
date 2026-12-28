@@ -6,8 +6,8 @@
 
 `interlinked` is a **3-Ring Composable Hub-and-Spoke** agent engineering harness delivered via a **zero-dependency 7-crate Rust 2024 binary (`interlinked`)** alongside a zero-dependency Python 3.10+ stdlib fallback (`interlinked.py`):
 
-- **Ring 0 (Frozen Core):** `templates/core/` provides the permanently lean `AGENTS.md` hub (`< 100` lines), `.agents/INDEX.md` catalog, 6 universal rules, 16 lifecycle skills (`<= 160`-char frontmatter), `.agents/fitness.json`, `.agents/autonomy.json`, `.agents/hooks.json`, living docs, and PR template. Native init also writes `.agents/interlinked.toml` for policy. The engine itself stays on `PATH`; see [`docs/decisions/0001-cli-engine-catalog-in-repo.md`](./decisions/0001-cli-engine-catalog-in-repo.md).
-- **Ring 1 (Official Pack Matrix):** 14 language/compute stacks (`templates/stacks/`) and 26 orthogonal domain packs (`templates/domains/`) selected by repository signal, composed into 12 named presets, and compiled into `interlinked-core` at build time.
+- **Ring 0 (Frozen Core):** `templates/core/` provides the permanently lean `AGENTS.md` hub (`< 100` lines), `.agents/INDEX.md` catalog, 6 universal rules, 17 lifecycle skills (`<= 160`-char frontmatter), `.agents/fitness.json`, `.agents/autonomy.json`, `.agents/hooks.json`, living docs, and PR template. Native init also writes `.agents/interlinked.toml` for policy. The engine itself stays on `PATH`; see [`docs/decisions/0001-cli-engine-catalog-in-repo.md`](./decisions/0001-cli-engine-catalog-in-repo.md).
+- **Ring 1 (Official Pack Matrix):** 17 language/compute stacks (`templates/stacks/`) and 29 orthogonal domain packs (`templates/domains/`) selected by repository signal, composed into 16 named presets, and compiled into `interlinked-core` at build time.
 - **Ring 2 (Community Packs & Overlays):** External `agentskills.io`-compliant packs validated against [`pack.schema.json`](../pack.schema.json) and layered via `--overlay` / `extends`.
 
 ## 7-Crate Acyclic Rust Workspace DAG (`Cargo.toml`)
@@ -52,8 +52,8 @@ Maintainers author modular Python fallback code under `src/interlinked/` (compil
 
 | Component | Location | Responsibility |
 | :--- | :--- | :--- |
-| Native Rust Workspace | [`Cargo.toml`](../Cargo.toml), `crates/` | 7-crate zero-dependency Rust engine (`core`, `policy`, `jit`, `gates`, `sandbox`, `mcp`, `cli`) powering `setup-global`, `init --compile-gates`, `sync`, native hooks, 12 JIT micro-cards, OS sandbox HAL, and native MCP + `distill`. |
-| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version, 34 core items, 10 shims, 14 stacks, 28 domains, 14 presets, and 16 core placeholders. |
+| Native Rust Workspace | [`Cargo.toml`](../Cargo.toml), `crates/` | 7-crate zero-dependency Rust engine (`core`, `policy`, `jit`, `gates`, `sandbox`, `mcp`, `cli`) powering `setup-global`, `init --compile-gates`, `inspect`, `apply`, `upgrade`, `budget`, `sync`, native hooks, 12 JIT micro-cards, OS sandbox HAL, and native MCP + `distill`. |
+| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version, 34 core items, 10 shims, 17 stacks, 29 domains, 16 presets, and 16 core placeholders. |
 | Modular Python Fallback | `src/interlinked/`, `scripts/build_bundle.py`, [`interlinked.py`](../interlinked.py) | Deterministic bundler compiling modular stdlib Python into the single-file fallback (30 CLI subcommands, 0-arg TUI, CSRF-guarded localhost `ui`, 18-tool MCP). Default apply does not vendor this file into target repos. |
 | Lifecycle Hooks | `interlinked-cli` / `interlinked-policy` / `interlinked.py` | Non-destructive hook installers and dispatchers across agent CLIs and Git, writing Proof-of-Use receipts to `.agents/.receipt.json`. |
 | Pack Schema & Templates | `templates/`, [`pack.schema.json`](../pack.schema.json) | Portable Markdown rules, skills, thin cross-agent shims (`<= 15` lines), and JSON Schema Draft 2020-12 pack validation. |

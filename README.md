@@ -21,7 +21,7 @@ interlinked sync                              # Keep compiled gates, shims, and 
 
 - **Hub + Catalog Repo Layout:** Root `AGENTS.md` stays `< 100` lines. Rules and skills live under `.agents/` so agents can Read and auto-discover them. Native policy lives in `.agents/interlinked.toml`.
 - **Native Hooks & 12 JIT Micro-Cards:** Dispatches `PreToolUse`, `PostToolUse`, `SessionStart`, and `Stop` hooks and injects the matching 3-line JIT micro-card for the file or command in flight. Wall-clock latency depends on process spawn; the native binary is the fast path.
-- **OS-Level Sandbox HAL (`interlinked-sandbox`):** Timeouts, pipe draining, and secret env scrubbing on all platforms. Windows uses Job Objects for process-tree kill. macOS Seatbelt can confine writes and, in `strict-no-net`, deny network. Linux uses `NO_NEW_PRIVS` + Landlock for filesystem rules; `strict-no-net` does not currently filter Linux or Windows network syscalls.
+- **OS-Level Sandbox HAL (`interlinked-sandbox`):** Timeouts, pipe draining, and secret env scrubbing on all platforms. Windows uses Job Objects for process-tree kill. macOS Seatbelt can confine writes and, in `strict-no-net`, deny network. Linux uses `NO_NEW_PRIVS` + Landlock for filesystem rules and `unshare(CLONE_NEWNET)` for `strict-no-net`. Windows `strict-no-net` still relies on Job Object process control and does not install a kernel network filter.
 - **Native MCP + `distill`:** Serves repo maps, verification, and `distill` telemetry over stdio JSON-RPC 2.0. MCP tool handlers do not write repository source; hook receipts remain a separate telemetry file.
 - **Python Fallback (`interlinked.py`):** When you cannot install a native binary, `interlinked.py` remains supported with all 30 CLI commands, arrow-key TUI, and localhost `ui`. Use `--vendor-fallback` only for airgap or stealth.
 
@@ -52,13 +52,13 @@ python .agents/interlinked.py ui                 # Local 127.0.0.1 Visual Contro
 ```
 
 > [!TIP]
-> **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets (12): `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `ai-agent-platform`, `numerical-dsp`, `cloud-infra-platform`, `mobile-app`, `embedded-firmware`, `legacy-onboard`.
+> **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets (16): `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `ai-agent-platform`, `numerical-dsp`, `cloud-infra-platform`, `mobile-app`, `embedded-firmware`, `legacy-onboard`, `game-dev`, `graphics-engine`, `high-assurance-fintech`, `wasm-plugin-runtime`.
 
 ### Option B — Day-N Expansion (Mode 2), Upgrade (Mode 3), Stealth (Mode 4) & Read-Only MCP
 
 > Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to install the `numerical-and-dsp` and `formal-methods` packs into this repository.
 
-> Follow Mode 3 (Upgrade) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to upgrade unmodified rules and skills cleanly via `interlinked.py upgrade` without overwriting our customized `AGENTS.md` or `docs/`.
+> Follow Mode 3 (Upgrade) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to upgrade unmodified rules and skills cleanly via `interlinked upgrade` (Python fallback: `interlinked.py upgrade`) without overwriting our customized `AGENTS.md` or `docs/`.
 
 > Follow Mode 4 (Stealth) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to install locally via `.git/info/exclude` with zero `git status` diff (or expose rules read-only via `python interlinked.py mcp`).
 
@@ -163,6 +163,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 | **High-Assurance Systems & CS** | [`concurrency-and-resilience`](./templates/domains/concurrency-and-resilience/pack.json) | Single-Writer, 128B padding, bounded queues, crash-safe persistence, `concurrency-audit` |
 | **High-Assurance Systems & CS** | [`game-engineering`](./templates/domains/game-engineering/pack.json) | Fixed-timestep sim, variable present, pools, spatial queries, deterministic replay, `game-loop` |
 | **High-Assurance Systems & CS** | [`graphics-rendering`](./templates/domains/graphics-rendering/pack.json) | Frame graphs, resource lifetimes, color, culling/LOD, SoA submit, GPU capture, `frame-audit` |
+| **Application & Client** | [`i18n-time-and-text`](./templates/domains/i18n-time-and-text/pack.json) | Grapheme clusters, NFC identifiers, Instant/UTC/IANA clocks, ISO-4217 money, `unicode-and-locale-safety`, `temporal-and-monetary-exactness` |
 
 ---
 
@@ -185,7 +186,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── interlinked.py                  # Legacy built single-file zero-dep Python fallback (30 CLI commands + 18-tool MCP)
 ├── src/interlinked/                # Modular Python source modules compiled into interlinked.py
 ├── scripts/build_bundle.py         # Deterministic bundler compiling src/interlinked/ -> interlinked.py (--check in CI)
-├── manifest.json                   # Authoritative catalog (34 core, 10 shims, 14 stacks, 28 domains, 14 presets)
+├── manifest.json                   # Authoritative catalog (34 core, 10 shims, 17 stacks, 29 domains, 16 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io + fitnessDefaults Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
 ├── docs/                           # Living architecture, assurance ledger, ADRs, and Tombstone failure memory

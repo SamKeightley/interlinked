@@ -22,6 +22,6 @@ Choose the page that matches your immediate question:
 
 - **[Project README](../README.md)** — Quickstart prompts, prerequisites, expected output, and pack catalog.
 - **[Bootstrap Protocol (`BOOTSTRAP.md`)](../BOOTSTRAP.md)** — Native binary setup (Option 0), Full bootstrap (Mode 1), Day-N Add Pack (Mode 2), Non-Destructive Upgrade (Mode 3), Stealth Mode via `.git/info/exclude` (Mode 4), & MCP via [`Cargo.toml`](../Cargo.toml) (`interlinked`) or [`interlinked.py`](../interlinked.py).
-- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 34 core items, 10 shims, 14 stacks, 28 domains, 14 presets, [`pack.schema.json`](../pack.schema.json), and [`defaults.example.json`](../defaults.example.json).
+- **[Machine-Readable Catalog (`manifest.json`)](../manifest.json)** — Authoritative index of all 34 core items, 10 shims, 17 stacks, 29 domains, 16 presets, [`pack.schema.json`](../pack.schema.json), and [`defaults.example.json`](../defaults.example.json).
 - **[Empirical Evaluation Harness (`evals/`)](../evals/README.md)** — Reproducible 3-arm A/B/C benchmark comparing bare repos, auto `/init`, and `interlinked`.
 - **[Language & Compute Packs](../templates/stacks/README.md)** · **[Domain Packs](../templates/domains/README.md)** — How to author and register new modular packs.
