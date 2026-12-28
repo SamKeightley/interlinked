@@ -8,6 +8,7 @@ pub mod config;
 pub mod json;
 pub mod receipt;
 pub mod registry;
+pub mod sha256;
 pub mod util;
 
 use std::fmt;
