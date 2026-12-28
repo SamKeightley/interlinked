@@ -17,7 +17,7 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | `api-design` | API, Protocol & CLI Contract Design | Rule + `contract-and-compat` skill | [`api-design/pack.json`](./api-design/pack.json) |
 | `library-and-sdk-craft` | Public Library, Crate, Package & SDK Craft | Rule + `sdk-compat` skill | [`library-and-sdk-craft/pack.json`](./library-and-sdk-craft/pack.json) |
 | `ai-and-agent-systems` | Local AI, Inference Evals & Agentic MCP Tooling | Rule + `eval-and-tool-audit` skill | [`ai-and-agent-systems/pack.json`](./ai-and-agent-systems/pack.json) |
-| `legacy-migration` | Legacy Codebase & Git History Migration | Rule + `legacy-modernize` skill | [`legacy-migration/pack.json`](./legacy-migration/pack.json) |
+| `legacy-migration` | Legacy Codebase & Git History Migration | Rule + `legacy-modernize`, `codemod-migrate` | [`legacy-migration/pack.json`](./legacy-migration/pack.json) |
 | `data-migrations` | Zero-Downtime DB & Data Contracts | Rule + `migration-plan` skill | [`data-migrations/pack.json`](./data-migrations/pack.json) |
 | `data-and-storage` | Storage Engines, Isolation & Query Plans | Rule + `storage-and-query-audit` skill | [`data-and-storage/pack.json`](./data-and-storage/pack.json) |
 | `data-pipelines-and-analytics` | Data Pipelines, Streaming ETL & Columnar Analytics | Rule + `pipeline-audit` skill | [`data-pipelines-and-analytics/pack.json`](./data-pipelines-and-analytics/pack.json) |

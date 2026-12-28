@@ -1,7 +1,7 @@
 {
   "id": "legacy-migration",
   "name": "Legacy Codebase & Git History Migration",
-  "description": "End-to-end strategy for adopting modern engineering standards in messy existing codebases via Day-1 CI ratchets, Git churn x complexity hotspot triage, Strangler Fig slices, and .git-blame-ignore-revs epoch lines.",
+  "description": "End-to-end strategy for adopting modern engineering standards in messy existing codebases via Day-1 CI ratchets, Git churn x complexity hotspot triage, Parallel Change slices, AST codemods, and .git-blame-ignore-revs epoch lines.",
   "files": [
     {
       "source": "templates/domains/legacy-migration/rules/legacy-migration.md",
@@ -10,10 +10,15 @@
     {
       "source": "templates/domains/legacy-migration/skills/legacy-modernize/SKILL.md",
       "target": ".agents/skills/legacy-modernize/SKILL.md"
+    },
+    {
+      "source": "templates/domains/legacy-migration/skills/codemod-migrate/SKILL.md",
+      "target": ".agents/skills/codemod-migrate/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Rule: [`legacy-migration.md`](./rules/legacy-migration.md) — CI quality ratchets, churn x complexity hotspots, quarantine retirement, & history epoch lines.",
-    "- Skill: [`legacy-modernize`](./skills/legacy-modernize/SKILL.md) — 5-phase playbook to migrate any messy legacy repo safely without halting delivery."
+    "- Rule: [`legacy-migration.md`](./rules/legacy-migration.md) — CI quality ratchets, churn x complexity hotspots, Parallel Change, Feathers seams, & history epoch lines.",
+    "- Skill: [`legacy-modernize`](./skills/legacy-modernize/SKILL.md) — Phased playbook to modernize legacy repos via characterization tests, Parallel Change, and ROI tracking.",
+    "- Skill: [`codemod-migrate`](./skills/codemod-migrate/SKILL.md) — Repo-wide AST codemods, Mikado waves, rolling branches, and Refiner-Critique parallel migrations."
   ]
 }
