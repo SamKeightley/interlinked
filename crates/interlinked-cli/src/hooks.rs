@@ -1,4 +1,4 @@
-//! Ultra-fast 8-runtime lifecycle hook engine for `interlinked` v20.
+//! Ultra-fast 8-runtime lifecycle hook engine for `interlinked`.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -7,8 +7,35 @@ use std::path::Path;
 use interlinked_core::config::{AutonomyLevel, RepoConfig, SandboxMode, StopGateMode};
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::receipt::Receipt;
+use interlinked_core::util::acquire_advisory_lock;
 use interlinked_jit::JitInput;
-use interlinked_policy::Decision;
+use interlinked_policy::{Decision, PolicyEval};
+
+const RECEIPT_LOCK_REL: &str = ".agents/.receipt.lock";
+
+const PAYLOAD_CONTAINERS: &[&str] = &[
+    "toolCall",
+    "args",
+    "tool_input",
+    "toolInput",
+    "input",
+    "tool_info",
+    "tool_response",
+    "toolResponse",
+    "result",
+];
+
+const CMD_KEYS: &[&str] = &["command", "cmd", "CommandLine", "command_line"];
+
+const PATH_KEYS: &[&str] = &[
+    "file_path",
+    "filePath",
+    "path",
+    "Path",
+    "target_file",
+    "targetFile",
+    "TargetFile",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuntimeKind {
@@ -109,7 +136,6 @@ pub(crate) fn run_hook(
     let cfg = match RepoConfig::load_opt(target) {
         Ok(Some(c)) => c,
         Ok(None) => {
-            // Non-interlinked repository: zero-touch no-op, write NO files or receipts.
             return (0, "{}".to_string());
         }
         Err(err) => {
@@ -150,6 +176,35 @@ pub(crate) fn run_hook(
     }
 }
 
+fn record_receipt_locked(
+    repo_root: &Path,
+    runtime: RuntimeKind,
+    event: HookEvent,
+    decision: &str,
+    detail: &str,
+    matched_rule: Option<&str>,
+    jit_cards: &[String],
+) {
+    let lock_path = repo_root.join(RECEIPT_LOCK_REL);
+    let Ok(_guard) = acquire_advisory_lock(&lock_path) else {
+        return;
+    };
+    let Ok(mut receipt) = Receipt::try_load(repo_root) else {
+        return;
+    };
+    receipt.record_event(
+        runtime.as_str(),
+        event.as_str(),
+        decision,
+        detail,
+        jit_cards,
+    );
+    if let Some(rule) = matched_rule {
+        receipt.record_rule_hit(rule);
+    }
+    let _ = receipt.save(repo_root);
+}
+
 fn handle_malformed_config(
     runtime: RuntimeKind,
     event: HookEvent,
@@ -167,11 +222,7 @@ fn handle_malformed_config(
         HookEvent::SessionStart => (0, format_context_json(runtime, reason)),
         HookEvent::PostTool => (0, "{}".to_string()),
         HookEvent::Stop => {
-            if let Ok(val) = parse_json(cleaned_stdin)
-                && is_continuation_active(&val)
-            {
-                return (0, stop_continue_false());
-            }
+            let _ = parse_json(cleaned_stdin);
             (0, stop_continue_false())
         }
     }
@@ -195,15 +246,15 @@ fn handle_session_start(target: &Path, runtime: RuntimeKind, cfg: &RepoConfig) -
         jit_state
     );
 
-    let mut receipt = Receipt::load(target);
-    receipt.record_event(
-        runtime.as_str(),
-        HookEvent::SessionStart.as_str(),
+    record_receipt_locked(
+        target,
+        runtime,
+        HookEvent::SessionStart,
         "allow",
         &header,
+        None,
         &[],
     );
-    let _ = receipt.save(target);
 
     (0, format_context_json(runtime, &header))
 }
@@ -217,86 +268,444 @@ fn sandbox_label(mode: SandboxMode) -> &'static str {
     }
 }
 
+struct PreToolOutcome {
+    decision: Decision,
+    level: AutonomyLevel,
+    matched_rule: String,
+    reason: String,
+    detail: String,
+}
+
 fn handle_pre_tool(
     target: &Path,
     runtime: RuntimeKind,
     cfg: &RepoConfig,
     payload: &JsonValue,
 ) -> (i32, String) {
-    let cmd = find_string_field(payload, &["command", "cmd", "CommandLine", "command_line"]);
-    let file_path = find_string_field(
-        payload,
-        &[
+    let outcome = evaluate_pre_tool_payload(cfg, payload);
+
+    record_receipt_locked(
+        target,
+        runtime,
+        HookEvent::PreTool,
+        outcome.decision.as_str(),
+        &outcome.detail,
+        Some(&outcome.matched_rule),
+        &[],
+    );
+
+    format_pre_tool_response(
+        runtime,
+        outcome.decision,
+        outcome.level,
+        &outcome.matched_rule,
+        &outcome.reason,
+    )
+}
+
+fn extract_envelope_tool_name(payload: &JsonValue) -> Option<&str> {
+    for key in [
+        "tool_name",
+        "toolName",
+        "tool",
+        "name",
+        "agent_action_name",
+        "agentActionName",
+    ] {
+        if let Some(val) = payload.get(key).and_then(JsonValue::as_str)
+            && !val.trim().is_empty()
+        {
+            return Some(val);
+        }
+    }
+    if let Some(tc) = payload.get("toolCall").or_else(|| payload.get("tool_call")) {
+        for key in ["tool_name", "toolName", "tool", "name"] {
+            if let Some(val) = tc.get(key).and_then(JsonValue::as_str)
+                && !val.trim().is_empty()
+            {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn evaluate_pre_tool_payload(cfg: &RepoConfig, payload: &JsonValue) -> PreToolOutcome {
+    let tool_name = extract_envelope_tool_name(payload);
+
+    // 1. Shell command string or argv-array evaluation MUST run BEFORE read-only tool short-circuit
+    // so an inner `"name": "read"` argument can never shadow a command payload.
+    match extract_command_value(payload) {
+        CommandExtraction::Command(command) => {
+            let eval = interlinked_policy::evaluate_command(cfg, &command);
+            return PreToolOutcome {
+                decision: eval.decision,
+                level: eval.level,
+                matched_rule: eval.matched_rule,
+                reason: eval.reason,
+                detail: command,
+            };
+        }
+        CommandExtraction::Malformed(msg) => {
+            let decision = if cfg.level.as_u8() <= 3 {
+                Decision::Ask
+            } else {
+                Decision::Allow
+            };
+            return PreToolOutcome {
+                decision,
+                level: cfg.level,
+                matched_rule: "unparsed-shell-command".to_string(),
+                reason: msg,
+                detail: "shell:unparsed".to_string(),
+            };
+        }
+        CommandExtraction::Absent => {}
+    }
+
+    // 2. Pure read-only / search envelope tools short-circuit to Allow without evaluate_edit.
+    if let Some(tname) = tool_name
+        && is_readonly_tool(tname)
+    {
+        return PreToolOutcome {
+            decision: Decision::Allow,
+            level: cfg.level,
+            matched_rule: "readonly-tool".to_string(),
+            reason: format!("Read-only inspection tool '{tname}' allowed."),
+            detail: format!("read:{tname}"),
+        };
+    }
+
+    if let Some(tname) = tool_name
+        && is_shell_tool(tname)
+    {
+        let decision = if cfg.level.as_u8() <= 3 {
+            Decision::Ask
+        } else {
+            Decision::Allow
+        };
+        return PreToolOutcome {
+            decision,
+            level: cfg.level,
+            matched_rule: "unparsed-shell-tool".to_string(),
+            reason: format!(
+                "[interlinked:autonomy L{}] Shell tool '{tname}' missing string or argv command requires approval.",
+                cfg.level.as_u8()
+            ),
+            detail: format!("shell:{tname}"),
+        };
+    }
+
+    // 3. File edit / MultiEdit / apply_patch evaluation across ALL touched paths.
+    let edit_paths = collect_edit_paths(payload);
+    if !edit_paths.is_empty() {
+        return evaluate_all_edit_paths(cfg, &edit_paths);
+    }
+
+    // 4. Unmapped mutating tools without extracted paths fail closed to Ask at L0-L3.
+    if let Some(tname) = tool_name
+        && cfg.level.as_u8() <= 3
+        && is_unmapped_mutating_tool(tname)
+    {
+        return PreToolOutcome {
+            decision: Decision::Ask,
+            level: cfg.level,
+            matched_rule: "unmapped-mutating-tool".to_string(),
+            reason: format!(
+                "[interlinked:autonomy L{}] Unmapped mutating tool '{tname}' requires approval.",
+                cfg.level.as_u8()
+            ),
+            detail: format!("tool:{tname}"),
+        };
+    }
+
+    PreToolOutcome {
+        decision: Decision::Allow,
+        level: cfg.level,
+        matched_rule: "non-command-tool".to_string(),
+        reason: "Non-command/non-edit tool call allowed.".to_string(),
+        detail: "tool".to_string(),
+    }
+}
+
+fn decision_rank(decision: Decision) -> u8 {
+    match decision {
+        Decision::Allow => 0,
+        Decision::Ask => 1,
+        Decision::Deny => 2,
+    }
+}
+
+fn evaluate_all_edit_paths(cfg: &RepoConfig, paths: &[String]) -> PreToolOutcome {
+    let mut strictest: Option<PolicyEval> = None;
+    for path in paths {
+        let eval = interlinked_policy::evaluate_edit(cfg, path);
+        let replace = match &strictest {
+            None => true,
+            Some(cur) => decision_rank(eval.decision) > decision_rank(cur.decision),
+        };
+        if replace {
+            let is_deny = eval.decision == Decision::Deny;
+            strictest = Some(eval);
+            if is_deny {
+                break;
+            }
+        }
+    }
+    let chosen = strictest.unwrap_or_else(|| interlinked_policy::evaluate_edit(cfg, ""));
+    PreToolOutcome {
+        decision: chosen.decision,
+        level: chosen.level,
+        matched_rule: chosen.matched_rule,
+        reason: chosen.reason,
+        detail: format!("edit:{}", paths.join(",")),
+    }
+}
+
+enum CommandExtraction {
+    Absent,
+    Command(String),
+    Malformed(String),
+}
+
+fn extract_command_value(payload: &JsonValue) -> CommandExtraction {
+    let Some(val) = find_value_field(payload, CMD_KEYS) else {
+        return CommandExtraction::Absent;
+    };
+    match val {
+        JsonValue::Null => CommandExtraction::Absent,
+        JsonValue::Str(s) => {
+            if s.trim().is_empty() {
+                CommandExtraction::Absent
+            } else {
+                CommandExtraction::Command(s.clone())
+            }
+        }
+        JsonValue::Array(arr) => {
+            if arr.is_empty() {
+                return CommandExtraction::Absent;
+            }
+            let mut quoted = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(tok) = item.as_str() else {
+                    return CommandExtraction::Malformed(
+                        "Command argv array contains non-string element (fail-closed).".to_string(),
+                    );
+                };
+                quoted.push(shell_quote_argv_token(tok));
+            }
+            let joined = quoted.join(" ");
+            if joined.trim().is_empty() {
+                CommandExtraction::Absent
+            } else {
+                CommandExtraction::Command(joined)
+            }
+        }
+        _ => CommandExtraction::Malformed(
+            "Command field is neither a string nor a string argv array (fail-closed).".to_string(),
+        ),
+    }
+}
+
+fn shell_quote_argv_token(tok: &str) -> String {
+    let needs_quotes = tok.is_empty()
+        || tok.chars().any(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    ';' | '&' | '|' | '<' | '>' | '(' | ')' | '$' | '`' | '"' | '\'' | '\\'
+                )
+        });
+    if !needs_quotes {
+        return tok.to_string();
+    }
+    let mut out = String::with_capacity(tok.len() + 2);
+    out.push('"');
+    for ch in tok.chars() {
+        if matches!(ch, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
+fn collect_edit_paths(payload: &JsonValue) -> Vec<String> {
+    let mut out = Vec::new();
+
+    if let Some(single) = find_string_field(payload, PATH_KEYS) {
+        push_edit_path(&mut out, single);
+    }
+
+    for arr_key in ["edits", "files", "changes", "fileChanges", "operations"] {
+        if let Some(val) = find_value_field(payload, &[arr_key])
+            && let Some(arr) = val.as_array()
+        {
+            collect_paths_from_edit_array(arr, &mut out);
+        }
+    }
+
+    for patch_key in [
+        "patch",
+        "diff",
+        "input",
+        "raw_patch",
+        "patchText",
+        "patch_text",
+    ] {
+        if let Some(patch_str) = find_string_field(payload, &[patch_key]) {
+            extract_paths_from_patch_text(patch_str, &mut out);
+        }
+    }
+
+    for direct_key in ["tool_input", "toolInput"] {
+        if let Some(raw_patch) = payload.get(direct_key).and_then(JsonValue::as_str) {
+            extract_paths_from_patch_text(raw_patch, &mut out);
+        }
+    }
+
+    out
+}
+
+fn collect_paths_from_edit_array(arr: &[JsonValue], out: &mut Vec<String>) {
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            push_edit_path(out, s);
+            continue;
+        }
+        for key in [
             "file_path",
             "filePath",
             "path",
             "Path",
             "target_file",
             "targetFile",
-            "TargetFile",
-        ],
-    );
-    let tool_name = find_string_field(payload, &["tool_name", "toolName", "tool", "name"]);
+            "old_path",
+            "new_path",
+        ] {
+            if let Some(p) = item.get(key).and_then(JsonValue::as_str) {
+                push_edit_path(out, p);
+            }
+        }
+    }
+}
 
-    let (decision, level, matched_rule, reason, detail) = if let Some(command) = cmd
-        && !command.trim().is_empty()
-    {
-        let eval = interlinked_policy::evaluate_command(cfg, command);
-        (
-            eval.decision,
-            eval.level,
-            eval.matched_rule,
-            eval.reason,
-            command.to_string(),
-        )
-    } else if let Some(path) = file_path
-        && !path.trim().is_empty()
-    {
-        let eval = interlinked_policy::evaluate_edit(cfg, path);
-        (
-            eval.decision,
-            eval.level,
-            eval.matched_rule,
-            eval.reason,
-            format!("edit:{path}"),
-        )
-    } else if let Some(tname) = tool_name
-        && cfg.level.as_u8() <= 2
-        && is_unmapped_mutating_tool(tname)
-    {
-        (
-            Decision::Ask,
-            cfg.level,
-            "unmapped-mutating-tool".to_string(),
-            format!(
-                "[interlinked:autonomy L{}] Unmapped mutating tool '{tname}' requires approval.",
-                cfg.level.as_u8()
-            ),
-            format!("tool:{tname}"),
-        )
-    } else {
-        (
-            Decision::Allow,
-            cfg.level,
-            "non-command-tool".to_string(),
-            "Non-command/non-edit tool call allowed.".to_string(),
-            "tool".to_string(),
-        )
+fn extract_paths_from_patch_text(text: &str, out: &mut Vec<String>) {
+    let mut hunk_rem: Option<(usize, usize)> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some(counts) = parse_unified_hunk_counts(line) {
+            hunk_rem = Some(counts);
+            continue;
+        }
+        if line == "@@" {
+            // V4A `apply_patch` hunk marker (delimited by `*** ` headers)
+            hunk_rem = None;
+            continue;
+        }
+        if line.starts_with("diff ") || line.starts_with("*** ") {
+            hunk_rem = None;
+        }
+        let in_counted_hunk = match &mut hunk_rem {
+            Some((old_rem, new_rem)) if *old_rem > 0 || *new_rem > 0 => {
+                step_hunk_line(line, old_rem, new_rem);
+                true
+            }
+            _ => {
+                hunk_rem = None;
+                false
+            }
+        };
+        extract_patch_header_line(line, in_counted_hunk, out);
+    }
+}
+
+fn parse_unified_hunk_counts(line: &str) -> Option<(usize, usize)> {
+    let rest = line.strip_prefix("@@ -")?;
+    let (header, _) = rest.split_once(" @@")?;
+    let (old_spec, new_part) = header.split_once(' ')?;
+    let new_spec = new_part.strip_prefix('+')?;
+    let old_count = match old_spec.split_once(',') {
+        Some((_, c)) => c.parse::<usize>().ok()?,
+        None => 1,
     };
+    let new_count = match new_spec.split_once(',') {
+        Some((_, c)) => c.parse::<usize>().ok()?,
+        None => 1,
+    };
+    Some((old_count, new_count))
+}
 
-    let mut receipt = Receipt::load(target);
-    receipt.record_event(
-        runtime.as_str(),
-        HookEvent::PreTool.as_str(),
-        decision.as_str(),
-        &detail,
-        &[],
-    );
-    let hit = receipt.rule_hits.entry(matched_rule.clone()).or_insert(0);
-    *hit = hit.saturating_add(1);
-    let _ = receipt.save(target);
+fn step_hunk_line(line: &str, old_rem: &mut usize, new_rem: &mut usize) {
+    match line.as_bytes().first().copied() {
+        Some(b' ') => {
+            *old_rem = old_rem.saturating_sub(1);
+            *new_rem = new_rem.saturating_sub(1);
+        }
+        Some(b'-') => *old_rem = old_rem.saturating_sub(1),
+        Some(b'+') => *new_rem = new_rem.saturating_sub(1),
+        Some(b'\\') => {}
+        _ => {
+            *old_rem = 0;
+            *new_rem = 0;
+        }
+    }
+}
 
-    format_pre_tool_response(runtime, decision, level, &matched_rule, &reason)
+fn extract_patch_header_line(line: &str, in_hunk: bool, out: &mut Vec<String>) {
+    for prefix in [
+        "*** Update File: ",
+        "*** Add File: ",
+        "*** Delete File: ",
+        "*** Move to: ",
+        "rename from ",
+        "rename to ",
+        "copy from ",
+        "copy to ",
+    ] {
+        if let Some(rest) = line.strip_prefix(prefix) {
+            push_clean_diff_path(out, rest, false);
+            return;
+        }
+    }
+    if let Some(rest) = line.strip_prefix("diff --git ") {
+        for tok in rest.split_whitespace() {
+            push_clean_diff_path(out, tok, true);
+        }
+        return;
+    }
+    if !in_hunk
+        && let Some(rest) = line
+            .strip_prefix("+++ ")
+            .or_else(|| line.strip_prefix("--- "))
+    {
+        push_clean_diff_path(out, rest, true);
+    }
+}
+
+fn push_clean_diff_path(out: &mut Vec<String>, raw: &str, strip_ab: bool) {
+    let tab_free = raw.split('\t').next().unwrap_or(raw).trim();
+    let unquoted = tab_free.trim_matches('"');
+    if unquoted == "/dev/null" || unquoted == "dev/null" {
+        return;
+    }
+    let cleaned = if strip_ab {
+        unquoted
+            .strip_prefix("a/")
+            .or_else(|| unquoted.strip_prefix("b/"))
+            .unwrap_or(unquoted)
+    } else {
+        unquoted
+    };
+    push_edit_path(out, cleaned);
+}
+
+fn push_edit_path(out: &mut Vec<String>, raw: &str) {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+        out.push(trimmed.to_string());
+    }
 }
 
 fn handle_post_tool(
@@ -309,22 +718,39 @@ fn handle_post_tool(
         return (0, "{}".to_string());
     }
 
-    let file_path = find_string_field(
-        payload,
-        &["file_path", "filePath", "path", "target_file", "targetFile"],
-    );
-    let content_or_diff = find_string_field(
-        payload,
-        &[
-            "content",
-            "diff",
-            "patch",
-            "new_string",
-            "newString",
-            "code",
-        ],
-    );
-    let command = find_string_field(payload, &["command", "cmd"]);
+    let tool_name = extract_envelope_tool_name(payload);
+    let is_ro = tool_name.is_some_and(is_readonly_tool);
+
+    let extracted_paths = if is_ro {
+        Vec::new()
+    } else {
+        collect_edit_paths(payload)
+    };
+    let file_path = extracted_paths.first().map(String::as_str);
+    let content_or_diff = if is_ro {
+        None
+    } else {
+        find_string_field(
+            payload,
+            &[
+                "content",
+                "diff",
+                "patch",
+                "new_string",
+                "newString",
+                "code",
+                "input",
+            ],
+        )
+    };
+    let cmd_extracted = if is_ro {
+        None
+    } else {
+        match extract_command_value(payload) {
+            CommandExtraction::Command(c) => Some(c),
+            CommandExtraction::Absent | CommandExtraction::Malformed(_) => None,
+        }
+    };
     let stderr = find_string_field(payload, &["stderr", "error"]);
     let consecutive_failures =
         find_u32_field(payload, &["consecutive_failures", "consecutiveFailures"]).unwrap_or(0);
@@ -332,7 +758,7 @@ fn handle_post_tool(
     let input = JitInput {
         file_path,
         content_or_diff,
-        command,
+        command: cmd_extracted.as_deref(),
         stderr,
         consecutive_failures,
     };
@@ -345,15 +771,15 @@ fn handle_post_tool(
     let rendered = interlinked_jit::format_injection(&cards);
     let card_ids: Vec<String> = cards.iter().map(|c| c.id.to_string()).collect();
 
-    let mut receipt = Receipt::load(target);
-    receipt.record_event(
-        runtime.as_str(),
-        HookEvent::PostTool.as_str(),
+    record_receipt_locked(
+        target,
+        runtime,
+        HookEvent::PostTool,
         "allow",
         &card_ids.join(","),
+        None,
         &card_ids,
     );
-    let _ = receipt.save(target);
 
     (0, format_context_json(runtime, &rendered))
 }
@@ -368,75 +794,80 @@ fn handle_stop(
         return (0, stop_continue_false());
     }
 
-    let mut receipt = Receipt::load(target);
     match cfg.stop_gate {
         StopGateMode::Off => {
-            receipt.record_event(
-                runtime.as_str(),
-                HookEvent::Stop.as_str(),
+            record_receipt_locked(
+                target,
+                runtime,
+                HookEvent::Stop,
                 "allow",
                 "stop-gate:off",
+                None,
                 &[],
             );
-            let _ = receipt.save(target);
             (0, stop_continue_false())
         }
         StopGateMode::Advisory => {
-            receipt.record_event(
-                runtime.as_str(),
-                HookEvent::Stop.as_str(),
+            record_receipt_locked(
+                target,
+                runtime,
+                HookEvent::Stop,
                 "allow",
                 "stop-gate:advisory",
+                None,
                 &[],
             );
-            let _ = receipt.save(target);
             (0, stop_continue_false())
         }
-        StopGateMode::Enforce => {
-            let report = interlinked_mcp::verify::run_verify(target, cfg);
-            if report.ok {
-                receipt.record_event(
-                    runtime.as_str(),
-                    HookEvent::Stop.as_str(),
-                    "allow",
-                    "stop-gate:enforce:ok",
-                    &[],
-                );
-                let _ = receipt.save(target);
-                (0, stop_continue_false())
-            } else {
-                let summary = report.errors.join("; ");
-                receipt.record_event(
-                    runtime.as_str(),
-                    HookEvent::Stop.as_str(),
-                    "deny",
-                    &summary,
-                    &[],
-                );
-                let _ = receipt.save(target);
-
-                let mut root = BTreeMap::new();
-                root.insert("continue".to_string(), JsonValue::Bool(true));
-                root.insert("decision".to_string(), JsonValue::Str("block".to_string()));
-                root.insert("reason".to_string(), JsonValue::Str(summary));
-                root.insert(
-                    "errors".to_string(),
-                    JsonValue::Array(report.errors.into_iter().map(JsonValue::Str).collect()),
-                );
-                let exit_code = match runtime {
-                    RuntimeKind::Windsurf => 2,
-                    RuntimeKind::Antigravity
-                    | RuntimeKind::Claude
-                    | RuntimeKind::Cursor
-                    | RuntimeKind::Opencode
-                    | RuntimeKind::Gemini
-                    | RuntimeKind::Codex
-                    | RuntimeKind::Copilot => 0,
-                };
-                (exit_code, JsonValue::Object(root).to_compact_string())
-            }
-        }
+        StopGateMode::Enforce => handle_enforced_stop(target, runtime, cfg),
     }
+}
+
+fn handle_enforced_stop(target: &Path, runtime: RuntimeKind, cfg: &RepoConfig) -> (i32, String) {
+    let report = interlinked_mcp::verify::run_verify(target, cfg);
+    if report.ok {
+        record_receipt_locked(
+            target,
+            runtime,
+            HookEvent::Stop,
+            "allow",
+            "stop-gate:enforce:ok",
+            None,
+            &[],
+        );
+        return (0, stop_continue_false());
+    }
+
+    let summary = report.errors.join("; ");
+    record_receipt_locked(
+        target,
+        runtime,
+        HookEvent::Stop,
+        "deny",
+        &summary,
+        None,
+        &[],
+    );
+
+    let mut root = BTreeMap::new();
+    root.insert("continue".to_string(), JsonValue::Bool(true));
+    root.insert("decision".to_string(), JsonValue::Str("block".to_string()));
+    root.insert("reason".to_string(), JsonValue::Str(summary));
+    root.insert(
+        "errors".to_string(),
+        JsonValue::Array(report.errors.into_iter().map(JsonValue::Str).collect()),
+    );
+    let exit_code = match runtime {
+        RuntimeKind::Windsurf => 2,
+        RuntimeKind::Antigravity
+        | RuntimeKind::Claude
+        | RuntimeKind::Cursor
+        | RuntimeKind::Opencode
+        | RuntimeKind::Gemini
+        | RuntimeKind::Codex
+        | RuntimeKind::Copilot => 0,
+    };
+    (exit_code, JsonValue::Object(root).to_compact_string())
 }
 
 fn format_context_json(runtime: RuntimeKind, text: &str) -> String {
@@ -614,6 +1045,48 @@ fn is_continuation_active(payload: &JsonValue) -> bool {
     false
 }
 
+fn is_readonly_tool(tool_name: &str) -> bool {
+    let lower = tool_name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "read"
+            | "read_file"
+            | "view_file"
+            | "view_file_outline"
+            | "view_code_item"
+            | "glob"
+            | "grep"
+            | "grep_search"
+            | "find_by_name"
+            | "ls"
+            | "list_dir"
+            | "list_files"
+            | "list_directory"
+            | "search_files"
+    )
+}
+
+fn is_shell_tool(tool_name: &str) -> bool {
+    let lower = tool_name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "bash"
+            | "sh"
+            | "zsh"
+            | "pwsh"
+            | "powershell"
+            | "cmd"
+            | "shell"
+            | "exec"
+            | "execute"
+            | "execute_command"
+            | "terminal"
+            | "run_command"
+            | "run_terminal_cmd"
+            | "run_in_terminal"
+    )
+}
+
 fn is_unmapped_mutating_tool(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
     [
@@ -623,23 +1096,38 @@ fn is_unmapped_mutating_tool(tool_name: &str) -> bool {
     .any(|tok| lower.contains(tok))
 }
 
+fn find_value_field<'a>(payload: &'a JsonValue, keys: &[&str]) -> Option<&'a JsonValue> {
+    for &key in keys {
+        if let Some(v) = payload.get(key) {
+            return Some(v);
+        }
+    }
+    for &container in PAYLOAD_CONTAINERS {
+        if let Some(sub) = payload.get(container) {
+            for &key in keys {
+                if let Some(v) = sub.get(key) {
+                    return Some(v);
+                }
+            }
+            if let Some(nested) = sub.get("args") {
+                for &key in keys {
+                    if let Some(v) = nested.get(key) {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn find_string_field<'a>(payload: &'a JsonValue, keys: &[&str]) -> Option<&'a str> {
     for &key in keys {
         if let Some(s) = payload.get(key).and_then(JsonValue::as_str) {
             return Some(s);
         }
     }
-    for container in [
-        "toolCall",
-        "args",
-        "tool_input",
-        "toolInput",
-        "input",
-        "tool_info",
-        "tool_response",
-        "toolResponse",
-        "result",
-    ] {
+    for &container in PAYLOAD_CONTAINERS {
         if let Some(sub) = payload.get(container) {
             for &key in keys {
                 if let Some(s) = sub.get(key).and_then(JsonValue::as_str) {

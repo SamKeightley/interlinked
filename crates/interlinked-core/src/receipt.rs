@@ -2,13 +2,18 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use crate::CoreError;
 use crate::json::{JsonValue, parse_json};
 use crate::util::{atomic_write_lf, ensure_git_exclude, utc_now_iso};
 
 pub const RECEIPT_REL_PATH: &str = ".agents/.receipt.json";
+pub const RECEIPT_CORRUPT_REL_PATH: &str = ".agents/.receipt.json.corrupt";
+pub const MAX_RECEIPT_MAP_KEYS: usize = 256;
 const MAX_RECENT_EVENTS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,18 +40,44 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    pub fn load(repo_root: &Path) -> Self {
+    /// Loads `.agents/.receipt.json`, quarantining corrupt JSON to `.agents/.receipt.json.corrupt`
+    /// and propagating transient OS read errors other than `NotFound` so callers never wipe history.
+    pub fn try_load(repo_root: &Path) -> Result<Self, CoreError> {
         let path = repo_root.join(RECEIPT_REL_PATH);
-        let Ok(raw) = fs::read_to_string(path) else {
-            return Self {
-                version: crate::VERSION.to_string(),
-                ..Self::default()
-            };
+        let raw = match read_receipt_with_retry(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self::fresh_default());
+            }
+            Err(err) => return Err(CoreError::Io(err)),
         };
-        Self::from_json_str(&raw).unwrap_or_else(|_| Self {
+
+        match Self::from_json_str(&raw) {
+            Ok(receipt) => Ok(receipt),
+            Err(_) => {
+                quarantine_corrupt_receipt(&path);
+                Ok(Self::fresh_default())
+            }
+        }
+    }
+
+    /// Convenience loader preserving the existing `Receipt::load(&Path) -> Self` signature.
+    /// Quarantines corrupt JSON to `.agents/.receipt.json.corrupt`; prefer [`Self::try_load`]
+    /// in read-modify-write paths so non-`NotFound` OS errors propagate instead of overwriting.
+    pub fn load(repo_root: &Path) -> Self {
+        Self::try_load(repo_root).unwrap_or_else(|_| Self::fresh_default())
+    }
+
+    fn fresh_default() -> Self {
+        Self {
             version: crate::VERSION.to_string(),
             ..Self::default()
-        })
+        }
+    }
+
+    /// Increments `rule_hits[rule]`, capping distinct keys at [`MAX_RECEIPT_MAP_KEYS`] (`256`).
+    pub fn record_rule_hit(&mut self, rule: &str) {
+        increment_capped_map(&mut self.rule_hits, rule);
     }
 
     pub fn record_event(
@@ -71,8 +102,7 @@ impl Receipt {
             }
         }
         for card in jit_cards {
-            let entry = self.jit_injections.entry(card.clone()).or_insert(0);
-            *entry = entry.saturating_add(1);
+            increment_capped_map(&mut self.jit_injections, card);
         }
         self.recent_events.push(ReceiptEvent {
             ts: self.last_updated_utc.clone(),
@@ -130,6 +160,9 @@ impl Receipt {
         );
         let mut jit_map = BTreeMap::new();
         for (k, v) in &self.jit_injections {
+            if jit_map.len() >= MAX_RECEIPT_MAP_KEYS && !jit_map.contains_key(k) {
+                continue;
+            }
             jit_map.insert(
                 k.clone(),
                 JsonValue::Int(i64::try_from(*v).unwrap_or(i64::MAX)),
@@ -139,6 +172,9 @@ impl Receipt {
 
         let mut hit_map = BTreeMap::new();
         for (k, v) in &self.rule_hits {
+            if hit_map.len() >= MAX_RECEIPT_MAP_KEYS && !hit_map.contains_key(k) {
+                continue;
+            }
             hit_map.insert(
                 k.clone(),
                 JsonValue::Int(i64::try_from(*v).unwrap_or(i64::MAX)),
@@ -179,6 +215,9 @@ impl Receipt {
             let mut out = BTreeMap::new();
             if let Some(m) = obj.get(k).and_then(JsonValue::as_object) {
                 for (mk, mv) in m {
+                    if out.len() >= MAX_RECEIPT_MAP_KEYS && !out.contains_key(mk) {
+                        continue;
+                    }
                     if let Some(n) = mv.as_i64().and_then(|v| u64::try_from(v).ok()) {
                         out.insert(mk.clone(), n);
                     }
@@ -242,5 +281,112 @@ impl Receipt {
             rule_hits: read_map("ruleHits"),
             recent_events: recent,
         })
+    }
+}
+
+fn increment_capped_map(map: &mut BTreeMap<String, u64>, key: &str) {
+    if let Some(count) = map.get_mut(key) {
+        *count = count.saturating_add(1);
+    } else if map.len() < MAX_RECEIPT_MAP_KEYS {
+        map.insert(key.to_string(), 1);
+    }
+}
+
+fn read_receipt_with_retry(path: &Path) -> io::Result<String> {
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(s),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Err(err),
+        Err(first_err) => {
+            let mut last_err = first_err;
+            for delay_ms in [2_u64, 5, 10] {
+                thread::sleep(Duration::from_millis(delay_ms));
+                match fs::read_to_string(path) {
+                    Ok(s) => return Ok(s),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(e),
+                    Err(e) => last_err = e,
+                }
+            }
+            Err(last_err)
+        }
+    }
+}
+
+fn quarantine_corrupt_receipt(path: &Path) {
+    let corrupt_path = path.with_file_name(".receipt.json.corrupt");
+    if fs::rename(path, &corrupt_path).is_err() {
+        let _ = fs::remove_file(&corrupt_path);
+        let _ = fs::rename(path, &corrupt_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_repo(label: &str) -> PathBuf {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!(
+            "interlinked-core-receipt-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join(".agents")).unwrap();
+        p
+    }
+
+    #[test]
+    fn quarantines_corrupt_receipt_to_corrupt_suffix() {
+        let repo = temp_repo("corrupt");
+        let receipt_path = repo.join(RECEIPT_REL_PATH);
+        let corrupt_path = repo.join(RECEIPT_CORRUPT_REL_PATH);
+        fs::write(&receipt_path, "{broken json").unwrap();
+
+        let loaded = Receipt::try_load(&repo).unwrap();
+        assert_eq!(loaded.session_starts, 0);
+        assert!(!receipt_path.exists());
+        assert_eq!(fs::read_to_string(&corrupt_path).unwrap(), "{broken json");
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn propagates_non_not_found_io_error_in_try_load() {
+        let repo = temp_repo("io-err");
+        // Make `.agents/.receipt.json` a directory so `read_to_string` fails with non-NotFound OS error
+        fs::create_dir_all(repo.join(RECEIPT_REL_PATH)).unwrap();
+
+        let res = Receipt::try_load(&repo);
+        assert!(res.is_err());
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn caps_jit_injections_and_rule_hits_at_256_keys() {
+        let mut receipt = Receipt::default();
+        for i in 0..300 {
+            let card = format!("card-{i:03}");
+            let rule = format!("rule-{i:03}");
+            receipt.record_event("claude", "post-tool", "allow", "d", &[card]);
+            receipt.record_rule_hit(&rule);
+        }
+        assert_eq!(receipt.jit_injections.len(), MAX_RECEIPT_MAP_KEYS);
+        assert_eq!(receipt.rule_hits.len(), MAX_RECEIPT_MAP_KEYS);
+
+        // Existing keys still increment past cap
+        receipt.record_event(
+            "claude",
+            "post-tool",
+            "allow",
+            "d",
+            &["card-000".to_string()],
+        );
+        receipt.record_rule_hit("rule-000");
+        assert_eq!(receipt.jit_injections.get("card-000"), Some(&2));
+        assert_eq!(receipt.rule_hits.get("rule-000"), Some(&2));
     }
 }

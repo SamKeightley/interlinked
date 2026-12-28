@@ -1,0 +1,352 @@
+//! JSON Schema Draft 2020-12 CLI command specification & subcommand/flag registry.
+
+use std::collections::BTreeMap;
+
+use interlinked_core::json::JsonValue;
+
+pub(crate) struct CommandSpec {
+    pub(crate) name: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) flags: &'static [&'static str],
+}
+
+pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "version",
+        description: "Print interlinked version and OS sandbox backend.",
+        flags: &["--json"],
+    },
+    CommandSpec {
+        name: "init",
+        description: "Bootstrap AGENTS.md, .agents catalog, shims, and interlinked.toml.",
+        flags: &[
+            "--target",
+            "--packs",
+            "--domains",
+            "--shims",
+            "--level",
+            "--sandbox",
+            "--compile-gates",
+            "--stealth",
+            "--emit-agents",
+            "--emit-commands",
+            "--force",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "inspect",
+        description: "Detect stacks, domains, and preset for a repository.",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
+        name: "apply",
+        description: "Install or refresh the hub and catalog.",
+        flags: &[
+            "--target",
+            "--packs",
+            "--domains",
+            "--preset",
+            "--shims",
+            "--stealth",
+            "--emit-agents",
+            "--emit-commands",
+            "--force",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "upgrade",
+        description: "Refresh unmodified catalog files from the lockfile.",
+        flags: &["--target", "--dry-run", "--json"],
+    },
+    CommandSpec {
+        name: "check-update",
+        description: "Compare repository lockfile/config version against the local or specified kit manifest.",
+        flags: &["--target", "--kit-root", "--strict", "--json"],
+    },
+    CommandSpec {
+        name: "budget",
+        description: "Measure always-loaded context token rent.",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
+        name: "setup-global",
+        description: "Register global runtime hooks and MCP config once.",
+        flags: &["--home", "--dry-run", "--json"],
+    },
+    CommandSpec {
+        name: "install-hooks",
+        description: "Install or uninstall per-repository native lifecycle hooks across 9 runtimes (8 agent CLIs + Git).",
+        flags: &["--target", "--agent", "--dry-run", "--uninstall", "--json"],
+    },
+    CommandSpec {
+        name: "sync",
+        description: "Sync local kit templates into INTERLINKED_HOME registry.",
+        flags: &["--from", "--json"],
+    },
+    CommandSpec {
+        name: "hook",
+        description: "Execute lifecycle hook for a runtime and event.",
+        flags: &["--runtime", "--event", "--target"],
+    },
+    CommandSpec {
+        name: "autonomy",
+        description: "Inspect, modify, or simulate repository autonomy policy.",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
+        name: "compile-gates",
+        description: "Compile deterministic quality-gate files from RepoConfig.",
+        flags: &["--target", "--dry-run", "--force", "--json"],
+    },
+    CommandSpec {
+        name: "exec",
+        description: "Evaluate command policy and execute inside OS sandbox.",
+        flags: &[
+            "--target",
+            "--sandbox",
+            "--timeout",
+            "--no-scrub",
+            "--allow-ask",
+        ],
+    },
+    CommandSpec {
+        name: "verify",
+        description: "Verify AGENTS.md budget, links, placeholders, fitness rules, and pack checks.",
+        flags: &["--target", "--changed", "--base", "--json"],
+    },
+    CommandSpec {
+        name: "check",
+        description: "Alias for verify.",
+        flags: &["--target", "--changed", "--base", "--json"],
+    },
+    CommandSpec {
+        name: "doctor",
+        description: "Compute 0-100 health score and A-F grade.",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
+        name: "map",
+        description: "Generate PageRank polyglot symbol map and topology diagnostics.",
+        flags: &[
+            "--target",
+            "--max-files",
+            "--max-tokens",
+            "--changed",
+            "--base",
+            "--focus",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "impact",
+        description: "Compute dependent files and affected tests.",
+        flags: &["--target", "--files", "--json"],
+    },
+    CommandSpec {
+        name: "matrix",
+        description: "Generate deterministic IPOG t-way combinatorial covering array.",
+        flags: &["--spec", "--file", "--strength", "--seed", "--json"],
+    },
+    CommandSpec {
+        name: "receipt",
+        description: "Inspect or reset Proof-of-Use telemetry receipt.",
+        flags: &["--target", "--reset", "--json"],
+    },
+    CommandSpec {
+        name: "distill",
+        description: "Distill receipt telemetry into recommendations.",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
+        name: "tasks",
+        description: "Manage atomic PID-leased task queue.",
+        flags: &[
+            "--target",
+            "--id",
+            "--title",
+            "--owner",
+            "--pid",
+            "--owner-pid",
+            "--files",
+            "--depends",
+            "--depends-on",
+            "--evidence",
+            "--priority",
+            "--spec",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "mcp",
+        description: "Serve read-only MCP JSON-RPC 2.0 server over stdio or Streamable HTTP.",
+        flags: &[
+            "--target",
+            "--http",
+            "--endpoint",
+            "--auth-token",
+            "--allow-origin",
+            "--no-auth",
+            "--allow-unauthenticated-loopback",
+            "--max-requests",
+        ],
+    },
+    CommandSpec {
+        name: "scan-skills",
+        description: "Scan skills and rules for prompt injection, BiDi Unicode, and exfil threats.",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
+        name: "validate-pack",
+        description: "Validate a stack or domain pack.json manifest and frontmatter.",
+        flags: &["--pack", "--kit-root", "--json"],
+    },
+    CommandSpec {
+        name: "validate-kit",
+        description: "Validate full interlinked kit repository parity, packs, links, and security.",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
+        name: "eval",
+        description: "Validate empirical 3-arm eval suite, check fixtures, or export matrix.",
+        flags: &[
+            "--validate",
+            "--check-fixtures",
+            "--export-matrix",
+            "--tasks",
+            "--tasks-file",
+            "--format",
+            "--trials",
+            "--out",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "run",
+        description: "Execute command under context-efficient backpressure and stuck-loop circuit breaker.",
+        flags: &[
+            "--target",
+            "--max-lines",
+            "--label",
+            "--timeout",
+            "--reset-loop",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "guard",
+        description: "Guard staged files, paths, leases, migrations, and commit messages against secrets and AI trailers.",
+        flags: &[
+            "--target",
+            "--staged",
+            "--commit-msg",
+            "--scan-paths",
+            "--allow-ai-trailers",
+            "--allow-main",
+            "--allow-constitution-edit",
+            "--allow-migration-edit",
+            "--owner",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "pr-check",
+        description: "Check PR non-lockfile LOC budget and governance scope isolation.",
+        flags: &["--target", "--base", "--max-loc", "--strict", "--json"],
+    },
+    CommandSpec {
+        name: "fragment",
+        description: "Manage conflict-free Markdown changelog fragments.",
+        flags: &[
+            "--target",
+            "--dir",
+            "--title",
+            "--kind",
+            "--id",
+            "--body",
+            "--into",
+            "--heading",
+            "--keep",
+            "--dry-run",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "orchestrate",
+        description: "Plan disjoint multi-agent shards, check status, or verify fan-in.",
+        flags: &[
+            "--target",
+            "--goal",
+            "--files",
+            "--workers",
+            "--write-tasks",
+            "--strict",
+            "--base",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "schema",
+        description: "Emit JSON Schema Draft 2020-12 for CLI commands.",
+        flags: &["--command"],
+    },
+];
+
+pub(crate) fn subcommand_flags(name: &str) -> Option<&'static [&'static str]> {
+    COMMAND_SPECS
+        .iter()
+        .find(|spec| spec.name == name)
+        .map(|spec| spec.flags)
+}
+
+pub(crate) fn build_cli_schema(filter: Option<&str>) -> Option<JsonValue> {
+    let mut defs = BTreeMap::new();
+    for spec in COMMAND_SPECS {
+        if let Some(target_cmd) = filter
+            && target_cmd != spec.name
+        {
+            continue;
+        }
+        let mut cmd_obj = BTreeMap::new();
+        cmd_obj.insert("type".to_string(), JsonValue::Str("object".to_string()));
+        cmd_obj.insert(
+            "description".to_string(),
+            JsonValue::Str(spec.description.to_string()),
+        );
+        cmd_obj.insert(
+            "options".to_string(),
+            JsonValue::Array(
+                spec.flags
+                    .iter()
+                    .map(|f| JsonValue::Str((*f).to_string()))
+                    .collect(),
+            ),
+        );
+        defs.insert(spec.name.to_string(), JsonValue::Object(cmd_obj));
+    }
+
+    if filter.is_some() && defs.is_empty() {
+        return None;
+    }
+
+    let mut root = BTreeMap::new();
+    root.insert(
+        "$schema".to_string(),
+        JsonValue::Str("https://json-schema.org/draft/2020-12/schema".to_string()),
+    );
+    root.insert(
+        "title".to_string(),
+        JsonValue::Str(match filter {
+            Some(c) => format!("interlinked {c}"),
+            None => "interlinked CLI".to_string(),
+        }),
+    );
+    root.insert(
+        "version".to_string(),
+        JsonValue::Str(interlinked_core::VERSION.to_string()),
+    );
+    root.insert("type".to_string(), JsonValue::Str("object".to_string()));
+    root.insert("commands".to_string(), JsonValue::Object(defs));
+    Some(JsonValue::Object(root))
+}

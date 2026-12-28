@@ -10,6 +10,13 @@ use crate::util::{atomic_write_lf, canonicalize_confined, interlinked_home};
 
 include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 
+const EXTRA_KIT_ASSETS: &[&str] = &[
+    "pack.schema.json",
+    "defaults.example.json",
+    "docs/frontier-theories.md",
+    "evals/tasks.json",
+];
+
 #[derive(Debug, Clone)]
 pub struct Registry {
     live_root: PathBuf,
@@ -89,8 +96,9 @@ impl Registry {
             .unwrap_or_default()
     }
 
-    /// Syncs `manifest.json` and `templates/` from a local `interlinked` repository checkout
-    /// into `~/.interlinked/registry/` so all repos immediately pick up live edits with 0s recompile.
+    /// Syncs `manifest.json`, schema/docs/eval top-level assets, and `templates/` from a local
+    /// `interlinked` repository checkout into `~/.interlinked/registry/` so all repos pick up
+    /// live edits with 0s recompile.
     pub fn sync_from_local_kit(&self, kit_root: &Path) -> Result<usize, CoreError> {
         let mut files: BTreeMap<String, String> = BTreeMap::new();
         let manifest_path = kit_root.join("manifest.json");
@@ -104,6 +112,12 @@ impl Registry {
             "manifest.json".to_string(),
             fs::read_to_string(&manifest_path)?,
         );
+        for extra_rel in EXTRA_KIT_ASSETS {
+            let candidate = kit_root.join(extra_rel);
+            if candidate.is_file() {
+                files.insert((*extra_rel).to_string(), fs::read_to_string(&candidate)?);
+            }
+        }
         let tpl_dir = kit_root.join("templates");
         if tpl_dir.is_dir() {
             collect_kit_text_files(kit_root, &tpl_dir, &mut files)?;
@@ -148,9 +162,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embeds_manifest_and_official_packs() {
+    fn embeds_manifest_and_official_packs_strictly_lf_normalized() {
         let reg = Registry::with_live_root(PathBuf::from("/nonexistent-interlinked-live-root"));
         assert!(reg.get_file("manifest.json").is_some());
+        assert!(reg.get_file("pack.schema.json").is_some());
+        assert!(reg.get_file("defaults.example.json").is_some());
+        assert!(reg.get_file("docs/frontier-theories.md").is_some());
+        assert!(reg.get_file("evals/tasks.json").is_some());
         assert!(reg.get_file("templates/core/AGENTS.md").is_some());
         assert!(
             reg.get_file("templates/stacks/rust/rules/rust.md")
@@ -161,5 +179,50 @@ mod tests {
             reg.list_catalog_ids("domains")
                 .contains(&"testing-architecture".to_string())
         );
+
+        for (rel, content) in EMBEDDED_FILES {
+            assert!(
+                !content.contains('\r'),
+                "embedded asset {rel} contains CR byte"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_from_local_kit_copies_extra_top_level_assets() {
+        let base =
+            std::env::temp_dir().join(format!("interlinked-core-reg-sync-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let kit = base.join("kit");
+        let live = base.join("live");
+        fs::create_dir_all(kit.join("docs")).unwrap();
+        fs::create_dir_all(kit.join("evals")).unwrap();
+        fs::create_dir_all(kit.join("templates/core")).unwrap();
+
+        fs::write(kit.join("manifest.json"), "{\"version\":\"21.1.0\"}\r\n").unwrap();
+        fs::write(kit.join("pack.schema.json"), "{\"type\":\"object\"}\r\n").unwrap();
+        fs::write(kit.join("defaults.example.json"), "{}\r\n").unwrap();
+        fs::write(kit.join("docs/frontier-theories.md"), "# Theories\r\n").unwrap();
+        fs::write(kit.join("evals/tasks.json"), "[]\r\n").unwrap();
+        fs::write(kit.join("templates/core/AGENTS.md"), "# Hub\r\n").unwrap();
+
+        let reg = Registry::with_live_root(live);
+        let count = reg.sync_from_local_kit(&kit).unwrap();
+        assert_eq!(count, 6);
+        assert_eq!(
+            reg.get_file("docs/frontier-theories.md").as_deref(),
+            Some("# Theories\n")
+        );
+        assert_eq!(reg.get_file("evals/tasks.json").as_deref(), Some("[]\n"));
+        assert_eq!(
+            reg.get_file("pack.schema.json").as_deref(),
+            Some("{\"type\":\"object\"}\n")
+        );
+        assert_eq!(
+            reg.get_file("defaults.example.json").as_deref(),
+            Some("{}\n")
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

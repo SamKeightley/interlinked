@@ -118,7 +118,11 @@ impl JsonValue {
             Self::Int(n) => out.push_str(&n.to_string()),
             Self::Float(n) => {
                 if n.is_finite() {
-                    out.push_str(&n.to_string());
+                    let s = n.to_string();
+                    out.push_str(&s);
+                    if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                        out.push_str(".0");
+                    }
                 } else {
                     out.push_str("null");
                 }
@@ -178,6 +182,31 @@ fn push_indent(out: &mut String, spaces: usize) {
     for _ in 0..spaces {
         out.push(' ');
     }
+}
+
+fn parse_finite_f64(raw: &str) -> Result<JsonValue, CoreError> {
+    let v: f64 = raw
+        .parse()
+        .map_err(|_| CoreError::InvalidJson(format!("invalid float '{raw}'")))?;
+    if !v.is_finite() {
+        return Err(CoreError::InvalidJson(format!("non-finite float '{raw}'")));
+    }
+    Ok(JsonValue::Float(v))
+}
+
+fn parse_integer_or_float(raw: &str) -> Result<JsonValue, CoreError> {
+    if let Ok(v) = raw.parse::<i64>() {
+        return Ok(JsonValue::Int(v));
+    }
+    if let Ok(u) = raw.parse::<u64>() {
+        return Ok(JsonValue::Float(u as f64));
+    }
+    if let Ok(f) = raw.parse::<f64>()
+        && f.is_finite()
+    {
+        return Ok(JsonValue::Float(f));
+    }
+    Err(CoreError::InvalidJson(format!("invalid integer '{raw}'")))
 }
 
 pub fn write_escaped_str(out: &mut String, s: &str) {
@@ -428,15 +457,9 @@ impl<'a> Parser<'a> {
         let raw = std::str::from_utf8(self.bytes.get(start..self.pos).unwrap_or(&[]))
             .map_err(|_| CoreError::InvalidJson("invalid UTF-8 in number".to_string()))?;
         if is_float {
-            let v: f64 = raw
-                .parse()
-                .map_err(|_| CoreError::InvalidJson(format!("invalid float '{raw}'")))?;
-            Ok(JsonValue::Float(v))
+            parse_finite_f64(raw)
         } else {
-            let v: i64 = raw
-                .parse()
-                .map_err(|_| CoreError::InvalidJson(format!("invalid integer '{raw}'")))?;
-            Ok(JsonValue::Int(v))
+            parse_integer_or_float(raw)
         }
     }
 
@@ -508,6 +531,43 @@ mod tests {
                 .unwrap(),
             "hi 🚀"
         );
+    }
+
+    #[test]
+    fn parses_u64_and_large_integers_without_failing_closed() {
+        // Values in (i64::MAX + 1)..=u64::MAX convert to JsonValue::Float(u as f64)
+        let over_i64 = (i64::MAX as u64) + 1;
+        let parsed_over = parse_json(&over_i64.to_string()).unwrap();
+        assert_eq!(parsed_over, JsonValue::Float(over_i64 as f64));
+
+        let max_u64 = u64::MAX;
+        let parsed_max = parse_json(&max_u64.to_string()).unwrap();
+        assert_eq!(parsed_max, JsonValue::Float(max_u64 as f64));
+
+        // Very large integer exceeding u64::MAX but finite in f64 falls back to f64
+        let huge_int = "100000000000000000000";
+        let parsed_huge = parse_json(huge_int).unwrap();
+        assert_eq!(parsed_huge, JsonValue::Float(1e20_f64));
+
+        // Overflowing IEEE-754 f64 fails closed
+        let inf_num = "1".to_string() + &"0".repeat(400);
+        assert!(parse_json(&inf_num).is_err());
+        assert!(parse_json("1e500").is_err());
+    }
+
+    #[test]
+    fn float_whole_numbers_preserve_float_variant_across_round_trip() {
+        for sample in [0.0_f64, 1.0, -42.0, 2.5, 1e25] {
+            let v = JsonValue::Float(sample);
+            let compact = v.to_compact_string();
+            let pretty = v.to_pretty_string();
+            assert_eq!(parse_json(&compact).unwrap(), v, "compact={compact}");
+            assert_eq!(parse_json(&pretty).unwrap(), v, "pretty={pretty}");
+        }
+        assert_eq!(JsonValue::Float(1.0).to_compact_string(), "1.0");
+        assert_eq!(JsonValue::Float(0.0).to_compact_string(), "0.0");
+        assert_eq!(JsonValue::Float(f64::NAN).to_compact_string(), "null");
+        assert_eq!(JsonValue::Float(f64::INFINITY).to_compact_string(), "null");
     }
 
     #[test]

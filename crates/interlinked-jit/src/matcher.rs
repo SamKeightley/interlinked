@@ -1,4 +1,37 @@
-use crate::JitInput;
+use crate::cards::{ALL_CARDS, JitCard, MAX_CARDS_PER_EVENT};
+
+/// Inputs extracted from a tool invocation or failure event for JIT matching.
+#[derive(Debug, Clone, Default)]
+pub struct JitInput<'a> {
+    pub file_path: Option<&'a str>,
+    pub content_or_diff: Option<&'a str>,
+    pub command: Option<&'a str>,
+    pub stderr: Option<&'a str>,
+    pub consecutive_failures: u32,
+}
+
+/// Evaluates all JIT triggers in deterministic priority order and returns at
+/// most 2 matching cards per tool event.
+#[must_use]
+pub fn match_cards(
+    input: &JitInput<'_>,
+    active_packs: &[String],
+    active_domains: &[String],
+) -> Vec<JitCard> {
+    let ctx = EvalContext::new(input, active_packs, active_domains);
+    let mut matched = Vec::with_capacity(MAX_CARDS_PER_EVENT);
+
+    for card in &ALL_CARDS {
+        if matches_card(card.id, &ctx) {
+            matched.push(card.clone());
+            if matched.len() >= MAX_CARDS_PER_EVENT {
+                break;
+            }
+        }
+    }
+
+    matched
+}
 
 /// Normalized, preprocessed context computed once per `match_cards` call.
 pub(crate) struct EvalContext<'a> {

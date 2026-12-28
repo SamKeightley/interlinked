@@ -1,0 +1,505 @@
+//! Zero-dependency CLI argument parser and command dispatcher for `interlinked`.
+
+mod analysis;
+mod onboarding;
+mod ops;
+pub(crate) mod schema;
+
+use std::collections::BTreeMap;
+use std::env;
+use std::io::{self, Read};
+use std::path::PathBuf;
+
+use interlinked_core::json::JsonValue;
+use interlinked_core::registry::Registry;
+use interlinked_core::util::home_dir;
+use interlinked_sandbox::platform_capabilities;
+
+use crate::hooks::{HookEvent, RuntimeKind, run_hook};
+use crate::setup_global::{run_install_hooks, run_setup_global};
+
+pub(crate) fn dispatch(args: &[String]) -> i32 {
+    let Some((cmd, rest)) = args.split_first() else {
+        print_help();
+        return 0;
+    };
+
+    match cmd.as_str() {
+        "--help" | "-h" | "help" => {
+            print_help();
+            0
+        }
+        "--version" | "-V" | "version" => cmd_version(rest),
+        "init" => onboarding::cmd_init(rest),
+        "inspect" => onboarding::cmd_inspect(rest),
+        "apply" => onboarding::cmd_apply(rest),
+        "upgrade" => onboarding::cmd_upgrade(rest),
+        "check-update" => onboarding::cmd_check_update(rest),
+        "budget" => onboarding::cmd_budget(rest),
+        "autonomy" => onboarding::cmd_autonomy(rest),
+        "compile-gates" => onboarding::cmd_compile_gates(rest),
+        "exec" => onboarding::cmd_exec(rest),
+        "setup-global" => cmd_setup_global(rest),
+        "install-hooks" => cmd_install_hooks(rest),
+        "sync" => cmd_sync(rest),
+        "hook" => cmd_hook(rest),
+        "mcp" => cmd_mcp(rest),
+        "schema" => cmd_schema(rest),
+        _ => dispatch_analysis_or_ops(cmd, rest),
+    }
+}
+
+fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
+    match cmd {
+        "verify" | "check" => analysis::cmd_verify(rest),
+        "doctor" => analysis::cmd_doctor(rest),
+        "map" => analysis::cmd_map(rest),
+        "impact" => analysis::cmd_impact(rest),
+        "matrix" => analysis::cmd_matrix(rest),
+        "receipt" => analysis::cmd_receipt(rest),
+        "distill" => analysis::cmd_distill(rest),
+        "tasks" => analysis::cmd_tasks(rest),
+        "scan-skills" => ops::cmd_scan_skills(rest),
+        "validate-pack" => ops::cmd_validate_pack(rest),
+        "validate-kit" => ops::cmd_validate_kit(rest),
+        "eval" => ops::cmd_eval(rest),
+        "run" => ops::cmd_run(rest),
+        "guard" => ops::cmd_guard(rest),
+        "pr-check" => ops::cmd_pr_check(rest),
+        "fragment" => ops::cmd_fragment(rest),
+        "orchestrate" => ops::cmd_orchestrate(rest),
+        other => {
+            eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
+            2
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "\
+interlinked v{version} — Thin, zero-dependency Rust agent harness
+
+USAGE:
+  interlinked <command> [options]
+
+COMMANDS:
+  version         Show binary version and OS sandbox backend (--json)
+  init            Bootstrap .agents/interlinked.toml and AGENTS.md (--target, --packs, --domains, --shims, --level, --sandbox, --compile-gates, --stealth, --emit-agents, --emit-commands, --force, --json)
+  inspect         Detect stacks, domains, and preset for a repository (--target, --json)
+  apply           Install or refresh the hub + catalog from detected or explicit packs (--target, --packs, --domains, --preset, --shims, --stealth, --emit-agents, --emit-commands, --force, --json)
+  upgrade         Refresh unmodified catalog files from the lockfile (--target, --dry-run, --json)
+  check-update    Compare repository lockfile/config version against the kit manifest (--target, --kit-root, --strict, --json)
+  budget          Measure always-loaded context token rent (--target, --json)
+  setup-global    Register global hooks & MCP once across supported runtimes (--home, --dry-run, --json)
+  install-hooks   Install or remove repo-local lifecycle hooks across 9 runtimes (--target, --agent, --dry-run, --uninstall, --json)
+  sync            Sync local kit templates into INTERLINKED_HOME registry (--from, --json)
+  hook            Run lifecycle hook (--runtime <rt> --event <ev> [--target <dir>])
+  autonomy        Manage autonomy policy (show | set <lvl> | allow <fam> | deny <fam> | remove <fam> | simulate <cmd>)
+  compile-gates   Compile deterministic quality-gate files (--target, --dry-run, --force, --json)
+  exec            Evaluate policy and execute a command inside OS sandbox (--target, --sandbox, --timeout, --no-scrub, --allow-ask -- <cmd> [args...])
+  verify / check  Verify AGENTS.md budget, placeholders, links, and fitness rules (--target, --changed, --base, --json)
+  doctor          Score repository harness health 0-100 / A-F (--target, --json)
+  map             Generate PageRank polyglot symbol map (--target, --max-files, --max-tokens, --changed, --base, --focus, --json)
+  impact          Compute dependent files and affected tests (--target, --files <csv>, --json)
+  matrix          Generate IPOG t-way combinatorial covering array (--spec, --file, --strength, --seed, --json)
+  receipt         Inspect or reset Proof-of-Use telemetry receipt (--target, --reset, --json)
+  distill         Distill receipt telemetry into recommendations (--target, --json)
+  tasks           Manage PID-leased task queue (list | ready | add | claim | done)
+  run             Execute command under context-efficient backpressure & stuck-loop guard (--target, --max-lines, --label, --timeout, --reset-loop, --json -- <cmd>)
+  guard           Guard staged files, paths, leases, migrations, and commit messages (--target, --staged, --commit-msg, --scan-paths, --allow-ai-trailers, --allow-main, --allow-constitution-edit, --allow-migration-edit, --owner, --json)
+  pr-check        Check PR non-lockfile LOC budget and governance scope isolation (--target, --base, --max-loc, --strict, --json)
+  fragment        Manage conflict-free Markdown changelog fragments (new | list | preview | rollup)
+  orchestrate     Plan disjoint worker shards, check status, or verify fan-in (plan | status | verify)
+  scan-skills     Scan skills and rules for prompt injection, BiDi Unicode, and exfil threats (--target, --json)
+  validate-pack   Validate a stack or domain pack.json manifest and frontmatter (--pack, --kit-root, --json)
+  validate-kit    Validate full interlinked kit repository parity, packs, links, and security (--target, --json)
+  eval            Validate empirical 3-arm eval suite, check fixtures, or export matrix (--validate, --check-fixtures, --export-matrix, --tasks, --format, --json)
+  mcp             Start MCP JSON-RPC 2.0 server over stdio or Streamable HTTP (--target, --http, --endpoint, --auth-token, --allow-origin, --no-auth, --max-requests)
+  schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
+  help            Show this usage guide",
+        version = interlinked_core::VERSION
+    );
+}
+
+pub(super) fn resolve_target(opt: Option<&str>) -> PathBuf {
+    match opt {
+        Some(p) if !p.trim().is_empty() => PathBuf::from(p),
+        _ => env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    }
+}
+
+pub(super) fn parse_csv(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub(super) fn next_flag_val<'a>(
+    args: &'a [String],
+    i: &mut usize,
+    flag: &str,
+) -> Result<&'a str, String> {
+    *i += 1;
+    args.get(*i)
+        .map(String::as_str)
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+pub(super) fn fail_err(msg: &str) -> i32 {
+    eprintln!("error: {msg}");
+    1
+}
+
+pub(super) fn fail_usage(msg: &str) -> i32 {
+    eprintln!("error: {msg}");
+    2
+}
+
+pub(super) fn parse_target_json(
+    args: &[String],
+    cmd: &str,
+) -> Result<(Option<String>, bool), String> {
+    let mut target = None;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => {
+                let v = next_flag_val(args, &mut i, "--target")?;
+                target = Some(v.to_string());
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown option '{other}' for {cmd}")),
+        }
+        i += 1;
+    }
+    Ok((target, as_json))
+}
+
+fn cmd_version(args: &[String]) -> i32 {
+    let as_json = args.iter().any(|a| a == "--json");
+    let caps = platform_capabilities();
+    if as_json {
+        let mut root = BTreeMap::new();
+        root.insert(
+            "version".to_string(),
+            JsonValue::Str(interlinked_core::VERSION.to_string()),
+        );
+        root.insert("runtime".to_string(), JsonValue::Str("rust".to_string()));
+        root.insert(
+            "sandbox".to_string(),
+            JsonValue::Str(caps.backend.to_string()),
+        );
+        println!("{}", JsonValue::Object(root).to_compact_string());
+    } else {
+        println!(
+            "interlinked {} (rust, sandbox: {})",
+            interlinked_core::VERSION,
+            caps.backend
+        );
+    }
+    0
+}
+
+fn cmd_setup_global(args: &[String]) -> i32 {
+    let mut home_override: Option<String> = None;
+    let mut dry_run = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--home" => match next_flag_val(args, &mut i, "--home") {
+                Ok(v) => home_override = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--dry-run" => dry_run = true,
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for setup-global")),
+        }
+        i += 1;
+    }
+
+    let Some(home) = home_override.map(PathBuf::from).or_else(home_dir) else {
+        return fail_err("unable to determine home directory; pass --home <dir>");
+    };
+
+    match run_setup_global(&home, dry_run) {
+        Ok(entries) => {
+            if as_json {
+                let mut root = BTreeMap::new();
+                root.insert("ok".to_string(), JsonValue::Bool(true));
+                root.insert("dryRun".to_string(), JsonValue::Bool(dry_run));
+                root.insert(
+                    "home".to_string(),
+                    JsonValue::Str(home.to_string_lossy().replace('\\', "/")),
+                );
+                root.insert(
+                    "entries".to_string(),
+                    JsonValue::Array(entries.iter().map(|e| e.to_json()).collect()),
+                );
+                println!("{}", JsonValue::Object(root).to_pretty_string().trim_end());
+            } else {
+                for entry in &entries {
+                    println!(
+                        "{:<18} {:<15} {}",
+                        entry.runtime,
+                        entry.status,
+                        entry.path.display()
+                    );
+                }
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn cmd_sync(args: &[String]) -> i32 {
+    let mut from_dir: Option<String> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--from" => match next_flag_val(args, &mut i, "--from") {
+                Ok(v) => from_dir = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for sync")),
+        }
+        i += 1;
+    }
+
+    let kit_root = resolve_target(from_dir.as_deref());
+    let reg = Registry::open_default();
+    match reg.sync_from_local_kit(&kit_root) {
+        Ok(count) => {
+            if as_json {
+                let mut root = BTreeMap::new();
+                root.insert("ok".to_string(), JsonValue::Bool(true));
+                root.insert(
+                    "syncedFiles".to_string(),
+                    JsonValue::Int(i64::try_from(count).unwrap_or(i64::MAX)),
+                );
+                root.insert(
+                    "registryRoot".to_string(),
+                    JsonValue::Str(reg.live_root().to_string_lossy().replace('\\', "/")),
+                );
+                println!("{}", JsonValue::Object(root).to_compact_string());
+            } else {
+                println!("Synced {count} file(s) into {}", reg.live_root().display());
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn cmd_install_hooks(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut agent = "git".to_string();
+    let mut dry_run = false;
+    let mut uninstall = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--agent" => match next_flag_val(args, &mut i, "--agent") {
+                Ok(v) => agent = v.to_string(),
+                Err(e) => return fail_usage(&e),
+            },
+            "--dry-run" => dry_run = true,
+            "--uninstall" => uninstall = true,
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for install-hooks")),
+        }
+        i += 1;
+    }
+
+    let root = resolve_target(target.as_deref());
+    match run_install_hooks(&root, &agent, dry_run, uninstall) {
+        Ok(entries) => {
+            if as_json {
+                let mut m = BTreeMap::new();
+                m.insert("ok".to_string(), JsonValue::Bool(true));
+                m.insert("dryRun".to_string(), JsonValue::Bool(dry_run));
+                m.insert("uninstall".to_string(), JsonValue::Bool(uninstall));
+                m.insert(
+                    "entries".to_string(),
+                    JsonValue::Array(entries.iter().map(|e| e.to_json()).collect()),
+                );
+                println!("{}", JsonValue::Object(m).to_pretty_string().trim_end());
+            } else {
+                for e in &entries {
+                    println!("{}: {} ({})", e.runtime, e.path.display(), e.status);
+                }
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn cmd_hook(args: &[String]) -> i32 {
+    let mut runtime_str: Option<String> = None;
+    let mut event_str: Option<String> = None;
+    let mut target: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--runtime" => match next_flag_val(args, &mut i, "--runtime") {
+                Ok(v) => runtime_str = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--event" => match next_flag_val(args, &mut i, "--event") {
+                Ok(v) => event_str = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            other => return fail_usage(&format!("unknown option '{other}' for hook")),
+        }
+        i += 1;
+    }
+
+    let Some(rt) = runtime_str.as_deref().and_then(RuntimeKind::from_name) else {
+        return fail_usage(
+            "missing or invalid --runtime (antigravity|claude|cursor|opencode|gemini|codex|copilot|windsurf)",
+        );
+    };
+    let Some(ev) = event_str.as_deref().and_then(HookEvent::from_name) else {
+        return fail_usage("missing or invalid --event (session-start|pre-tool|post-tool|stop)");
+    };
+
+    let mut stdin_text = String::new();
+    let _ = io::stdin().read_to_string(&mut stdin_text);
+
+    let root = resolve_target(target.as_deref());
+    let (code, output) = run_hook(&root, rt, ev, &stdin_text);
+    println!("{output}");
+    code
+}
+
+#[derive(Default)]
+struct McpCliArgs {
+    target: Option<String>,
+    http_bind: Option<String>,
+    endpoint: String,
+    auth_token: Option<String>,
+    allowed_origins: Vec<String>,
+    allow_unauthenticated_loopback: bool,
+    max_requests: Option<usize>,
+}
+
+fn cmd_mcp(args: &[String]) -> i32 {
+    let parsed = match parse_mcp_args(args) {
+        Ok(p) => p,
+        Err(msg) => return fail_usage(&msg),
+    };
+
+    let root = resolve_target(parsed.target.as_deref());
+    let reg = Registry::open_default();
+
+    if let Some(bind_addr) = parsed.http_bind {
+        let resolved_token = parsed.auth_token.or_else(|| {
+            env::var("INTERLINKED_MCP_TOKEN")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+        let cfg = interlinked_mcp::http::HttpMcpConfig {
+            bind_addr,
+            endpoint: parsed.endpoint,
+            auth_token: resolved_token,
+            allow_unauthenticated_loopback: parsed.allow_unauthenticated_loopback,
+            allowed_origins: parsed.allowed_origins,
+            max_requests: parsed.max_requests,
+        };
+        match interlinked_mcp::http::serve_http(&cfg, &root, &reg) {
+            Ok(()) => 0,
+            Err(err) => fail_err(&err.to_string()),
+        }
+    } else {
+        match interlinked_mcp::server::serve_stdio(&root, &reg) {
+            Ok(()) => 0,
+            Err(err) => fail_err(&err.to_string()),
+        }
+    }
+}
+
+fn parse_mcp_args(args: &[String]) -> Result<McpCliArgs, String> {
+    let mut out = McpCliArgs {
+        endpoint: "/mcp".to_string(),
+        ..McpCliArgs::default()
+    };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => out.target = Some(next_flag_val(args, &mut i, "--target")?.to_string()),
+            "--http" => out.http_bind = Some(next_flag_val(args, &mut i, "--http")?.to_string()),
+            "--endpoint" => out.endpoint = next_flag_val(args, &mut i, "--endpoint")?.to_string(),
+            "--auth-token" => {
+                let v = next_flag_val(args, &mut i, "--auth-token")?;
+                if !v.trim().is_empty() {
+                    out.auth_token = Some(v.to_string());
+                }
+            }
+            "--allow-origin" => out.allowed_origins.extend(parse_csv(next_flag_val(
+                args,
+                &mut i,
+                "--allow-origin",
+            )?)),
+            "--no-auth" | "--allow-unauthenticated-loopback" => {
+                out.allow_unauthenticated_loopback = true;
+            }
+            "--max-requests" => {
+                let v = next_flag_val(args, &mut i, "--max-requests")?;
+                out.max_requests = Some(
+                    v.parse::<usize>()
+                        .map_err(|_| format!("invalid --max-requests '{v}'"))?,
+                );
+            }
+            other => return Err(format!("unknown option '{other}' for mcp")),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn cmd_schema(args: &[String]) -> i32 {
+    let mut filter_cmd: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--command" => match next_flag_val(args, &mut i, "--command") {
+                Ok(v) => filter_cmd = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            other => return fail_usage(&format!("unknown option '{other}' for schema")),
+        }
+        i += 1;
+    }
+
+    match schema::build_cli_schema(filter_cmd.as_deref()) {
+        Some(val) => {
+            println!("{}", val.to_pretty_string().trim_end());
+            0
+        }
+        None => fail_usage(&format!(
+            "unknown command '{}' for schema",
+            filter_cmd.as_deref().unwrap_or("")
+        )),
+    }
+}

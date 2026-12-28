@@ -208,16 +208,27 @@ pub(crate) fn detect_domains(
         push_domain(&mut domains, &valid, "testing-architecture");
         push_domain(&mut domains, &valid, "architecture-health");
     }
+    detect_graphics_and_game_domains(scan, &valid, &mut domains);
+    detect_infra_and_data_domains(scan, packs, &valid, &mut domains);
+    detect_specialized_domains(scan, &valid, &mut domains);
+    domains
+}
+
+fn detect_graphics_and_game_domains(
+    scan: &RepoScan,
+    valid: &BTreeSet<String>,
+    domains: &mut Vec<String>,
+) {
     if scan
         .exts
         .iter()
         .any(|e| matches!(e.as_str(), ".wgsl" | ".glsl" | ".slang" | ".hlsl"))
     {
-        push_domain(&mut domains, &valid, "graphics-rendering");
-        push_domain(&mut domains, &valid, "systems-and-hardware");
+        push_domain(domains, valid, "graphics-rendering");
+        push_domain(domains, valid, "systems-and-hardware");
     }
     if scan.exts.contains(".cu") {
-        push_domain(&mut domains, &valid, "systems-and-hardware");
+        push_domain(domains, valid, "systems-and-hardware");
     }
     if scan.names.contains("project.godot")
         || scan
@@ -229,8 +240,16 @@ pub(crate) fn detect_domains(
             .iter()
             .any(|d| matches!(d.as_str(), "godot" | "unity" | "unreal"))
     {
-        push_domain(&mut domains, &valid, "game-engineering");
+        push_domain(domains, valid, "game-engineering");
     }
+}
+
+fn detect_infra_and_data_domains(
+    scan: &RepoScan,
+    packs: &[String],
+    valid: &BTreeSet<String>,
+    domains: &mut Vec<String>,
+) {
     if scan.exts.contains(".tf")
         || scan.names.contains("chart.yaml")
         || scan.names.contains("pulumi.yaml")
@@ -239,7 +258,7 @@ pub(crate) fn detect_domains(
             .iter()
             .any(|d| matches!(d.as_str(), "k8s" | "kubernetes" | "helm" | "terraform"))
     {
-        push_domain(&mut domains, &valid, "cloud-iac-and-finops");
+        push_domain(domains, valid, "cloud-iac-and-finops");
     }
     if scan.names.iter().any(|n| {
         matches!(
@@ -251,21 +270,31 @@ pub(crate) fn detect_domains(
         .iter()
         .any(|f| f.starts_with(".github/workflows/"))
     {
-        push_domain(&mut domains, &valid, "devops-release");
+        push_domain(domains, valid, "devops-release");
     }
     if scan
         .files
         .iter()
         .any(|f| f.split('/').any(|p| p == "migrations"))
     {
-        push_domain(&mut domains, &valid, "data-and-storage");
-        push_domain(&mut domains, &valid, "data-migrations");
+        push_domain(domains, valid, "data-and-storage");
+        push_domain(domains, valid, "data-migrations");
     }
+    if packs.iter().any(|p| p == "sql") {
+        push_domain(domains, valid, "data-and-storage");
+    }
+}
+
+fn detect_specialized_domains(
+    scan: &RepoScan,
+    valid: &BTreeSet<String>,
+    domains: &mut Vec<String>,
+) {
     if scan.names.contains("pack.schema.json")
         || scan.names.contains(".mcp.json")
         || scan.dirs.contains("evals")
     {
-        push_domain(&mut domains, &valid, "ai-and-agent-systems");
+        push_domain(domains, valid, "ai-and-agent-systems");
     }
     if scan.files.iter().any(|f| {
         let lower = f.to_ascii_lowercase();
@@ -274,10 +303,7 @@ pub(crate) fn detect_domains(
             || lower.contains("timezone")
             || lower.contains("currency")
     }) {
-        push_domain(&mut domains, &valid, "i18n-time-and-text");
-    }
-    if packs.iter().any(|p| p == "sql") {
-        push_domain(&mut domains, &valid, "data-and-storage");
+        push_domain(domains, valid, "i18n-time-and-text");
     }
     if scan.exts.contains(".ipynb")
         || scan
@@ -287,7 +313,7 @@ pub(crate) fn detect_domains(
         || scan.mentions_scientific
         || scan.files.iter().any(|f| mentions_scientific_token(f))
     {
-        push_domain(&mut domains, &valid, "scientific-and-research");
+        push_domain(domains, valid, "scientific-and-research");
     }
     if scan
         .exts
@@ -303,9 +329,8 @@ pub(crate) fn detect_domains(
             .iter()
             .any(|d| matches!(d.as_str(), "ros" | "ros2" | "controllers" | "robotics"))
     {
-        push_domain(&mut domains, &valid, "control-and-robotics");
+        push_domain(domains, valid, "control-and-robotics");
     }
-    domains
 }
 
 pub(crate) fn match_preset(manifest: &JsonValue, domains: &[String]) -> Option<String> {

@@ -178,7 +178,7 @@ fn has_any_domain(cfg: &RepoConfig, targets: &[&str]) -> bool {
 }
 
 fn normalize_lf(input: &str) -> String {
-    input.replace("\r\n", "\n")
+    input.replace("\r\n", "\n").replace('\r', "")
 }
 
 fn render_gitattributes() -> String {
@@ -206,7 +206,7 @@ fn render_rust_clippy_toml(deterministic_collections: bool) -> String {
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
-cognitive-complexity-threshold = 25
+cognitive-complexity-threshold = 20
 ",
     );
 
@@ -250,6 +250,7 @@ confidence-threshold = 0.8
 [bans]
 multiple-versions = \"warn\"
 wildcards = \"deny\"
+allow-wildcard-paths = true
 highlight = \"all\"
 
 [sources]
@@ -401,7 +402,7 @@ mod tests {
         assert!(clippy.2.contains("allow-unwrap-in-tests = true"));
         assert!(clippy.2.contains("allow-expect-in-tests = true"));
         assert!(clippy.2.contains("allow-panic-in-tests = true"));
-        assert!(clippy.2.contains("cognitive-complexity-threshold = 25"));
+        assert!(clippy.2.contains("cognitive-complexity-threshold = 20"));
         assert!(!clippy.2.contains("disallowed-types"));
         assert!(!clippy.2.contains("HashMap"));
 
@@ -422,6 +423,8 @@ mod tests {
             assert!(deny.2.contains(lic), "missing SPDX license: {lic}");
         }
         assert!(deny.2.contains("multiple-versions = \"warn\""));
+        assert!(deny.2.contains("wildcards = \"deny\""));
+        assert!(deny.2.contains("allow-wildcard-paths = true"));
         assert!(deny.2.contains("unknown-registry = \"deny\""));
         assert!(deny.2.contains("unknown-git = \"deny\""));
         assert!(!deny.2.contains("\"GPL"));
@@ -550,10 +553,14 @@ mod tests {
             assert!(!on_disk.contains("\r\n"), "written file must use LF");
         }
 
-        // Convert one file to CRLF on disk — LF-normalized comparison must still be Unchanged
+        // Convert one file to CRLF and another to stray bare CR — comparison must still be Unchanged
         let gitattr_path = dir.path().join(".gitattributes");
         let crlf_body = first[0].content.replace('\n', "\r\n");
         fs::write(&gitattr_path, crlf_body).unwrap();
+
+        let clippy_path = dir.path().join("clippy.toml");
+        let bare_cr_body = format!("\r{}", first[1].content.replace('\n', "\r\r\n"));
+        fs::write(&clippy_path, bare_cr_body).unwrap();
 
         let second = compile_gates(dir.path(), &cfg, false, false).unwrap();
         for gate in &second {

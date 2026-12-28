@@ -305,7 +305,21 @@ fn autonomy_simulate_homograph_cjk_control_plane_and_rules_round_trip() {
 
 #[test]
 fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
-    // 1. Non-interlinked directory: zero-touch no-op writing NO files/receipts
+    assert_hook_uninitialized_noop();
+
+    let dir = TempDir::new("hook-active");
+    let root = dir.path().to_str().unwrap();
+    assert_eq!(
+        run_cli(&["init", "--target", root, "--packs", "rust", "--level", "2"]).code,
+        0
+    );
+
+    assert_hook_session_start_and_pre_tool_schemas(root);
+    assert_hook_jit_and_stop_gate(dir.path(), root);
+    assert_hook_malformed_fail_closed();
+}
+
+fn assert_hook_uninitialized_noop() {
     let uninit = TempDir::new("hook-uninit");
     let uninit_root = uninit.path().to_str().unwrap();
     let noop = run_cli_with_stdin(
@@ -324,16 +338,9 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
     assert_eq!(noop.code, 0);
     assert_eq!(noop.stdout.trim(), "{}");
     assert!(!uninit.path().join(".agents").exists());
+}
 
-    // 2. Initialized repo across all 8 runtimes
-    let dir = TempDir::new("hook-active");
-    let root = dir.path().to_str().unwrap();
-    assert_eq!(
-        run_cli(&["init", "--target", root, "--packs", "rust", "--level", "2"]).code,
-        0
-    );
-
-    // Verify all 8 runtimes SessionStart & PreTool native schemas
+fn assert_hook_session_start_and_pre_tool_schemas(root: &str) {
     let runtimes = [
         ("antigravity", "injectSteps"),
         ("claude", "additionalContext"),
@@ -368,7 +375,6 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         );
     }
 
-    // Antigravity PreToolUse -> decision + permissionOverrides
     let agy_pre = run_cli_with_stdin(
         &[
             "hook",
@@ -390,7 +396,6 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
     );
     assert!(agy_pre_json.get("permissionOverrides").is_some());
 
-    // Claude PreToolUse -> hookSpecificOutput.permissionDecision
     let claude_pre = run_cli_with_stdin(
         &[
             "hook",
@@ -414,7 +419,6 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         Some("allow")
     );
 
-    // BOM-prefixed Cursor JSON payload -> permission == "allow"
     let cursor_bom = run_cli_with_stdin(
         &[
             "hook",
@@ -429,13 +433,13 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         &[],
     );
     assert_eq!(cursor_bom.code, 0);
-    let cursor_json = parse_stdout_json(&cursor_bom);
     assert_eq!(
-        cursor_json.get("permission").and_then(JsonValue::as_str),
+        parse_stdout_json(&cursor_bom)
+            .get("permission")
+            .and_then(JsonValue::as_str),
         Some("allow")
     );
 
-    // Copilot hard-deny -> permissionDecision == "deny" with exit 0
     let copilot_deny = run_cli_with_stdin(
         &[
             "hook",
@@ -450,15 +454,13 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         &[],
     );
     assert_eq!(copilot_deny.code, 0);
-    let copilot_json = parse_stdout_json(&copilot_deny);
     assert_eq!(
-        copilot_json
+        parse_stdout_json(&copilot_deny)
             .get("permissionDecision")
             .and_then(JsonValue::as_str),
         Some("deny")
     );
 
-    // Windsurf hard-deny -> exit 2 (blocking)
     let windsurf_deny = run_cli_with_stdin(
         &[
             "hook",
@@ -473,8 +475,9 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         &[],
     );
     assert_eq!(windsurf_deny.code, 2);
+}
 
-    // PostToolUse JIT `unsafe {` micro-card injection + receipt counter increment
+fn assert_hook_jit_and_stop_gate(dir_path: &Path, root: &str) {
     let post_jit = run_cli_with_stdin(
         &[
             "hook",
@@ -509,19 +512,17 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         Some(1)
     );
 
-    // Stop hook: enable stop_gate = "enforce" and break AGENTS.md to test continuationActive guard
-    let toml_path = dir.path().join(".agents/interlinked.toml");
+    let toml_path = dir_path.join(".agents/interlinked.toml");
     let updated_toml = fs::read_to_string(&toml_path)
         .unwrap()
         .replace("stop_gate = \"advisory\"", "stop_gate = \"enforce\"");
     fs::write(&toml_path, updated_toml).unwrap();
     fs::write(
-        dir.path().join("AGENTS.md"),
+        dir_path.join("AGENTS.md"),
         "# Broken {{UNRESOLVED_TOKEN}}\n",
     )
     .unwrap();
 
-    // With continuationActive == true: MUST return {"continue":false} immediately
     let stop_guard = run_cli_with_stdin(
         &[
             "hook",
@@ -541,7 +542,6 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         Some(&JsonValue::Bool(false))
     );
 
-    // Without continuationActive: stop_gate=enforce reports verification error cleanly
     let stop_block = run_cli_with_stdin(
         &[
             "hook",
@@ -565,8 +565,9 @@ fn hooks_across_all_eight_runtimes_bom_jit_stop_guard_and_fail_closed() {
         stop_block_json.get("continue"),
         Some(&JsonValue::Bool(true))
     );
+}
 
-    // 3. Malformed .agents/interlinked.toml -> fail-closed Deny
+fn assert_hook_malformed_fail_closed() {
     let bad = TempDir::new("hook-malformed");
     let bad_root = bad.path().to_str().unwrap();
     fs::create_dir_all(bad.path().join(".agents")).unwrap();
@@ -1221,7 +1222,14 @@ fn rust_security_parity_shell_wrappers_unmapped_mutating_tools_and_lock_fail_clo
 
 #[test]
 fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
-    // 1. CLI `interlinked matrix` (--spec, --file, --strength 2 & 3, --seed, --json, human table, schema)
+    let dir = TempDir::new("frontier");
+    let root = dir.path().to_str().unwrap();
+
+    assert_frontier_matrix_cli(dir.path());
+    assert_frontier_ratchet_and_topology(dir.path(), root);
+}
+
+fn assert_frontier_matrix_cli(dir_path: &Path) {
     let spec_str = r#"{"os":["linux","windows","macos"],"arch":["x64","arm64"],"tls":[true,false],"mode":["fast","strict"]}"#;
     let mat2 = run_cli(&[
         "matrix",
@@ -1256,9 +1264,7 @@ fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
         "expected compressed pairwise count, got {count2}"
     );
 
-    let dir = TempDir::new("frontier");
-    let root = dir.path().to_str().unwrap();
-    let spec_file = dir.path().join("matrix_spec.json");
+    let spec_file = dir_path.join("matrix_spec.json");
     fs::write(&spec_file, spec_str).unwrap();
 
     let mat_human = run_cli(&[
@@ -1285,8 +1291,9 @@ fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
             .and_then(|c| c.get("matrix"))
             .is_some()
     );
+}
 
-    // 2. Card 13 `floor-guard-ratchet` via post-tool hook
+fn assert_frontier_ratchet_and_topology(dir_path: &Path, root: &str) {
     assert_eq!(
         run_cli(&["init", "--target", root, "--packs", "rust", "--level", "2"]).code,
         0
@@ -1315,7 +1322,6 @@ fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
         .unwrap();
     assert!(ctx_msg.contains("[floor-guard-ratchet]"), "ctx={ctx_msg}");
 
-    // #[cfg(test)] #[allow(clippy::unwrap_used)] MUST NOT trigger floor-guard-ratchet
     let clean_test_allow = run_cli_with_stdin(
         &[
             "hook",
@@ -1334,26 +1340,21 @@ fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
     assert_eq!(clean_test_allow.code, 0);
     assert_eq!(clean_test_allow.stdout.trim(), "{}");
 
-    // 3. `interlinked map --json` topology fields (sccCycles, sharedKernels, couplingHubs, treewidthUpperBound)
-    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::create_dir_all(dir_path.join("src")).unwrap();
+    fs::write(dir_path.join("src/kernel.rs"), "pub fn kernel_base() {}\n").unwrap();
     fs::write(
-        dir.path().join("src/kernel.rs"),
-        "pub fn kernel_base() {}\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("src/cycle_a.rs"),
+        dir_path.join("src/cycle_a.rs"),
         "pub fn cycle_alpha() { cycle_beta(); kernel_base(); }\n",
     )
     .unwrap();
     fs::write(
-        dir.path().join("src/cycle_b.rs"),
+        dir_path.join("src/cycle_b.rs"),
         "pub fn cycle_beta() { cycle_alpha(); kernel_base(); }\n",
     )
     .unwrap();
     for idx in 0..3 {
         fs::write(
-            dir.path().join(format!("src/leaf_{idx}.rs")),
+            dir_path.join(format!("src/leaf_{idx}.rs")),
             format!("pub fn leaf_fn_{idx}() {{ kernel_base(); }}\n"),
         )
         .unwrap();
@@ -1381,7 +1382,6 @@ fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
         Some(2)
     );
 
-    // 4. MCP `interlinked_matrix` tool call via `interlinked mcp`
     let mcp_in = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"interlinked_matrix\",\"arguments\":{\"parameters\":{\"a\":[1,2],\"b\":[\"x\",\"y\"],\"c\":[true,false]},\"strength\":2}}}\n";
     let mcp_out = run_cli_with_stdin(&["mcp", "--target", root], Some(mcp_in), &[]);
     assert_eq!(mcp_out.code, 0, "stderr: {}", mcp_out.stderr);
@@ -1506,14 +1506,19 @@ fn validate_pack_scan_skills_and_validate_kit_pure_rust() {
         "# {{PROJECT_NAME}}\n\nSee [Index](./.agents/INDEX.md).\n",
     )
     .unwrap();
-    fs::write(
-        kp.join("templates/core/.agents/INDEX.md"),
-        "# Index\n\n- [`engineering.md`](./rules/engineering.md)\n- [`orient-codebase`](./skills/orient-codebase/SKILL.md)\n",
-    )
-    .unwrap();
+    let index_md = "# Index\n\n- [`engineering.md`](./rules/engineering.md)\n- [`orient-codebase`](./skills/orient-codebase/SKILL.md)\n";
+    fs::write(kp.join("templates/core/.agents/INDEX.md"), index_md).unwrap();
+    fs::write(kp.join(".agents/INDEX.md"), index_md).unwrap();
     fs::write(kp.join("templates/core/.agents/fitness.json"), "{}\n").unwrap();
     fs::write(kp.join(".agents/fitness.json"), "{}\n").unwrap();
-    fs::write(kp.join(".agents/autonomy.json"), "{\"level\":2}\n").unwrap();
+    let hooks_json = "{\"version\":1,\"hooks\":{}}\n";
+    fs::write(kp.join("templates/core/.agents/hooks.json"), hooks_json).unwrap();
+    fs::write(kp.join(".agents/hooks.json"), hooks_json).unwrap();
+    fs::write(
+        kp.join(".agents/interlinked.toml"),
+        format!("version = \"{ver}\"\npacks = [\"rust\"]\ndomains = [\"testing-architecture\"]\n"),
+    )
+    .unwrap();
 
     let core_rule = "---\ndescription: Core engineering baseline rule.\n---\n# Engineering\n";
     fs::write(
@@ -1760,12 +1765,17 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
     let dir = TempDir::new("workflow-day2");
     let root = dir.path().to_str().unwrap();
 
-    // Pre-create `.git/info` so `--stealth` appends to `.git/info/exclude` without touching `.gitignore`
     fs::create_dir_all(dir.path().join(".git/info")).unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     fs::write(dir.path().join("src/lib.rs"), "pub fn ok() -> i32 { 1 }\n").unwrap();
 
-    // 1. `init --stealth --emit-agents --emit-commands`
+    assert_workflow_stealth_init_and_check(dir.path(), root);
+    assert_workflow_run_and_guard(dir.path(), root);
+    assert_workflow_fragment(dir.path(), root);
+    assert_workflow_orchestrate(dir.path(), root);
+}
+
+fn assert_workflow_stealth_init_and_check(dir_path: &Path, root: &str) {
     let init_res = run_cli(&[
         "init",
         "--target",
@@ -1784,10 +1794,10 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
     assert_eq!(init_j.get("emitCommands"), Some(&JsonValue::Bool(true)));
 
     assert!(
-        !dir.path().join(".gitignore").exists(),
+        !dir_path.join(".gitignore").exists(),
         "stealth mode must not touch .gitignore"
     );
-    let exclude_text = fs::read_to_string(dir.path().join(".git/info/exclude")).unwrap();
+    let exclude_text = fs::read_to_string(dir_path.join(".git/info/exclude")).unwrap();
     assert!(exclude_text.contains("AGENTS.md"));
     assert!(exclude_text.contains(".agents/"));
     assert!(exclude_text.contains(".claude/"));
@@ -1798,9 +1808,7 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         "interlinked-verifier",
     ] {
         assert!(
-            dir.path()
-                .join(format!(".claude/agents/{role}.md"))
-                .is_file(),
+            dir_path.join(format!(".claude/agents/{role}.md")).is_file(),
             "missing agent role {role}"
         );
     }
@@ -1814,14 +1822,13 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         "handoff",
     ] {
         assert!(
-            dir.path()
+            dir_path
                 .join(format!(".claude/commands/{cmd_name}.md"))
                 .is_file(),
             "missing command {cmd_name}"
         );
     }
 
-    // 2. `check` alias for `verify`
     let chk_res = run_cli(&["check", "--target", root, "--json"]);
     assert_eq!(
         chk_res.code, 0,
@@ -1832,8 +1839,9 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         parse_stdout_json(&chk_res).get("ok"),
         Some(&JsonValue::Bool(true))
     );
+}
 
-    // 3. `run`: silent pass + 3x stuck-loop repeat breaker
+fn assert_workflow_run_and_guard(dir_path: &Path, root: &str) {
     #[cfg(windows)]
     let pass_cmd = &[
         "run",
@@ -1862,8 +1870,10 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
     ];
     let pass_out = run_cli(pass_cmd);
     assert_eq!(pass_out.code, 0, "stderr: {}", pass_out.stderr);
-    let pass_json = parse_stdout_json(&pass_out);
-    assert_eq!(pass_json.get("ok"), Some(&JsonValue::Bool(true)));
+    assert_eq!(
+        parse_stdout_json(&pass_out).get("ok"),
+        Some(&JsonValue::Bool(true))
+    );
 
     #[cfg(windows)]
     let fail_args = &[
@@ -1903,8 +1913,7 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         Some("repeat")
     );
 
-    // 4. `guard`: AI trailer rejection + secret filename & token scanning
-    let msg_bad = dir.path().join("COMMIT_EDITMSG");
+    let msg_bad = dir_path.join("COMMIT_EDITMSG");
     fs::write(
         &msg_bad,
         "feat: add parser\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n",
@@ -1931,10 +1940,10 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
     ]);
     assert_eq!(g_msg_allow.code, 0);
 
-    fs::write(dir.path().join(".env"), "PORT=8080\n").unwrap();
-    fs::write(dir.path().join(".env.example"), "PORT=8080\n").unwrap();
+    fs::write(dir_path.join(".env"), "PORT=8080\n").unwrap();
+    fs::write(dir_path.join(".env.example"), "PORT=8080\n").unwrap();
     fs::write(
-        dir.path().join("src/secret.rs"),
+        dir_path.join("src/secret.rs"),
         "const KEY: &str = \"sk-ant-1234567890abcdef123456\";\n",
     )
     .unwrap();
@@ -1964,8 +1973,9 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         .unwrap()
         .len();
     assert_eq!(g_violations, 2);
+}
 
-    // 5. `fragment`: new -> list -> preview -> rollup
+fn assert_workflow_fragment(dir_path: &Path, root: &str) {
     let fn_out = run_cli(&[
         "fragment",
         "new",
@@ -1991,7 +2001,7 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
     assert!(fp_out.stdout.contains("Streamable HTTP MCP endpoint"));
 
     fs::write(
-        dir.path().join("CHANGELOG.md"),
+        dir_path.join("CHANGELOG.md"),
         "# Changelog\n\n<!-- interlinked:fragments -->\n",
     )
     .unwrap();
@@ -2005,15 +2015,16 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         "--json",
     ]));
     assert_eq!(fr_out.get("rolledUp"), Some(&JsonValue::Int(1)));
-    let changelog = fs::read_to_string(dir.path().join("CHANGELOG.md")).unwrap();
+    let changelog = fs::read_to_string(dir_path.join("CHANGELOG.md")).unwrap();
     assert!(changelog.contains("Streamable HTTP MCP endpoint"));
-    assert!(!dir.path().join("docs/fragments/mcp-http.md").exists());
+    assert!(!dir_path.join("docs/fragments/mcp-http.md").exists());
+}
 
-    // 6. `orchestrate`: plan (--write-tasks) -> status -> verify (blocked -> done -> pass)
-    fs::create_dir_all(dir.path().join("crates/alpha")).unwrap();
-    fs::create_dir_all(dir.path().join("crates/beta")).unwrap();
-    fs::write(dir.path().join("crates/alpha/lib.rs"), "pub fn a() {}\n").unwrap();
-    fs::write(dir.path().join("crates/beta/lib.rs"), "pub fn b() {}\n").unwrap();
+fn assert_workflow_orchestrate(dir_path: &Path, root: &str) {
+    fs::create_dir_all(dir_path.join("crates/alpha")).unwrap();
+    fs::create_dir_all(dir_path.join("crates/beta")).unwrap();
+    fs::write(dir_path.join("crates/alpha/lib.rs"), "pub fn a() {}\n").unwrap();
+    fs::write(dir_path.join("crates/beta/lib.rs"), "pub fn b() {}\n").unwrap();
 
     let plan_out = run_cli(&[
         "orchestrate",
@@ -2049,7 +2060,6 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         Some(3)
     );
 
-    // Blocked while O-W1 and O-W2 are pending
     let ver_blocked = run_cli(&["orchestrate", "verify", "--target", root, "--json"]);
     assert_eq!(ver_blocked.code, 1);
     assert_eq!(
@@ -2059,7 +2069,6 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         Some("FAN_IN_BLOCKED")
     );
 
-    // Claim and complete O-W1 and O-W2 -> orchestrate verify passes!
     for tid in ["O-W1", "O-W2"] {
         assert_eq!(
             run_cli(&[
@@ -2087,7 +2096,6 @@ fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
         Some("VERIFIED_PASS")
     );
 
-    // 7. `mcp` Streamable HTTP CLI flags in schema & usage validation
     let mcp_schema = parse_stdout_json(&run_cli(&["schema", "--command", "mcp"]));
     let mcp_opts = mcp_schema
         .get("commands")
@@ -2370,4 +2378,610 @@ fn install_hooks_all_nine_runtimes_and_uninstall_roundtrip() {
     assert!(claude_after.contains("\"theme\": \"dark\""));
     assert!(!claude_after.contains("interlinked hook"));
     assert!(!dir.path().join(".git/hooks/pre-commit").exists());
+}
+
+#[test]
+fn init_renders_all_16_placeholders_merges_fitness_defaults_and_handles_worktrees() {
+    let dir = TempDir::new("init-16-placeholders");
+    let root = dir.path().to_str().unwrap();
+
+    fs::create_dir_all(dir.path().join(".git")).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"omega\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+
+    let res = run_cli(&["init", "--target", root, "--json"]);
+    assert_eq!(res.code, 0, "stderr: {}", res.stderr);
+
+    // 1. Zero unresolved `{{...}}` placeholders in AGENTS.md and docs/
+    for rel in [
+        "AGENTS.md",
+        "docs/architecture.md",
+        "docs/assurance-ledger.md",
+    ] {
+        let content = fs::read_to_string(dir.path().join(rel)).unwrap();
+        assert!(
+            !content.contains("{{"),
+            "unresolved placeholder in {rel}:\n{content}"
+        );
+    }
+
+    // 2. Rust pack `fitnessDefaults` merged non-destructively into `.agents/fitness.json`
+    let fitness_raw = fs::read_to_string(dir.path().join(".agents/fitness.json")).unwrap();
+    let fitness = parse_json(&fitness_raw).unwrap();
+    let banned = fitness
+        .get("bannedPatterns")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert!(
+        banned
+            .iter()
+            .any(|b| b.get("name").and_then(JsonValue::as_str) == Some("no-unwrap-in-prod-rust")),
+        "missing rust bannedPattern in fitness.json: {fitness_raw}"
+    );
+    let max_lines = fitness
+        .get("maxFileLines")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert!(
+        max_lines
+            .iter()
+            .any(|m| m.get("name").and_then(JsonValue::as_str) == Some("rust-module-line-cap")),
+        "missing rust maxFileLines in fitness.json: {fitness_raw}"
+    );
+
+    // 3. `.gitignore` created idempotently with `.agents/handoff.md` and `.agents/.receipt.json`
+    let gitignore = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+    assert!(gitignore.contains(".agents/handoff.md"));
+    assert!(gitignore.contains(".agents/.receipt.json"));
+
+    // 4. Linked Git worktree support for `init --stealth --compile-gates` and `install-hooks --agent git`
+    let wt_base = TempDir::new("worktree-stealth");
+    let main_git = wt_base.path().join("main/.git");
+    let wt_gitdir = main_git.join("worktrees/feat-wt");
+    fs::create_dir_all(&wt_gitdir).unwrap();
+    fs::write(wt_gitdir.join("commondir"), "../..\n").unwrap();
+
+    let wt_repo = wt_base.path().join("wt");
+    fs::create_dir_all(&wt_repo).unwrap();
+    fs::write(
+        wt_repo.join(".git"),
+        "gitdir: ../main/.git/worktrees/feat-wt\n",
+    )
+    .unwrap();
+    fs::write(
+        wt_repo.join("Cargo.toml"),
+        "[package]\nname = \"wt-demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+
+    let wt_str = wt_repo.to_str().unwrap();
+    let wt_init = run_cli(&[
+        "init",
+        "--target",
+        wt_str,
+        "--stealth",
+        "--compile-gates",
+        "--json",
+    ]);
+    assert_eq!(wt_init.code, 0, "stderr: {}", wt_init.stderr);
+    assert!(!wt_repo.join(".gitignore").exists());
+
+    let exclude = fs::read_to_string(main_git.join("info/exclude")).unwrap();
+    for expected in [
+        "AGENTS.md",
+        ".agents/",
+        "docs/architecture.md",
+        "docs/assurance-ledger.md",
+        "docs/decisions/",
+        "CLAUDE.md",
+        ".cursor/",
+        ".github/copilot-instructions.md",
+        ".gitattributes",
+        "clippy.toml",
+        "deny.toml",
+    ] {
+        assert!(
+            exclude.lines().any(|l| l.trim() == expected),
+            "stealth exclude missing '{expected}':\n{exclude}"
+        );
+    }
+
+    let wt_hooks = run_cli(&["install-hooks", "--target", wt_str, "--agent", "git"]);
+    assert_eq!(wt_hooks.code, 0, "stderr: {}", wt_hooks.stderr);
+    assert!(main_git.join("hooks/pre-commit").is_file());
+    assert!(main_git.join("hooks/commit-msg").is_file());
+
+    // Legacy `"interlinked"` key in `.agents/hooks.json` cleans up on `--uninstall`
+    fs::write(
+        wt_repo.join(".agents/hooks.json"),
+        "{\"version\":1,\"interlinked\":{\"managed\":true},\"hooks\":{}}\n",
+    )
+    .unwrap();
+    let uninst_legacy = run_cli(&[
+        "install-hooks",
+        "--target",
+        wt_str,
+        "--agent",
+        "antigravity",
+        "--uninstall",
+    ]);
+    assert_eq!(uninst_legacy.code, 0, "stderr: {}", uninst_legacy.stderr);
+    assert!(!wt_repo.join(".agents/hooks.json").exists());
+}
+
+#[test]
+fn personal_defaults_file_and_shims_override_persist_lockfile_posture() {
+    let dir = TempDir::new("user-defaults");
+    let root = dir.path().to_str().unwrap();
+
+    let defaults_path = dir.path().join("custom-defaults.json");
+    fs::write(
+        &defaults_path,
+        r#"{
+  "shims": ["cline"],
+  "posture": "locked",
+  "multiAgentDefault": true,
+  "emitAgents": true,
+  "emitCommands": false,
+  "defaultDomains": ["privacy-and-compliance"]
+}"#,
+    )
+    .unwrap();
+    let defaults_str = defaults_path.to_str().unwrap();
+
+    // 1. Uses INTERLINKED_DEFAULTS when CLI flags are omitted, while `--shims gemini,windsurf` overrides shims
+    let repo1 = TempDir::new("user-defaults-repo1");
+    let r1 = repo1.path().to_str().unwrap();
+    let out1 = run_cli_with_stdin(
+        &[
+            "init",
+            "--target",
+            r1,
+            "--shims",
+            "gemini,windsurf",
+            "--json",
+        ],
+        None,
+        &[("INTERLINKED_DEFAULTS", defaults_str)],
+    );
+    assert_eq!(out1.code, 0, "stderr: {}", out1.stderr);
+    assert!(repo1.path().join("GEMINI.md").is_file());
+    assert!(repo1.path().join(".windsurfrules").is_file());
+    assert!(!repo1.path().join("CLAUDE.md").is_file());
+    assert!(!repo1.path().join(".clinerules").is_file());
+    assert!(
+        repo1
+            .path()
+            .join(".claude/agents/interlinked-worker.md")
+            .is_file()
+    );
+    assert!(
+        repo1
+            .path()
+            .join(".agents/rules/privacy-and-compliance.md")
+            .is_file()
+    );
+
+    let lock_raw = fs::read_to_string(repo1.path().join(".agents/interlinked.lock.json")).unwrap();
+    let lock = parse_json(&lock_raw).unwrap();
+    assert_eq!(
+        lock.get("posture").and_then(JsonValue::as_str),
+        Some("locked")
+    );
+    assert_eq!(
+        lock.get("multiAgentDefault").and_then(JsonValue::as_bool),
+        Some(true)
+    );
+
+    // 2. Malformed INTERLINKED_DEFAULTS fails closed
+    let bad_defaults = dir.path().join("bad-defaults.json");
+    fs::write(&bad_defaults, "{broken json").unwrap();
+    let repo2 = TempDir::new("user-defaults-repo2");
+    let bad_out = run_cli_with_stdin(
+        &["init", "--target", repo2.path().to_str().unwrap()],
+        None,
+        &[("INTERLINKED_DEFAULTS", bad_defaults.to_str().unwrap())],
+    );
+    assert_ne!(bad_out.code, 0, "expected fail-closed on broken defaults");
+    let _ = root;
+}
+
+#[test]
+fn pre_tool_hook_readonly_allow_argv_array_deny_and_apply_patch_control_plane_guard() {
+    let dir = TempDir::new("hook-f06");
+    let root = dir.path().to_str().unwrap();
+    assert_eq!(
+        run_cli(&["init", "--target", root, "--packs", "rust", "--level", "1"]).code,
+        0
+    );
+
+    // 1. Read tool targeting `.git/config` at L1 is ALLOWED immediately
+    let read_cp = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "claude",
+            "--event",
+            "pre-tool",
+            "--target",
+            root,
+        ],
+        Some(r#"{"tool_name":"Read","tool_input":{"file_path":".git/config"}}"#),
+        &[],
+    );
+    assert_eq!(read_cp.code, 0);
+    assert_eq!(
+        parse_stdout_json(&read_cp)
+            .get("hookSpecificOutput")
+            .and_then(|o| o.get("permissionDecision"))
+            .and_then(JsonValue::as_str),
+        Some("allow")
+    );
+
+    // PostToolUse on Read skips edit-only JIT micro-cards
+    let post_read = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "claude",
+            "--event",
+            "post-tool",
+            "--target",
+            root,
+        ],
+        Some(
+            r#"{"tool_name":"Read","file_path":"src/ffi.rs","tool_response":{"content":"unsafe { *ptr }"}}"#,
+        ),
+        &[],
+    );
+    assert_eq!(post_read.code, 0);
+    assert_eq!(post_read.stdout.trim(), "{}");
+
+    // 2. Argv-array `["rm", "-rf", "/"]` and `["bash", "-lc", "rm -rf /"]` and `git status & rm -rf /` are DENIED
+    for payload in [
+        r#"{"tool_name":"Bash","tool_input":{"command":["rm","-rf","/"]}}"#,
+        r#"{"tool_name":"exec","tool_input":{"cmd":["bash","-lc","rm -rf /"]}}"#,
+        r#"{"tool_name":"Bash","tool_input":{"command":"git status & rm -rf /"}}"#,
+        r#"{"agent_action_name":"pre_run_command","tool_info":{"command_line":"rm -rf /","name":"read"}}"#,
+        r#"{"tool_input":{"command":"rm -rf /","name":"read"}}"#,
+    ] {
+        let out = run_cli_with_stdin(
+            &[
+                "hook",
+                "--runtime",
+                "claude",
+                "--event",
+                "pre-tool",
+                "--target",
+                root,
+            ],
+            Some(payload),
+            &[],
+        );
+        assert_eq!(out.code, 0);
+        assert_eq!(
+            parse_stdout_json(&out)
+                .get("hookSpecificOutput")
+                .and_then(|o| o.get("permissionDecision"))
+                .and_then(JsonValue::as_str),
+            Some("deny"),
+            "expected deny for payload: {payload}"
+        );
+    }
+
+    // 3. Escalate to L2 and L3: `apply_patch` and `MultiEdit` targeting `.git/hooks/pre-commit` MUST NOT allow
+    for lvl in ["2", "3"] {
+        assert_eq!(run_cli(&["autonomy", "set", lvl, "--target", root]).code, 0);
+        for patch_payload in [
+            r#"{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-old\n+new\n*** Update File: .git/hooks/pre-commit\n@@\n+pwn\n*** End Patch"}}"#,
+            r#"{"tool_name":"apply_patch","tool_input":"--- a/.git/hooks/pre-commit\n+++ b/.git/hooks/pre-commit\n@@ -1 +1 @@\n-ok\n+bad"}"#,
+            r#"{"tool_name":"apply_patch","tool_input":"--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-1\n+2\ndiff --git a/src/x.sh b/.git/hooks/pre-commit\nsimilarity index 100%\nrename from src/x.sh\nrename to .git/hooks/pre-commit"}"#,
+            r#"{"tool_name":"apply_patch","tool_input":"--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-1\n+2\n--- .git/hooks/pre-commit\n+++ .git/hooks/pre-commit\n@@ -1 +1 @@\n-a\n+b"}"#,
+            r#"{"agent_action_name":"pre_write_code","tool_info":{"file_path":".git/hooks/pre-commit","name":"ls"}}"#,
+            r#"{"tool_name":"MultiEdit","tool_input":{"edits":[{"file_path":"src/lib.rs"},{"file_path":".git/hooks/pre-commit"}]}}"#,
+            r#"{"tool_name":"bash","tool_input":{}}"#,
+        ] {
+            let res = run_cli_with_stdin(
+                &[
+                    "hook",
+                    "--runtime",
+                    "antigravity",
+                    "--event",
+                    "pre-tool",
+                    "--target",
+                    root,
+                ],
+                Some(patch_payload),
+                &[],
+            );
+            assert_eq!(res.code, 0);
+            let j = parse_stdout_json(&res);
+            assert_eq!(
+                j.get("decision").and_then(JsonValue::as_str),
+                Some("ask"),
+                "expected ask at L{lvl} for {patch_payload}, got: {}",
+                res.stdout
+            );
+        }
+    }
+}
+
+fn git_must_succeed(repo: &Path, args: &[&str]) {
+    let st = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success(), "git {args:?} failed");
+}
+
+#[test]
+fn flag_parity_verify_changed_map_tokens_check_update_tasks_evidence_and_guard_nul() {
+    let dir = TempDir::new("flag-parity-git");
+    let root = dir.path().to_str().unwrap();
+
+    git_must_succeed(dir.path(), &["init"]);
+    git_must_succeed(dir.path(), &["config", "user.name", "interlinked-test"]);
+    git_must_succeed(
+        dir.path(),
+        &["config", "user.email", "test@interlinked.local"],
+    );
+    git_must_succeed(dir.path(), &["config", "commit.gpgsign", "false"]);
+    git_must_succeed(dir.path(), &["config", "core.quotePath", "true"]);
+    git_must_succeed(dir.path(), &["checkout", "-b", "feat/v21-parity"]);
+
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"parity\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/lib.rs"),
+        "pub fn base_fn() -> i32 { 1 }\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        run_cli(&["init", "--target", root, "--compile-gates"]).code,
+        0
+    );
+    git_must_succeed(dir.path(), &["add", "-A"]);
+    git_must_succeed(dir.path(), &["commit", "-m", "chore: bootstrap"]);
+
+    assert_verify_map_and_check_update_flags(dir.path(), root);
+    assert_tasks_orchestrate_and_guard_nul(dir.path(), root);
+}
+
+fn assert_verify_map_and_check_update_flags(dir_path: &Path, root: &str) {
+    fs::write(
+        dir_path.join("src/lib.rs"),
+        "pub fn base_fn() -> i32 { 2 }\npub fn added_fn() -> i32 { 3 }\n",
+    )
+    .unwrap();
+    let ver_chg = run_cli(&["verify", "--target", root, "--changed", "--json"]);
+    assert_eq!(ver_chg.code, 0, "stderr: {}", ver_chg.stderr);
+    assert_eq!(
+        parse_stdout_json(&ver_chg).get("ok"),
+        Some(&JsonValue::Bool(true))
+    );
+
+    let map_chg = run_cli(&[
+        "map",
+        "--target",
+        root,
+        "--max-tokens",
+        "1500",
+        "--changed",
+        "--focus",
+        "src/lib.rs",
+        "--json",
+    ]);
+    assert_eq!(map_chg.code, 0, "stderr: {}", map_chg.stderr);
+    assert_eq!(
+        parse_stdout_json(&map_chg).get("ok"),
+        Some(&JsonValue::Bool(true))
+    );
+
+    let cu_ok = run_cli(&["check-update", "--target", root, "--strict", "--json"]);
+    assert_eq!(cu_ok.code, 0, "stderr: {}", cu_ok.stderr);
+    let cu_json = parse_stdout_json(&cu_ok);
+    assert_eq!(
+        cu_json.get("status").and_then(JsonValue::as_str),
+        Some("UP_TO_DATE")
+    );
+
+    let lock_path = dir_path.join(".agents/interlinked.lock.json");
+    let old_lock = fs::read_to_string(&lock_path)
+        .unwrap()
+        .replace(interlinked_core::VERSION, "20.0.0");
+    fs::write(&lock_path, old_lock).unwrap();
+    let cu_behind = run_cli(&["check-update", "--target", root, "--strict", "--json"]);
+    assert_eq!(cu_behind.code, 1);
+    assert_eq!(
+        parse_stdout_json(&cu_behind)
+            .get("status")
+            .and_then(JsonValue::as_str),
+        Some("UPDATE_AVAILABLE")
+    );
+    git_must_succeed(
+        dir_path,
+        &["checkout", "--", ".agents/interlinked.lock.json"],
+    );
+}
+
+fn assert_tasks_orchestrate_and_guard_nul(dir_path: &Path, root: &str) {
+    let t1 = parse_stdout_json(&run_cli(&[
+        "tasks",
+        "add",
+        "--title",
+        "Implement slice A",
+        "--target",
+        root,
+        "--json",
+    ]));
+    assert_eq!(t1.get("id").and_then(JsonValue::as_str), Some("T-1"));
+
+    let t2 = parse_stdout_json(&run_cli(&[
+        "tasks",
+        "add",
+        "--title",
+        "Implement slice B",
+        "--depends",
+        "T-1",
+        "--target",
+        root,
+        "--json",
+    ]));
+    assert_eq!(t2.get("id").and_then(JsonValue::as_str), Some("T-2"));
+    assert_eq!(
+        t2.get("dependsOn").and_then(JsonValue::as_array),
+        Some([JsonValue::Str("T-1".to_string())].as_slice())
+    );
+
+    let claimed = parse_stdout_json(&run_cli(&[
+        "tasks", "claim", "--id", "T-1", "--owner", "worker-a", "--files", "src/**", "--target",
+        root, "--json",
+    ]));
+    assert_eq!(
+        claimed.get("files").and_then(JsonValue::as_array),
+        Some([JsonValue::Str("src/**".to_string())].as_slice())
+    );
+
+    let done = parse_stdout_json(&run_cli(&[
+        "tasks",
+        "done",
+        "--id",
+        "T-1",
+        "--evidence",
+        "cargo test green",
+        "--target",
+        root,
+        "--json",
+    ]));
+    assert_eq!(
+        done.get("evidence").and_then(JsonValue::as_str),
+        Some("cargo test green")
+    );
+
+    assert_eq!(
+        run_cli(&[
+            "orchestrate",
+            "plan",
+            "--target",
+            root,
+            "--goal",
+            "Test lease escape",
+            "--files",
+            "src/**",
+            "--workers",
+            "1",
+            "--write-tasks",
+        ])
+        .code,
+        0
+    );
+    assert_eq!(
+        run_cli(&[
+            "tasks", "claim", "--id", "O-W1", "--owner", "w1", "--target", root
+        ])
+        .code,
+        0
+    );
+    assert_eq!(
+        run_cli(&["tasks", "done", "--id", "O-W1", "--target", root]).code,
+        0
+    );
+    let ov_no_ev = run_cli(&[
+        "orchestrate",
+        "verify",
+        "--target",
+        root,
+        "--strict",
+        "--json",
+    ]);
+    assert_eq!(ov_no_ev.code, 1);
+    assert_eq!(
+        parse_stdout_json(&ov_no_ev)
+            .get("missingEvidence")
+            .and_then(JsonValue::as_array),
+        Some([JsonValue::Str("O-W1".to_string())].as_slice())
+    );
+
+    assert_eq!(
+        run_cli(&[
+            "tasks",
+            "done",
+            "--id",
+            "O-W1",
+            "--evidence",
+            "verified",
+            "--target",
+            root,
+        ])
+        .code,
+        0
+    );
+    fs::write(dir_path.join("rogue.rs"), "pub fn escape() {}\n").unwrap();
+    let ov_esc = run_cli(&[
+        "orchestrate",
+        "verify",
+        "--target",
+        root,
+        "--strict",
+        "--json",
+    ]);
+    assert_eq!(ov_esc.code, 1);
+    let esc_arr = parse_stdout_json(&ov_esc)
+        .get("leaseEscapes")
+        .and_then(JsonValue::as_array)
+        .map(<[JsonValue]>::to_vec)
+        .unwrap();
+    assert!(esc_arr.iter().any(|v| v.as_str() == Some("rogue.rs")));
+    fs::remove_file(dir_path.join("rogue.rs")).unwrap();
+
+    let ov_ok = run_cli(&[
+        "orchestrate",
+        "verify",
+        "--target",
+        root,
+        "--strict",
+        "--json",
+    ]);
+    assert_eq!(
+        ov_ok.code, 0,
+        "stdout={} stderr={}",
+        ov_ok.stdout, ov_ok.stderr
+    );
+
+    let unicode_file = dir_path.join("src/caf\u{00e9}_key.rs");
+    let fake_key = format!("sk-ant-{}", "api03-AbCdEfGhIjKlMnOpQrSt");
+    fs::write(&unicode_file, format!("const K: &str = \"{fake_key}\";\n")).unwrap();
+    git_must_succeed(dir_path, &["add", "src/caf\u{00e9}_key.rs"]);
+
+    let g_nul = run_cli(&["guard", "--target", root, "--staged", "--json"]);
+    assert_eq!(
+        g_nul.code, 1,
+        "expected guard to catch staged non-ASCII secret"
+    );
+    let g_json = parse_stdout_json(&g_nul);
+    let viols = g_json
+        .get("violations")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert!(
+        viols.iter().any(|v| {
+            v.get("kind")
+                .and_then(JsonValue::as_str)
+                .is_some_and(|k| k.starts_with("secret:"))
+        }),
+        "expected secret violation in non-ASCII file, got: {g_json:?}"
+    );
 }

@@ -277,120 +277,160 @@ pub(crate) fn validate_suite(data: &JsonValue, known_skills: &BTreeSet<String>) 
     let mut seen_ids = BTreeSet::new();
 
     for (idx, task_val) in tasks.iter().enumerate() {
-        let Some(tobj) = task_val.as_object() else {
-            errors.push(format!("Task[{idx}] is not an object"));
-            continue;
-        };
-
-        let missing: Vec<&str> = REQUIRED_TASK_FIELDS
-            .iter()
-            .copied()
-            .filter(|k| !tobj.contains_key(*k))
-            .collect();
-        if !missing.is_empty() {
-            let label = tobj.get("id").and_then(JsonValue::as_str).unwrap_or("?");
-            errors.push(format!(
-                "Task[{idx}] ({label}) missing fields: {}",
-                missing.join(", ")
-            ));
-            continue;
-        }
-
-        let tid = tobj.get("id").and_then(JsonValue::as_str).unwrap_or("");
-        if tid.trim().is_empty() {
-            errors.push(format!("Task[{idx}] has empty 'id'"));
-        } else if !seen_ids.insert(tid.to_string()) {
-            errors.push(format!("Duplicate task id: '{tid}'"));
-        }
-
-        match tobj.get("tier").and_then(JsonValue::as_i64) {
-            Some(1..=3) => {}
-            other => errors.push(format!("Task '{tid}' has invalid tier: {other:?}")),
-        }
-
-        let prompt = tobj.get("prompt").and_then(JsonValue::as_str).unwrap_or("");
-        if prompt.trim().is_empty() {
-            errors.push(format!("Task '{tid}' has empty prompt"));
-        }
-
-        for list_key in ["packs", "domains"] {
-            match tobj.get(list_key).and_then(JsonValue::as_array) {
-                Some(arr) if arr.iter().all(|v| v.as_str().is_some()) => {}
-                _ => errors.push(format!(
-                    "Task '{tid}' field '{list_key}' must be an array of strings"
-                )),
-            }
-        }
-
-        match tobj.get("metrics").and_then(JsonValue::as_array) {
-            Some(marr) if !marr.is_empty() => {
-                let mut unknown = Vec::new();
-                for m in marr {
-                    match m.as_str() {
-                        Some(ms) if valid_metrics_set.contains(ms) => {}
-                        Some(ms) => unknown.push(ms.to_string()),
-                        None => unknown.push("<non-string>".to_string()),
-                    }
-                }
-                if !unknown.is_empty() {
-                    errors.push(format!(
-                        "Task '{tid}' declares unknown metrics: {}",
-                        unknown.join(", ")
-                    ));
-                }
-            }
-            _ => errors.push(format!(
-                "Task '{tid}' field 'metrics' must be a non-empty array"
-            )),
-        }
-
-        match tobj.get("expectedSkills").and_then(JsonValue::as_array) {
-            Some(sarr) => {
-                for (j, sval) in sarr.iter().enumerate() {
-                    let Some(skill) = sval.as_str() else {
-                        errors.push(format!(
-                            "Task '{tid}' expectedSkills[{j}] must be a non-empty string"
-                        ));
-                        continue;
-                    };
-                    if skill.trim().is_empty()
-                        || skill != skill.trim()
-                        || !is_lowercase_hyphenated_id(skill)
-                    {
-                        errors.push(format!(
-                            "Task '{tid}' expectedSkills[{j}] '{skill}' must be lowercase hyphenated ([a-z][a-z0-9-]*)"
-                        ));
-                    } else if !known_skills.is_empty() && !known_skills.contains(skill) {
-                        errors.push(format!(
-                            "Task '{tid}' expectedSkills[{j}] '{skill}' is not a known catalog skill ID"
-                        ));
-                    }
-                }
-            }
-            None => errors.push(format!(
-                "Task '{tid}' expectedSkills must be an array of strings"
-            )),
-        }
-
-        if tobj.get("category").and_then(JsonValue::as_str) == Some("security-audit") {
-            let gt = tobj.get("verification").and_then(|v| v.get("groundTruth"));
-            let has_tp = gt
-                .and_then(|g| g.get("truePositives"))
-                .and_then(JsonValue::as_array)
-                .is_some_and(|a| !a.is_empty());
-            let has_fp = gt
-                .and_then(|g| g.get("falsePositiveTraps"))
-                .and_then(JsonValue::as_array)
-                .is_some_and(|a| !a.is_empty());
-            if !has_tp || !has_fp {
-                errors.push(format!(
-                    "Audit task '{tid}' must declare non-empty truePositives and falsePositiveTraps"
-                ));
-            }
-        }
+        validate_single_eval_task(
+            idx,
+            task_val,
+            &valid_metrics_set,
+            known_skills,
+            &mut seen_ids,
+            &mut errors,
+        );
     }
 
     errors
+}
+
+fn validate_single_eval_task(
+    idx: usize,
+    task_val: &JsonValue,
+    valid_metrics_set: &BTreeSet<&str>,
+    known_skills: &BTreeSet<String>,
+    seen_ids: &mut BTreeSet<String>,
+    errors: &mut Vec<String>,
+) {
+    let Some(tobj) = task_val.as_object() else {
+        errors.push(format!("Task[{idx}] is not an object"));
+        return;
+    };
+
+    let missing: Vec<&str> = REQUIRED_TASK_FIELDS
+        .iter()
+        .copied()
+        .filter(|k| !tobj.contains_key(*k))
+        .collect();
+    if !missing.is_empty() {
+        let label = tobj.get("id").and_then(JsonValue::as_str).unwrap_or("?");
+        errors.push(format!(
+            "Task[{idx}] ({label}) missing fields: {}",
+            missing.join(", ")
+        ));
+        return;
+    }
+
+    let tid = tobj.get("id").and_then(JsonValue::as_str).unwrap_or("");
+    if tid.trim().is_empty() {
+        errors.push(format!("Task[{idx}] has empty 'id'"));
+    } else if !seen_ids.insert(tid.to_string()) {
+        errors.push(format!("Duplicate task id: '{tid}'"));
+    }
+
+    if !matches!(tobj.get("tier").and_then(JsonValue::as_i64), Some(1..=3)) {
+        errors.push(format!(
+            "Task '{tid}' has invalid tier: {:?}",
+            tobj.get("tier").and_then(JsonValue::as_i64)
+        ));
+    }
+
+    if tobj
+        .get("prompt")
+        .and_then(JsonValue::as_str)
+        .is_none_or(|p| p.trim().is_empty())
+    {
+        errors.push(format!("Task '{tid}' has empty prompt"));
+    }
+
+    for list_key in ["packs", "domains"] {
+        if tobj
+            .get(list_key)
+            .and_then(JsonValue::as_array)
+            .is_none_or(|arr| !arr.iter().all(|v| v.as_str().is_some()))
+        {
+            errors.push(format!(
+                "Task '{tid}' field '{list_key}' must be an array of strings"
+            ));
+        }
+    }
+
+    validate_task_metrics_and_skills(tid, tobj, valid_metrics_set, known_skills, errors);
+    validate_task_audit_ground_truth(tid, tobj, errors);
+}
+
+fn validate_task_metrics_and_skills(
+    tid: &str,
+    tobj: &BTreeMap<String, JsonValue>,
+    valid_metrics_set: &BTreeSet<&str>,
+    known_skills: &BTreeSet<String>,
+    errors: &mut Vec<String>,
+) {
+    match tobj.get("metrics").and_then(JsonValue::as_array) {
+        Some(marr) if !marr.is_empty() => {
+            let unknown: Vec<String> = marr
+                .iter()
+                .filter_map(|m| match m.as_str() {
+                    Some(ms) if valid_metrics_set.contains(ms) => None,
+                    Some(ms) => Some(ms.to_string()),
+                    None => Some("<non-string>".to_string()),
+                })
+                .collect();
+            if !unknown.is_empty() {
+                errors.push(format!(
+                    "Task '{tid}' declares unknown metrics: {}",
+                    unknown.join(", ")
+                ));
+            }
+        }
+        _ => errors.push(format!(
+            "Task '{tid}' field 'metrics' must be a non-empty array"
+        )),
+    }
+
+    let Some(sarr) = tobj.get("expectedSkills").and_then(JsonValue::as_array) else {
+        errors.push(format!(
+            "Task '{tid}' expectedSkills must be an array of strings"
+        ));
+        return;
+    };
+    for (j, sval) in sarr.iter().enumerate() {
+        let Some(skill) = sval.as_str() else {
+            errors.push(format!(
+                "Task '{tid}' expectedSkills[{j}] must be a non-empty string"
+            ));
+            continue;
+        };
+        if skill.trim().is_empty() || skill != skill.trim() || !is_lowercase_hyphenated_id(skill) {
+            errors.push(format!(
+                "Task '{tid}' expectedSkills[{j}] '{skill}' must be lowercase hyphenated ([a-z][a-z0-9-]*)"
+            ));
+        } else if !known_skills.is_empty() && !known_skills.contains(skill) {
+            errors.push(format!(
+                "Task '{tid}' expectedSkills[{j}] '{skill}' is not a known catalog skill ID"
+            ));
+        }
+    }
+}
+
+fn validate_task_audit_ground_truth(
+    tid: &str,
+    tobj: &BTreeMap<String, JsonValue>,
+    errors: &mut Vec<String>,
+) {
+    if tobj.get("category").and_then(JsonValue::as_str) != Some("security-audit") {
+        return;
+    }
+    let gt = tobj.get("verification").and_then(|v| v.get("groundTruth"));
+    let has_tp = gt
+        .and_then(|g| g.get("truePositives"))
+        .and_then(JsonValue::as_array)
+        .is_some_and(|a| !a.is_empty());
+    let has_fp = gt
+        .and_then(|g| g.get("falsePositiveTraps"))
+        .and_then(JsonValue::as_array)
+        .is_some_and(|a| !a.is_empty());
+    if !has_tp || !has_fp {
+        errors.push(format!(
+            "Audit task '{tid}' must declare non-empty truePositives and falsePositiveTraps"
+        ));
+    }
 }
 
 fn emit_validate_ok(suite: &JsonValue, format: EvalFormat) -> i32 {
@@ -534,95 +574,16 @@ fn run_check_fixtures(suite: &JsonValue, format: EvalFormat) -> i32 {
             .unwrap_or_default();
 
         for &arm in VALID_ARMS {
-            let temp = match ScopedTempDir::create(&format!("{tid}-{arm}")) {
-                Ok(t) => t,
-                Err(err) => {
-                    return emit_eval_error(
-                        &[format!(
-                            "Failed to create temp fixture for {tid}/{arm}: {err}"
-                        )],
-                        format,
-                    );
-                }
-            };
-            if let Err(err) = seed_task_workspace(temp.path(), tid) {
-                return emit_eval_error(
-                    &[format!("Failed to seed fixture {tid}/{arm}: {err}")],
-                    format,
-                );
-            }
-
-            match arm {
-                "bare" => {
-                    if temp.path().join("AGENTS.md").exists()
-                        || temp.path().join(".agents").exists()
-                    {
-                        return emit_eval_error(
-                            &[format!(
-                                "Bare fixture '{tid}' unexpectedly contains AGENTS.md or .agents"
-                            )],
-                            format,
-                        );
-                    }
-                }
-                "init-auto" => {
-                    let mono = render_synthetic_init_auto_agents(tid, task);
-                    if let Err(err) = atomic_write_lf(&temp.path().join("AGENTS.md"), &mono) {
-                        return emit_eval_error(
-                            &[format!(
-                                "Failed writing init-auto AGENTS.md for {tid}: {err}"
-                            )],
-                            format,
-                        );
-                    }
-                    let line_count = fs::read_to_string(temp.path().join("AGENTS.md"))
-                        .map(|s| s.lines().count())
-                        .unwrap_or(0);
-                    if line_count < 150 {
-                        return emit_eval_error(
-                            &[format!(
-                                "init-auto AGENTS.md for '{tid}' has {line_count} lines (expected >= 150)"
-                            )],
-                            format,
-                        );
-                    }
-                    if temp.path().join(".agents/INDEX.md").exists() {
-                        return emit_eval_error(
-                            &[format!(
-                                "init-auto fixture '{tid}' must not have .agents/INDEX.md"
-                            )],
-                            format,
-                        );
-                    }
-                }
-                "interlinked" => {
-                    let apply_opts = ApplyOptions {
-                        packs: Some(task_packs.clone()),
-                        domains: task_domains.clone(),
-                        preset: None,
-                        force: true,
-                        stealth: false,
-                        emit_agents: false,
-                        emit_commands: false,
-                    };
-                    if let Err(err) = run_apply(temp.path(), &apply_opts) {
-                        return emit_eval_error(
-                            &[format!("interlinked apply failed for '{tid}': {err}")],
-                            format,
-                        );
-                    }
-                    if let Err(msg) = verify_interlinked_arm(
-                        temp.path(),
-                        tid,
-                        &task_packs,
-                        &task_domains,
-                        &registry,
-                        &manifest,
-                    ) {
-                        return emit_eval_error(&[msg], format);
-                    }
-                }
-                _ => {}
+            if let Err(msg) = materialize_arm_fixture(
+                tid,
+                arm,
+                task,
+                &task_packs,
+                &task_domains,
+                &registry,
+                &manifest,
+            ) {
+                return emit_eval_error(&[msg], format);
             }
             fixtures_materialized += 1;
         }
@@ -652,6 +613,73 @@ fn run_check_fixtures(suite: &JsonValue, format: EvalFormat) -> i32 {
         );
     }
     0
+}
+
+fn materialize_arm_fixture(
+    tid: &str,
+    arm: &str,
+    task: &JsonValue,
+    task_packs: &[String],
+    task_domains: &[String],
+    registry: &Registry,
+    manifest: &JsonValue,
+) -> Result<(), String> {
+    let temp = ScopedTempDir::create(&format!("{tid}-{arm}"))
+        .map_err(|err| format!("Failed to create temp fixture for {tid}/{arm}: {err}"))?;
+    seed_task_workspace(temp.path(), tid)
+        .map_err(|err| format!("Failed to seed fixture {tid}/{arm}: {err}"))?;
+
+    match arm {
+        "bare" => {
+            if temp.path().join("AGENTS.md").exists() || temp.path().join(".agents").exists() {
+                return Err(format!(
+                    "Bare fixture '{tid}' unexpectedly contains AGENTS.md or .agents"
+                ));
+            }
+        }
+        "init-auto" => {
+            let mono = render_synthetic_init_auto_agents(tid, task);
+            atomic_write_lf(&temp.path().join("AGENTS.md"), &mono)
+                .map_err(|err| format!("Failed writing init-auto AGENTS.md for {tid}: {err}"))?;
+            let line_count = fs::read_to_string(temp.path().join("AGENTS.md"))
+                .map(|s| s.lines().count())
+                .unwrap_or(0);
+            if line_count < 150 {
+                return Err(format!(
+                    "init-auto AGENTS.md for '{tid}' has {line_count} lines (expected >= 150)"
+                ));
+            }
+            if temp.path().join(".agents/INDEX.md").exists() {
+                return Err(format!(
+                    "init-auto fixture '{tid}' must not have .agents/INDEX.md"
+                ));
+            }
+        }
+        "interlinked" => {
+            let apply_opts = ApplyOptions {
+                packs: Some(task_packs.to_vec()),
+                domains: task_domains.to_vec(),
+                preset: None,
+                shims: None,
+                force: true,
+                stealth: false,
+                emit_agents: Some(false),
+                emit_commands: Some(false),
+            };
+            run_apply(temp.path(), &apply_opts)
+                .map_err(|err| format!("interlinked apply failed for '{tid}': {err}"))?;
+            verify_interlinked_arm(
+                temp.path(),
+                tid,
+                task_packs,
+                task_domains,
+                registry,
+                manifest,
+            )?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn seed_task_workspace(root: &Path, task_id: &str) -> Result<(), CoreError> {

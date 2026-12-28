@@ -1,0 +1,23 @@
+# Zero-dependency Cargo supply-chain, license, and source policy for interlinked.
+# Run: cargo deny check (offline: cargo deny --offline check bans licenses sources)
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "MIT",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

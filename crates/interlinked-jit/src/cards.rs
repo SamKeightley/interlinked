@@ -1,4 +1,11 @@
-use crate::JitCard;
+/// A compact, high-signal behavioral guardrail injected on demand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JitCard {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub trigger: &'static str,
+    pub lines: &'static [&'static str],
+}
 
 /// Maximum number of JIT cards returned per tool event to avoid context spam.
 pub(crate) const MAX_CARDS_PER_EVENT: usize = 2;

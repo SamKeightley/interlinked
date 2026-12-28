@@ -35,6 +35,13 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
+fn normalize_lf(input: &str) -> String {
+    if !input.contains('\r') {
+        return input.to_string();
+    }
+    input.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let repo_root = manifest_dir
@@ -66,13 +73,36 @@ fn main() {
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
+    let staged_root = out_dir.join("lf_assets");
     let dest = out_dir.join("embedded_assets.rs");
 
     let mut code = String::from("pub static EMBEDDED_FILES: &[(&str, &str)] = &[\n");
     for (rel, abs) in &files {
         println!("cargo:rerun-if-changed={}", abs.display());
-        let abs_str = abs.to_string_lossy().replace('\\', "/");
-        code.push_str(&format!("    ({rel:?}, include_str!({abs_str:?})),\n"));
+        let raw = match fs::read_to_string(abs) {
+            Ok(text) => text,
+            Err(err) => {
+                eprintln!("failed to read asset {}: {err}", abs.display());
+                std::process::exit(1);
+            }
+        };
+        let normalized = normalize_lf(&raw);
+        let staged_path = staged_root.join(rel);
+        if let Some(parent) = staged_path.parent()
+            && let Err(err) = fs::create_dir_all(parent)
+        {
+            eprintln!("failed to create {}: {err}", parent.display());
+            std::process::exit(1);
+        }
+        if let Err(err) = fs::write(&staged_path, normalized.as_bytes()) {
+            eprintln!(
+                "failed to write staged asset {}: {err}",
+                staged_path.display()
+            );
+            std::process::exit(1);
+        }
+        let staged_str = staged_path.to_string_lossy().replace('\\', "/");
+        code.push_str(&format!("    ({rel:?}, include_str!({staged_str:?})),\n"));
     }
     code.push_str("];\n");
 

@@ -18,10 +18,6 @@ use interlinked_core::config::SandboxMode;
 const PR_SET_NO_NEW_PRIVS: c_int = 38;
 const CLONE_NEWUSER: c_int = 0x1000_0000;
 const CLONE_NEWNET: c_int = 0x4000_0000;
-#[cfg(target_arch = "x86_64")]
-const SYS_UNSHARE: c_long = 272;
-#[cfg(not(target_arch = "x86_64"))]
-const SYS_UNSHARE: c_long = 97;
 
 // Unified Linux asm-generic Landlock syscall numbers (Linux >= 5.13).
 const SYS_LANDLOCK_CREATE_RULESET: c_long = 444;
@@ -68,6 +64,8 @@ const LANDLOCK_WRITE_V1: u64 = LANDLOCK_ACCESS_FS_WRITE_FILE
     | LANDLOCK_ACCESS_FS_MAKE_SYM;
 
 const O_RDONLY: c_int = 0;
+const O_CLOEXEC: c_int = 0o200_0000;
+const O_PATH: c_int = 0o1000_0000;
 
 #[repr(C)]
 struct LandlockRulesetAttrV1 {
@@ -86,10 +84,11 @@ struct LandlockPathBeneathAttr {
     parent_fd: c_int,
 }
 
-// SAFETY: These declarations match Linux libc / kernel variadic C ABI (`sys/prctl.h`, `unistd.h`, `fcntl.h`).
+// SAFETY: These declarations match Linux libc / kernel C ABI (`sys/prctl.h`, `sched.h`, `unistd.h`, `fcntl.h`).
 #[allow(unsafe_code)]
 unsafe extern "C" {
     fn prctl(option: c_int, ...) -> c_int;
+    fn unshare(flags: c_int) -> c_int;
     fn syscall(num: c_long, ...) -> c_long;
     fn open(pathname: *const c_char, flags: c_int, ...) -> c_int;
     fn close(fd: c_int) -> c_int;
@@ -102,12 +101,13 @@ unsafe extern "C" {
 pub(crate) fn landlock_abi_version() -> Option<i32> {
     // SAFETY: Calling `landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION)`
     // is the documented read-only ABI version probe in `landlock_create_ruleset(2)`.
+    // Variadic arguments are widened to pointer / `c_ulong` to match LP64 `syscall(2)`.
     let abi = unsafe {
         syscall(
             SYS_LANDLOCK_CREATE_RULESET,
             ptr::null::<c_void>(),
-            0usize,
-            LANDLOCK_CREATE_RULESET_VERSION,
+            0 as c_ulong,
+            c_ulong::from(LANDLOCK_CREATE_RULESET_VERSION),
         )
     };
     if abi >= 1 {
@@ -128,12 +128,17 @@ fn handled_fs_access_for_abi(abi: i32) -> u64 {
     mask
 }
 
-/// Async-signal-safe helper that opens `path_cstr` read-only and adds a
-/// `LANDLOCK_RULE_PATH_BENEATH` rule to `ruleset_fd`.
+/// Async-signal-safe helper that opens `path_cstr` with `O_PATH | O_CLOEXEC`
+/// (falling back to `O_RDONLY | O_CLOEXEC`) and adds a `LANDLOCK_RULE_PATH_BENEATH`
+/// rule to `ruleset_fd`.
 #[allow(unsafe_code)]
 fn add_landlock_path_rule(ruleset_fd: c_int, path_cstr: &CString, allowed_access: u64) {
     // SAFETY: `path_cstr` is a valid NUL-terminated C string pre-allocated before `fork()`.
-    let fd = unsafe { open(path_cstr.as_ptr(), O_RDONLY) };
+    let mut fd = unsafe { open(path_cstr.as_ptr(), O_PATH | O_CLOEXEC) };
+    if fd < 0 {
+        // SAFETY: Same valid `path_cstr`; fallback for filesystems/kernels rejecting `O_PATH`.
+        fd = unsafe { open(path_cstr.as_ptr(), O_RDONLY | O_CLOEXEC) };
+    }
     if fd < 0 {
         return;
     }
@@ -141,15 +146,16 @@ fn add_landlock_path_rule(ruleset_fd: c_int, path_cstr: &CString, allowed_access
         allowed_access,
         parent_fd: fd,
     };
-    // SAFETY: `ruleset_fd` is a valid Landlock ruleset fd, `rule` is a valid
-    // packed `landlock_path_beneath_attr` struct, and `fd` is closed immediately after.
+    // SAFETY: `ruleset_fd` is a valid Landlock ruleset fd, `rule` is a valid packed
+    // `landlock_path_beneath_attr` struct, all variadic `syscall(2)` arguments are
+    // `c_long`/`c_ulong`/pointer-sized, and `fd` is closed immediately after.
     unsafe {
         let _ = syscall(
             SYS_LANDLOCK_ADD_RULE,
-            ruleset_fd,
-            LANDLOCK_RULE_PATH_BENEATH,
+            c_long::from(ruleset_fd),
+            c_ulong::from(LANDLOCK_RULE_PATH_BENEATH),
             (&raw const rule).cast::<c_void>(),
-            0u32,
+            0 as c_ulong,
         );
         let _ = close(fd);
     }
@@ -172,26 +178,28 @@ fn apply_landlock_in_child(
             handled_access_fs: handled,
             handled_access_net: LANDLOCK_NET_DENY_ALL_TCP,
         };
-        // SAFETY: `attr` matches kernel ABI v4+ `struct landlock_ruleset_attr` (16 bytes).
+        // SAFETY: `attr` matches kernel ABI v4+ `struct landlock_ruleset_attr` (16 bytes)
+        // and all variadic `syscall(2)` arguments are pointer/`c_ulong` sized.
         unsafe {
             syscall(
                 SYS_LANDLOCK_CREATE_RULESET,
                 (&raw const attr).cast::<c_void>(),
-                size_of::<LandlockRulesetAttrV4>(),
-                0u32,
+                size_of::<LandlockRulesetAttrV4>() as c_ulong,
+                0 as c_ulong,
             )
         }
     } else {
         let attr = LandlockRulesetAttrV1 {
             handled_access_fs: handled,
         };
-        // SAFETY: `attr` matches kernel ABI v1..v3 `struct landlock_ruleset_attr` (8 bytes).
+        // SAFETY: `attr` matches kernel ABI v1..v3 `struct landlock_ruleset_attr` (8 bytes)
+        // and all variadic `syscall(2)` arguments are pointer/`c_ulong` sized.
         unsafe {
             syscall(
                 SYS_LANDLOCK_CREATE_RULESET,
                 (&raw const attr).cast::<c_void>(),
-                size_of::<LandlockRulesetAttrV1>(),
-                0u32,
+                size_of::<LandlockRulesetAttrV1>() as c_ulong,
+                0 as c_ulong,
             )
         }
     };
@@ -213,8 +221,15 @@ fn apply_landlock_in_child(
     );
 
     // SAFETY: `PR_SET_NO_NEW_PRIVS` has already been enabled before this call,
-    // and `ruleset_fd` is a valid Landlock ruleset file descriptor closed right after.
-    let restrict_rc = unsafe { syscall(SYS_LANDLOCK_RESTRICT_SELF, ruleset_fd, 0u32) };
+    // `ruleset_fd` is a valid Landlock ruleset file descriptor closed right after,
+    // and all variadic `syscall(2)` arguments are `c_long`/`c_ulong` sized.
+    let restrict_rc = unsafe {
+        syscall(
+            SYS_LANDLOCK_RESTRICT_SELF,
+            c_long::from(ruleset_fd),
+            0 as c_ulong,
+        )
+    };
     // SAFETY: `ruleset_fd` is exclusively owned here and closed exactly once.
     unsafe {
         let _ = close(ruleset_fd);
@@ -274,12 +289,13 @@ pub(crate) fn configure_command(
                         return Err(io::Error::last_os_error());
                     }
                     if deny_net_via_netns {
-                        // SAFETY: Enclosing `pre_exec` block is already `unsafe`; `unshare` is
-                        // async-signal-safe and takes only a flag bitmask. Try privileged
-                        // `CLONE_NEWNET` first, then unprivileged `CLONE_NEWUSER | CLONE_NEWNET`.
-                        let mut net_rc = syscall(SYS_UNSHARE, CLONE_NEWNET);
+                        // SAFETY: Enclosing `pre_exec` block is already `unsafe`; `unshare(2)`
+                        // is an async-signal-safe libc wrapper across all Linux architectures.
+                        // Try privileged `CLONE_NEWNET` first, then unprivileged
+                        // `CLONE_NEWUSER | CLONE_NEWNET`.
+                        let mut net_rc = unshare(CLONE_NEWNET);
                         if net_rc != 0 {
-                            net_rc = syscall(SYS_UNSHARE, CLONE_NEWUSER | CLONE_NEWNET);
+                            net_rc = unshare(CLONE_NEWUSER | CLONE_NEWNET);
                         }
                         if net_rc != 0 {
                             return Err(io::Error::last_os_error());

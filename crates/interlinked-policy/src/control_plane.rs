@@ -7,13 +7,25 @@ use crate::shell::{
     normalize_exe_name, split_shell_segments, strip_command_wrappers, tokenize_segment,
 };
 
-const PROTECTED_DIR_PREFIXES: &[&str] = &[".git/hooks"];
+const PROTECTED_DIR_PREFIXES: &[&str] = &[
+    ".git/hooks",
+    ".github/hooks",
+    ".github/workflows",
+    ".opencode/plugins",
+];
 
 const PROTECTED_EXACT_REL_PATHS: &[&str] = &[
     ".git/config",
     ".agents/interlinked.toml",
     ".agents/autonomy.json",
     ".agents/hooks.json",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".cursor/hooks.json",
+    ".gemini/settings.json",
+    ".codex/hooks.json",
+    ".windsurf/hooks.json",
+    ".mcp.json",
 ];
 
 const PROTECTED_FILENAMES: &[&str] = &[
@@ -72,22 +84,41 @@ pub(crate) fn match_control_plane_path(raw: &str) -> Option<String> {
 }
 
 fn normalize_path_slashes(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_slash = false;
-    for ch in raw.chars() {
-        let mapped = if ch == '\\' { '/' } else { ch };
-        if mapped == '/' {
-            if !prev_slash {
-                out.push('/');
-            }
-            prev_slash = true;
-        } else {
-            out.push(mapped);
-            prev_slash = false;
+    let slash_norm = raw.replace('\\', "/");
+    let has_leading_slash = slash_norm.starts_with('/');
+    let mut stack: Vec<&str> = Vec::new();
+
+    for part in slash_norm.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
         }
+        if part == ".." {
+            if can_pop_component(&stack) {
+                stack.pop();
+            } else if !has_leading_slash {
+                stack.push("..");
+            }
+            continue;
+        }
+        stack.push(part);
     }
-    let trimmed = out.trim_end_matches('/');
-    trimmed.strip_prefix("./").unwrap_or(trimmed).to_string()
+
+    if has_leading_slash {
+        format!("/{}", stack.join("/"))
+    } else {
+        stack.join("/")
+    }
+}
+
+fn can_pop_component(stack: &[&str]) -> bool {
+    stack
+        .last()
+        .is_some_and(|&last| last != ".." && !is_drive_or_home_root(last))
+}
+
+fn is_drive_or_home_root(segment: &str) -> bool {
+    let bytes = segment.as_bytes();
+    segment == "~" || (bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
 /// Detects shell redirects or mutating commands targeting protected control-plane paths.
@@ -111,10 +142,11 @@ pub fn detect_control_plane_mutation(cmd: &str) -> Option<String> {
     None
 }
 
-/// Scans `input` for unquoted shell output redirects (`>`, `>>`, `>|`, `&>`, `3>`, `1>>`, etc.)
-/// and returns a hit if any redirect target matches a control-plane path.
-fn detect_unquoted_redirect_target(input: &str) -> Option<String> {
+/// Collects all unquoted file-output redirection targets (`>`, `>>`, `>|`, `&>`, `&>>`, `>&file`, `3>`, etc.),
+/// excluding fd duplications/closes (`2>&1`, `1>&2`, `>&-`) and process substitutions `>(...)`.
+pub(crate) fn collect_unquoted_output_redirects(input: &str) -> Vec<String> {
     let chars: Vec<char> = input.chars().collect();
+    let mut targets = Vec::new();
     let mut in_sq = false;
     let mut in_dq = false;
     let mut i = 0;
@@ -136,22 +168,9 @@ fn detect_unquoted_redirect_target(input: &str) -> Option<String> {
             continue;
         }
         if !in_sq && !in_dq && ch == '>' {
-            // Skip fd duplication like `>&1`, `2>&1`, `>&-`
-            if chars.get(i + 1).copied() == Some('&')
-                && let Some(after_amp) = chars.get(i + 2).copied()
-                && (after_amp.is_ascii_digit() || after_amp == '-')
-            {
-                i += 3;
-                continue;
-            }
-            // Advance past `>`, `>>`, `>|`
-            let mut target_start = i + 1;
-            if matches!(chars.get(target_start).copied(), Some('>' | '|')) {
-                target_start += 1;
-            }
-            let (target, next_i) = read_redirect_target(&chars, target_start);
-            if let Some(hit) = match_control_plane_path(&target) {
-                return Some(hit);
+            let (maybe_target, next_i) = parse_output_redirect_at(&chars, i);
+            if let Some(target) = maybe_target {
+                targets.push(target);
             }
             i = next_i;
             continue;
@@ -159,7 +178,45 @@ fn detect_unquoted_redirect_target(input: &str) -> Option<String> {
         i += 1;
     }
 
-    None
+    targets
+}
+
+fn parse_output_redirect_at(chars: &[char], i: usize) -> (Option<String>, usize) {
+    // Process substitution `>(...)` is inspected as a subshell command, not a file path.
+    if chars.get(i + 1).copied() == Some('(') {
+        return (None, i + 1);
+    }
+    // Distinguish fd duplication/close (`2>&1`, `1>&2`, `>&-`) from bash `>& file`.
+    if chars.get(i + 1).copied() == Some('&') {
+        let (target, next_i) = read_redirect_target(chars, i + 2);
+        if target.is_empty() || is_fd_dup_target(&target) {
+            return (None, next_i);
+        }
+        return (Some(target), next_i);
+    }
+
+    let mut target_start = i + 1;
+    if matches!(chars.get(target_start).copied(), Some('>' | '|')) {
+        target_start += 1;
+    }
+    let (target, next_i) = read_redirect_target(chars, target_start);
+    if target.is_empty() {
+        (None, next_i)
+    } else {
+        (Some(target), next_i)
+    }
+}
+
+fn is_fd_dup_target(target: &str) -> bool {
+    target == "-" || (!target.is_empty() && target.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Scans `input` for unquoted shell output redirects and returns a hit if any redirect target
+/// matches a protected control-plane path.
+fn detect_unquoted_redirect_target(input: &str) -> Option<String> {
+    collect_unquoted_output_redirects(input)
+        .into_iter()
+        .find_map(|target| match_control_plane_path(&target))
 }
 
 fn read_redirect_target(chars: &[char], mut i: usize) -> (String, usize) {
@@ -218,10 +275,20 @@ fn detect_mutating_segment(segment: &str) -> Option<String> {
         "python" => find_python_write_hit(rest),
         "sh" | "bash" | "zsh" | "dash" | "pwsh" | "powershell" => find_nested_shell_hit(rest),
         "find" => {
-            if rest
-                .iter()
-                .any(|t| matches!(t.as_str(), "-delete" | "-exec" | "-execdir"))
-            {
+            if rest.iter().any(|t| {
+                matches!(
+                    t.as_str(),
+                    "-delete"
+                        | "-exec"
+                        | "-execdir"
+                        | "-ok"
+                        | "-okdir"
+                        | "-fprint"
+                        | "-fprint0"
+                        | "-fprintf"
+                        | "-fls"
+                )
+            }) {
                 find_protected_arg(rest)
             } else {
                 None

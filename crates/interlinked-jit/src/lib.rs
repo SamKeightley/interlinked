@@ -9,56 +9,15 @@
 mod cards;
 mod matcher;
 
-use cards::{ALL_CARDS, MAX_CARDS_PER_EVENT};
-use matcher::{EvalContext, matches_card};
+use cards::ALL_CARDS;
+pub use cards::JitCard;
+pub use matcher::{JitInput, match_cards};
 use std::fmt::Write as _;
-
-/// A compact, high-signal behavioral guardrail injected on demand.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JitCard {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub trigger: &'static str,
-    pub lines: &'static [&'static str],
-}
-
-/// Inputs extracted from a tool invocation or failure event for JIT matching.
-#[derive(Debug, Clone, Default)]
-pub struct JitInput<'a> {
-    pub file_path: Option<&'a str>,
-    pub content_or_diff: Option<&'a str>,
-    pub command: Option<&'a str>,
-    pub stderr: Option<&'a str>,
-    pub consecutive_failures: u32,
-}
 
 /// Returns all registered JIT micro-cards in deterministic priority order.
 #[must_use]
 pub fn list_all_cards() -> &'static [JitCard] {
     &ALL_CARDS
-}
-
-/// Evaluates all JIT triggers in deterministic priority order and returns at
-/// most 2 matching cards per tool event.
-#[must_use]
-pub fn match_cards(
-    input: &JitInput<'_>,
-    active_packs: &[String],
-    active_domains: &[String],
-) -> Vec<JitCard> {
-    let ctx = EvalContext::new(input, active_packs, active_domains);
-    let mut matched = Vec::with_capacity(MAX_CARDS_PER_EVENT);
-
-    for card in &ALL_CARDS {
-        if matches_card(card.id, &ctx) {
-            matched.push(card.clone());
-            if matched.len() >= MAX_CARDS_PER_EVENT {
-                break;
-            }
-        }
-    }
-
-    matched
 }
 
 /// Formats matched JIT cards into a compact `[interlinked:jit]` micro-block.

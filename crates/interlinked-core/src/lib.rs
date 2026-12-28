@@ -1,15 +1,23 @@
-//! Core zero-dependency primitives for `interlinked` v20.
+//! Core zero-dependency primitives for `interlinked`.
 //!
 //! Provides strict depth-bounded JSON, fail-closed `.agents/interlinked.toml`
 //! configuration, compiled-in + global live-synced pack registry,
-//! `.agents/.receipt.json` telemetry, and confined filesystem utilities.
+//! `.agents/.receipt.json` telemetry, linear-time glob/regex matching,
+//! Markdown/frontmatter parsing, secret scanning, Rust lexical scrubbing,
+//! and confined filesystem utilities.
+
+#![forbid(unsafe_code)]
 
 pub mod config;
 pub mod covering_array;
 pub mod json;
+pub mod markdown;
+pub mod pattern;
 pub mod receipt;
 pub mod registry;
+pub mod secrets;
 pub mod sha256;
+pub mod source_scan;
 pub mod util;
 
 use std::fmt;

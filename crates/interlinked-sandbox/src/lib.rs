@@ -26,6 +26,11 @@ use std::time::{Duration, Instant};
 use interlinked_core::CoreError;
 use interlinked_core::config::SandboxMode;
 
+/// Maximum bytes retained in memory per stdio stream (`16 MiB`); excess output is
+/// drained and discarded until EOF to prevent both OOM and OS pipe deadlocks.
+const MAX_PIPE_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
+const PIPE_READ_CHUNK_BYTES: usize = 8192;
+
 /// Parameters for executing a command inside the OS sandbox.
 #[derive(Debug, Clone)]
 pub struct ExecRequest {
@@ -83,7 +88,7 @@ pub fn platform_capabilities() -> SandboxCapabilities {
                 "env-scrub-only"
             },
             kernel_fs_isolation: available,
-            process_tree_kill: false,
+            process_tree_kill: true,
             secret_env_scrub: true,
         }
     }
@@ -99,7 +104,7 @@ pub fn platform_capabilities() -> SandboxCapabilities {
                 "linux-no-new-privs"
             },
             kernel_fs_isolation: has_landlock,
-            process_tree_kill: false,
+            process_tree_kill: true,
             secret_env_scrub: true,
         }
     }
@@ -110,7 +115,7 @@ pub fn platform_capabilities() -> SandboxCapabilities {
             os: std::env::consts::OS,
             backend: "env-scrub-only",
             kernel_fs_isolation: false,
-            process_tree_kill: false,
+            process_tree_kill: cfg!(unix),
             secret_env_scrub: true,
         }
     }
@@ -156,8 +161,14 @@ pub fn run_sandboxed(req: &ExecRequest) -> Result<ExecResult, CoreError> {
 
     let scrubbed_env_count = env_scrub::apply_env_scrub(&mut cmd, req.scrub_secrets);
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
     #[cfg(windows)]
-    let job_guard = if req.sandbox != SandboxMode::Off {
+    let job_guard = if req.sandbox != SandboxMode::Off || req.timeout_secs > 0 {
         Some(windows::JobHandle::create_kill_on_close()?)
     } else {
         None
@@ -200,6 +211,9 @@ pub fn run_sandboxed(req: &ExecRequest) -> Result<ExecResult, CoreError> {
                 job.terminate(124);
                 drop(job);
             }
+
+            #[cfg(unix)]
+            unix::kill_process_group(child.id());
 
             let _ = child.kill();
             let _ = child.wait();
@@ -313,12 +327,30 @@ fn wait_with_timeout(
 fn spawn_pipe_reader<R: Read + Send + 'static>(
     pipe: Option<R>,
 ) -> Option<thread::JoinHandle<Vec<u8>>> {
-    let mut reader = pipe?;
+    let reader = pipe?;
     Some(thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = reader.read_to_end(&mut buf);
-        buf
+        read_pipe_bounded(reader, MAX_PIPE_CAPTURE_BYTES)
     }))
+}
+
+fn read_pipe_bounded<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
+    let mut retained = Vec::new();
+    let mut chunk = [0u8; PIPE_READ_CHUNK_BYTES];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let remaining = max_bytes.saturating_sub(retained.len());
+                if remaining > 0 {
+                    let keep = remaining.min(n);
+                    retained.extend_from_slice(&chunk[..keep]);
+                }
+            }
+            Err(ref e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    retained
 }
 
 fn join_pipe_reader(handle: Option<thread::JoinHandle<Vec<u8>>>) -> Vec<u8> {
@@ -600,5 +632,86 @@ mod tests {
             assert_eq!(caps.backend, "windows-job-object");
             assert!(caps.process_tree_kill);
         }
+    }
+
+    #[test]
+    fn bounded_pipe_reader_caps_at_16_mib_and_drains_until_eof() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingReader {
+            total: usize,
+            emitted: usize,
+            observed: Arc<AtomicUsize>,
+        }
+
+        impl Read for CountingReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let rem = self.total.saturating_sub(self.emitted);
+                if rem == 0 {
+                    return Ok(0);
+                }
+                let n = rem.min(buf.len());
+                buf[..n].fill(b'Z');
+                self.emitted += n;
+                self.observed.store(self.emitted, Ordering::SeqCst);
+                Ok(n)
+            }
+        }
+
+        let total_stream = MAX_PIPE_CAPTURE_BYTES + 2 * 1024 * 1024;
+        let drained = Arc::new(AtomicUsize::new(0));
+        let reader = CountingReader {
+            total: total_stream,
+            emitted: 0,
+            observed: Arc::clone(&drained),
+        };
+
+        let handle = spawn_pipe_reader(Some(reader));
+        let captured = join_pipe_reader(handle);
+        assert_eq!(captured.len(), MAX_PIPE_CAPTURE_BYTES);
+        assert_eq!(
+            drained.load(Ordering::SeqCst),
+            total_stream,
+            "reader must drain excess bytes past 16 MiB cap until EOF"
+        );
+    }
+
+    #[test]
+    fn timeout_under_sandbox_off_kills_grandchild_holding_pipes() {
+        let cwd = std::env::current_dir().unwrap();
+        #[cfg(windows)]
+        let (program, args) = (
+            "powershell.exe".to_string(),
+            vec![
+                "-NoProfile".to_string(),
+                "-NonInteractive".to_string(),
+                "-Command".to_string(),
+                "Start-Process -NoNewWindow -FilePath powershell.exe -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 30'; Start-Sleep -Seconds 30".to_string(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let (program, args) = shell_command("sleep 30 & sleep 30");
+
+        let req = ExecRequest {
+            program,
+            args,
+            cwd,
+            sandbox: SandboxMode::Off,
+            timeout_secs: 1,
+            scrub_secrets: false,
+        };
+
+        let started = Instant::now();
+        let res = run_sandboxed(&req).unwrap();
+        let wall = started.elapsed();
+
+        assert!(res.timed_out);
+        assert_eq!(res.exit_code, 124);
+        assert_eq!(res.enforcement, "none");
+        assert!(
+            wall < Duration::from_secs(6),
+            "grandchild holding inherited pipes hung timeout cleanup: {wall:?}"
+        );
     }
 }

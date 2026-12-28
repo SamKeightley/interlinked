@@ -1,33 +1,56 @@
-//! Repository bootstrap (`interlinked init`): hub + catalog contract, native policy TOML.
+//! Repository bootstrap (`interlinked init`): hub + pack-tree contract, personal defaults, and policy TOML.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use interlinked_core::CoreError;
-use interlinked_core::config::{AutonomyLevel, RepoConfig, SandboxMode};
-use interlinked_core::json::JsonValue;
+use interlinked_core::VERSION;
+use interlinked_core::config::{AutonomyLevel, LOCK_REL_PATH, RepoConfig, SandboxMode};
+use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::registry::Registry;
-use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
+use interlinked_core::sha256::sha256_hex;
+use interlinked_core::util::{
+    atomic_write_lf, canonicalize_confined, home_dir, normalize_lf, resolve_git_common_dir,
+};
 use interlinked_gates::{GateWriteStatus, GeneratedGate, compile_gates};
+
+const DEFAULT_SHIMS: &[&str] = &["claude", "cursor", "copilot"];
+const DEFAULT_POSTURE: &str = "standard";
+const TBD_CMD: &str = "TBD — populate after first module/test is added";
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct UserDefaults {
+    pub(crate) shims: Option<Vec<String>>,
+    pub(crate) default_domains: Option<Vec<String>>,
+    pub(crate) emit_agents: Option<bool>,
+    pub(crate) emit_commands: Option<bool>,
+    pub(crate) posture: Option<String>,
+    pub(crate) multi_agent_default: Option<bool>,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct InitOptions {
     pub(crate) packs: Option<Vec<String>>,
     pub(crate) domains: Vec<String>,
+    pub(crate) shims: Option<Vec<String>>,
     pub(crate) level: Option<AutonomyLevel>,
     pub(crate) sandbox: Option<SandboxMode>,
     pub(crate) compile_gates: bool,
     pub(crate) force: bool,
     pub(crate) stealth: bool,
-    pub(crate) emit_agents: bool,
-    pub(crate) emit_commands: bool,
+    pub(crate) emit_agents: Option<bool>,
+    pub(crate) emit_commands: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct InitReport {
     pub(crate) config: RepoConfig,
     pub(crate) detected_packs: Vec<String>,
+    pub(crate) shims: Vec<String>,
+    pub(crate) posture: String,
+    pub(crate) multi_agent_default: bool,
     pub(crate) agents_status: &'static str,
     pub(crate) gates: Vec<GeneratedGate>,
     pub(crate) stealth: bool,
@@ -43,37 +66,17 @@ impl InitReport {
             "version".to_string(),
             JsonValue::Str(self.config.version.clone()),
         );
-        root.insert(
-            "packs".to_string(),
-            JsonValue::Array(
-                self.config
-                    .packs
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::Str)
-                    .collect(),
-            ),
-        );
+        root.insert("packs".to_string(), json_str_array(&self.config.packs));
         root.insert(
             "detectedPacks".to_string(),
-            JsonValue::Array(
-                self.detected_packs
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::Str)
-                    .collect(),
-            ),
+            json_str_array(&self.detected_packs),
         );
+        root.insert("domains".to_string(), json_str_array(&self.config.domains));
+        root.insert("shims".to_string(), json_str_array(&self.shims));
+        root.insert("posture".to_string(), JsonValue::Str(self.posture.clone()));
         root.insert(
-            "domains".to_string(),
-            JsonValue::Array(
-                self.config
-                    .domains
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::Str)
-                    .collect(),
-            ),
+            "multiAgentDefault".to_string(),
+            JsonValue::Bool(self.multi_agent_default),
         );
         root.insert(
             "level".to_string(),
@@ -119,6 +122,10 @@ impl InitReport {
     }
 }
 
+pub(crate) fn json_str_array(values: &[String]) -> JsonValue {
+    JsonValue::Array(values.iter().cloned().map(JsonValue::Str).collect())
+}
+
 pub(crate) fn gate_status_label(status: GateWriteStatus) -> &'static str {
     match status {
         GateWriteStatus::Created => "created",
@@ -137,25 +144,245 @@ pub(crate) fn detect_packs(repo_root: &Path) -> Vec<String> {
     }
 }
 
+pub(crate) fn resolve_project_name(repo_root: &Path) -> String {
+    repo_root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            repo_root
+                .canonicalize()
+                .ok()
+                .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+                .as_deref()
+                .map(|_| "")
+                .filter(|s| !s.is_empty())
+        })
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            repo_root
+                .canonicalize()
+                .ok()
+                .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "project".to_string())
+        })
+}
+
+fn user_defaults_path() -> Option<PathBuf> {
+    if let Ok(override_path) = env::var("INTERLINKED_DEFAULTS") {
+        let trimmed = override_path.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    home_dir().map(|h| h.join(".interlinked.json"))
+}
+
+pub(crate) fn load_user_defaults(manifest: &JsonValue) -> Result<UserDefaults, CoreError> {
+    let Some(path) = user_defaults_path() else {
+        return Ok(UserDefaults::default());
+    };
+    if !path.exists() {
+        return Ok(UserDefaults::default());
+    }
+    let bytes = fs::read(&path)?;
+    let raw = String::from_utf8(bytes).map_err(|_| {
+        CoreError::MalformedConfig(format!(
+            "user defaults file {} is not valid UTF-8 (fail-closed)",
+            path.display()
+        ))
+    })?;
+    let parsed = parse_json(&raw).map_err(|e| {
+        CoreError::MalformedConfig(format!(
+            "malformed JSON in user defaults {} (fail-closed): {e}",
+            path.display()
+        ))
+    })?;
+    let obj = parsed.as_object().ok_or_else(|| {
+        CoreError::MalformedConfig(format!(
+            "user defaults {} root must be a JSON object",
+            path.display()
+        ))
+    })?;
+
+    let mut out = UserDefaults::default();
+    if let Some(shims_val) = obj.get("shims") {
+        let raw_list = parse_json_str_list(shims_val, "shims")?;
+        out.shims = Some(validate_shim_selection(&raw_list, manifest)?);
+    }
+    if let Some(dom_val) = obj.get("defaultDomains") {
+        let raw_doms = parse_json_str_list(dom_val, "defaultDomains")?;
+        validate_domain_ids(&raw_doms, manifest)?;
+        out.default_domains = Some(raw_doms);
+    }
+    if let Some(ea) = obj.get("emitAgents") {
+        out.emit_agents = Some(parse_json_bool(ea, "emitAgents")?);
+    }
+    if let Some(ec) = obj.get("emitCommands") {
+        out.emit_commands = Some(parse_json_bool(ec, "emitCommands")?);
+    }
+    if let Some(pos) = obj.get("posture") {
+        let s = pos
+            .as_str()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| {
+                CoreError::MalformedConfig(
+                    "user defaults 'posture' must be a non-empty string".to_string(),
+                )
+            })?;
+        out.posture = Some(s.trim().to_string());
+    }
+    if let Some(ma) = obj.get("multiAgentDefault") {
+        out.multi_agent_default = Some(parse_json_bool(ma, "multiAgentDefault")?);
+    }
+    Ok(out)
+}
+
+fn parse_json_str_list(val: &JsonValue, field: &str) -> Result<Vec<String>, CoreError> {
+    let arr = val.as_array().ok_or_else(|| {
+        CoreError::MalformedConfig(format!("user defaults '{field}' must be an array"))
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item.as_str().ok_or_else(|| {
+            CoreError::MalformedConfig(format!("user defaults '{field}' items must be strings"))
+        })?;
+        let trimmed = s.trim();
+        if !trimmed.is_empty() && !out.iter().any(|x| x == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    Ok(out)
+}
+
+fn parse_json_bool(val: &JsonValue, field: &str) -> Result<bool, CoreError> {
+    val.as_bool().ok_or_else(|| {
+        CoreError::MalformedConfig(format!("user defaults '{field}' must be a boolean"))
+    })
+}
+
+pub(crate) fn parse_shims_flag(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+        return Vec::new();
+    }
+    trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+        .collect()
+}
+
+fn validate_shim_selection(
+    requested: &[String],
+    manifest: &JsonValue,
+) -> Result<Vec<String>, CoreError> {
+    if requested.len() == 1 && requested[0].eq_ignore_ascii_case("none") {
+        return Ok(Vec::new());
+    }
+    let valid_ids: Vec<String> = manifest
+        .get("shims")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s.get("id").and_then(JsonValue::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if requested.len() == 1 && requested[0].eq_ignore_ascii_case("all") {
+        return Ok(valid_ids);
+    }
+
+    let mut out = Vec::new();
+    for id in requested {
+        if id.eq_ignore_ascii_case("none") {
+            return Ok(Vec::new());
+        }
+        let norm = id.trim().to_ascii_lowercase();
+        if !valid_ids.contains(&norm) {
+            return Err(CoreError::MalformedConfig(format!(
+                "unknown shim id '{id}' (expected one of {} or 'none')",
+                valid_ids.join(", ")
+            )));
+        }
+        if !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    Ok(out)
+}
+
+fn validate_domain_ids(domains: &[String], manifest: &JsonValue) -> Result<(), CoreError> {
+    let valid: BTreeSet<&str> = manifest
+        .get("domains")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|d| d.get("id").and_then(JsonValue::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    for d in domains {
+        if !valid.is_empty() && !valid.contains(d.as_str()) {
+            return Err(CoreError::MalformedConfig(format!(
+                "unknown domain id '{d}' in user defaults"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitReport, CoreError> {
-    let detected_packs = detect_packs(repo_root);
+    let registry = Registry::open_default();
+    let manifest = registry.manifest_json()?;
+    let defaults = load_user_defaults(&manifest)?;
+
+    let active_shims = match &opts.shims {
+        Some(cli_shims) => validate_shim_selection(cli_shims, &manifest)?,
+        None => match defaults.shims {
+            Some(def_shims) => def_shims,
+            None => DEFAULT_SHIMS.iter().map(|s| (*s).to_string()).collect(),
+        },
+    };
+    let emit_agents = opts.emit_agents.or(defaults.emit_agents).unwrap_or(false);
+    let emit_commands = opts
+        .emit_commands
+        .or(defaults.emit_commands)
+        .unwrap_or(false);
+    let posture = defaults
+        .posture
+        .unwrap_or_else(|| DEFAULT_POSTURE.to_string());
+    let multi_agent_default = defaults.multi_agent_default.unwrap_or(false);
+
+    let scan = crate::detect::scan_repo(repo_root);
+    let detected_packs = crate::detect::detect_packs_from_scan(repo_root, &manifest, &scan);
     let existing = RepoConfig::load_opt(repo_root).ok().flatten();
     let mut cfg = existing.unwrap_or_default();
 
-    cfg.version = interlinked_core::VERSION.to_string();
+    cfg.version = VERSION.to_string();
     cfg.packs = match &opts.packs {
         Some(explicit) => explicit.clone(),
         None if !detected_packs.is_empty() => detected_packs.clone(),
         None => cfg.packs,
     };
+
     if !opts.domains.is_empty() {
         cfg.domains = opts.domains.clone();
-    } else if cfg.domains.is_empty()
-        && let Ok(manifest) = crate::detect::load_manifest()
-    {
-        let scan = crate::detect::scan_repo(repo_root);
-        cfg.domains = crate::detect::detect_domains(&manifest, &scan, &cfg.packs);
+    } else {
+        if cfg.domains.is_empty() {
+            cfg.domains = crate::detect::detect_domains(&manifest, &scan, &cfg.packs);
+        }
+        if let Some(def_doms) = &defaults.default_domains {
+            for d in def_doms {
+                if !cfg.domains.contains(d) {
+                    cfg.domains.push(d.clone());
+                }
+            }
+        }
     }
+
     if let Some(level) = opts.level {
         cfg.level = level;
     }
@@ -165,32 +392,26 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
 
     cfg.save(repo_root)?;
 
-    let agents_path = canonicalize_confined(repo_root, Path::new("AGENTS.md"))?;
-    let existed_before = agents_path.is_file();
-    let agents_status = if existed_before && !opts.force {
-        "preserved"
-    } else {
-        let project_name = repo_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("project");
-        let content = render_agents_md(project_name, &cfg);
-        atomic_write_lf(&agents_path, &content)?;
-        if existed_before { "written" } else { "created" }
-    };
+    let project_name = resolve_project_name(repo_root);
+    let agents_status =
+        write_root_agents_md(&registry, repo_root, &project_name, &cfg, opts.force)?;
 
-    install_catalog(repo_root, &cfg, opts.force)?;
-    if opts.emit_agents {
+    let installed_targets = install_pack_assets(
+        &registry,
+        &manifest,
+        repo_root,
+        &project_name,
+        &cfg,
+        &active_shims,
+        opts.force,
+    )?;
+
+    if emit_agents {
         emit_claude_agents(repo_root, opts.force)?;
     }
-    if opts.emit_commands {
+    if emit_commands {
         emit_claude_commands(repo_root, opts.force)?;
     }
-    if opts.stealth {
-        apply_stealth_git_exclude(repo_root)?;
-    }
-    crate::catalog::write_lockfile(repo_root, &cfg.packs, &cfg.domains, None)?;
 
     let gates = if opts.compile_gates {
         compile_gates(repo_root, &cfg, false, opts.force)?
@@ -198,51 +419,146 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         Vec::new()
     };
 
+    write_lockfile(
+        repo_root,
+        &cfg.packs,
+        &cfg.domains,
+        None,
+        &posture,
+        multi_agent_default,
+    )?;
+
+    if opts.stealth {
+        apply_stealth_git_exclude(
+            repo_root,
+            &installed_targets,
+            emit_agents || emit_commands,
+            &gates,
+        )?;
+    } else {
+        ensure_standard_gitignore(repo_root, &manifest)?;
+    }
+
     Ok(InitReport {
         config: cfg,
         detected_packs,
+        shims: active_shims,
+        posture,
+        multi_agent_default,
         agents_status,
         gates,
         stealth: opts.stealth,
-        emit_agents: opts.emit_agents,
-        emit_commands: opts.emit_commands,
+        emit_agents,
+        emit_commands,
     })
 }
 
-fn apply_stealth_git_exclude(repo_root: &Path) -> Result<(), CoreError> {
-    let dot_git = repo_root.join(".git");
-    let git_dir = if dot_git.is_file() {
-        let raw = fs::read_to_string(&dot_git).unwrap_or_default();
-        if let Some(rest) = raw.trim().strip_prefix("gitdir:") {
-            let p = Path::new(rest.trim());
-            if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                repo_root.join(p)
-            }
-        } else {
-            dot_git
-        }
-    } else {
-        dot_git
-    };
+fn write_root_agents_md(
+    registry: &Registry,
+    repo_root: &Path,
+    project_name: &str,
+    cfg: &RepoConfig,
+    force: bool,
+) -> Result<&'static str, CoreError> {
+    let agents_path = canonicalize_confined(repo_root, Path::new("AGENTS.md"))?;
+    let existed_before = agents_path.is_file();
+    if existed_before && !force {
+        return Ok("preserved");
+    }
+    let raw_tpl = registry
+        .get_file("templates/core/AGENTS.md")
+        .unwrap_or_else(|| "# {{PROJECT_NAME}}\n\n> {{PROJECT_SUMMARY}}\n".to_string());
+    let rendered = render_core_template(&raw_tpl, project_name, cfg);
+    atomic_write_lf(&agents_path, &rendered)?;
+    Ok(if existed_before { "written" } else { "created" })
+}
 
-    let info_dir = git_dir.join("info");
-    if !info_dir.is_dir() {
+fn ensure_standard_gitignore(repo_root: &Path, manifest: &JsonValue) -> Result<(), CoreError> {
+    let gitignore_path = canonicalize_confined(repo_root, Path::new(".gitignore"))?;
+    if !repo_root.join(".git").exists() && !gitignore_path.is_file() {
         return Ok(());
     }
 
-    let exclude_path = info_dir.join("exclude");
-    let current = fs::read_to_string(&exclude_path).unwrap_or_default();
-    let mut updated = current.replace("\r\n", "\n").replace('\r', "\n");
+    let entries: Vec<&str> = manifest
+        .get("gitignoreRecommended")
+        .and_then(JsonValue::as_array)
+        .map(|arr| arr.iter().filter_map(JsonValue::as_str).collect())
+        .filter(|v: &Vec<&str>| !v.is_empty())
+        .unwrap_or_else(|| vec![".agents/handoff.md", ".agents/.receipt.json"]);
+
+    let current = fs::read_to_string(&gitignore_path).unwrap_or_default();
+    let mut updated = normalize_lf(&current);
     let mut changed = false;
 
-    for entry in ["AGENTS.md", ".agents/", ".claude/"] {
+    for entry in entries {
         if !updated.lines().any(|line| line.trim() == entry) {
             if !updated.is_empty() && !updated.ends_with('\n') {
                 updated.push('\n');
             }
             updated.push_str(entry);
+            updated.push('\n');
+            changed = true;
+        }
+    }
+
+    if changed {
+        atomic_write_lf(&gitignore_path, &updated)?;
+    }
+    Ok(())
+}
+
+fn apply_stealth_git_exclude(
+    repo_root: &Path,
+    installed_targets: &[String],
+    emitted_claude: bool,
+    gates: &[GeneratedGate],
+) -> Result<(), CoreError> {
+    let Some(common_git_dir) = resolve_git_common_dir(repo_root) else {
+        return Ok(());
+    };
+    let info_dir = common_git_dir.join("info");
+    fs::create_dir_all(&info_dir)?;
+
+    let mut entries = BTreeSet::new();
+    entries.insert("AGENTS.md".to_string());
+    entries.insert(".agents/".to_string());
+    if emitted_claude || repo_root.join(".claude").exists() {
+        entries.insert(".claude/".to_string());
+    }
+    for target in installed_targets {
+        if target.starts_with(".agents/") {
+            continue;
+        }
+        if target.starts_with(".cursor/") {
+            entries.insert(".cursor/".to_string());
+        } else if target.starts_with(".junie/") {
+            entries.insert(".junie/".to_string());
+        } else if target.starts_with("docs/decisions/") {
+            entries.insert("docs/decisions/".to_string());
+        } else {
+            entries.insert(target.clone());
+        }
+    }
+    for gate in gates {
+        if matches!(
+            gate.status,
+            GateWriteStatus::Created | GateWriteStatus::Overwritten | GateWriteStatus::Unchanged
+        ) {
+            entries.insert(gate.rel_path.clone());
+        }
+    }
+
+    let exclude_path = info_dir.join("exclude");
+    let current = fs::read_to_string(&exclude_path).unwrap_or_default();
+    let mut updated = normalize_lf(&current);
+    let mut changed = false;
+
+    for entry in entries {
+        if !updated.lines().any(|line| line.trim() == entry) {
+            if !updated.is_empty() && !updated.ends_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str(&entry);
             updated.push('\n');
             changed = true;
         }
@@ -365,8 +681,6 @@ fn emit_claude_commands(repo_root: &Path, force: bool) -> Result<(), CoreError> 
     Ok(())
 }
 
-const TBD_CMD: &str = "TBD — populate after first module/test is added";
-
 fn infer_commands(packs: &[String]) -> (&'static str, &'static str, &'static str, &'static str) {
     let primary = packs.first().map(String::as_str).unwrap_or("");
     match primary {
@@ -404,11 +718,10 @@ fn infer_commands(packs: &[String]) -> (&'static str, &'static str, &'static str
     }
 }
 
-fn render_agents_md(project_name: &str, cfg: &RepoConfig) -> String {
-    let registry = Registry::open_default();
-    let template = registry
-        .get_file("templates/core/AGENTS.md")
-        .unwrap_or_else(|| "# {{PROJECT_NAME}}\n\n> {{PROJECT_SUMMARY}}\n".to_string());
+pub(crate) fn render_core_template(template: &str, project_name: &str, cfg: &RepoConfig) -> String {
+    if !template.contains("{{") {
+        return template.to_string();
+    }
     let (install, single_test, full_test, lint_cmd) = infer_commands(&cfg.packs);
     let stack = if cfg.packs.is_empty() {
         "General / Polyglot".to_string()
@@ -444,42 +757,76 @@ fn render_agents_md(project_name: &str, cfg: &RepoConfig) -> String {
             "None (greenfield / no quarantined legacy directories).".to_string(),
         ),
         ("{{KNOWN_LANDMINES}}", landmines.to_string()),
+        (
+            "{{ARCHITECTURE_OVERVIEW}}",
+            format!(
+                "Core modules and trust boundaries for {project_name} (refine as architecture evolves)."
+            ),
+        ),
+        (
+            "{{KEY_INVARIANTS}}",
+            "1. Keep root AGENTS.md under 100 lines.\n2. Run Single -> Affected -> Full verification before completion."
+                .to_string(),
+        ),
     ];
-    let mut out = template;
+    let mut out = template.to_string();
     for (token, value) in replacements {
         out = out.replace(token, &value);
     }
     out
 }
 
-fn copy_registry_file(
-    registry: &Registry,
+fn write_template_file(
     repo_root: &Path,
-    source: &str,
     target_rel: &str,
+    content: &str,
     force: bool,
 ) -> Result<(), CoreError> {
     let dest = canonicalize_confined(repo_root, Path::new(target_rel))?;
     if dest.is_file() && !force {
         return Ok(());
     }
-    let Some(content) = registry.get_file(source) else {
-        return Err(CoreError::NotFound(source.to_string()));
-    };
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    atomic_write_lf(&dest, &content)?;
-    Ok(())
+    atomic_write_lf(&dest, content)
 }
 
-pub(crate) fn install_catalog(
+pub(crate) fn install_default_pack_assets(
     repo_root: &Path,
     cfg: &RepoConfig,
     force: bool,
 ) -> Result<(), CoreError> {
     let registry = Registry::open_default();
     let manifest = registry.manifest_json()?;
+    let defaults = load_user_defaults(&manifest).unwrap_or_default();
+    let shims = defaults
+        .shims
+        .unwrap_or_else(|| DEFAULT_SHIMS.iter().map(|s| (*s).to_string()).collect());
+    let project_name = resolve_project_name(repo_root);
+    let _ = install_pack_assets(
+        &registry,
+        &manifest,
+        repo_root,
+        &project_name,
+        cfg,
+        &shims,
+        force,
+    )?;
+    Ok(())
+}
+
+fn install_pack_assets(
+    registry: &Registry,
+    manifest: &JsonValue,
+    repo_root: &Path,
+    project_name: &str,
+    cfg: &RepoConfig,
+    active_shims: &[String],
+    force: bool,
+) -> Result<Vec<String>, CoreError> {
+    let mut installed_targets = Vec::new();
+
     if let Some(core) = manifest.get("core").and_then(JsonValue::as_array) {
         for item in core {
             let source = item.get("source").and_then(JsonValue::as_str).unwrap_or("");
@@ -487,29 +834,290 @@ pub(crate) fn install_catalog(
             if source.is_empty() || target.is_empty() || target == "AGENTS.md" {
                 continue;
             }
-            copy_registry_file(&registry, repo_root, source, target, force)?;
+            let Some(raw) = registry.get_file(source) else {
+                return Err(CoreError::NotFound(source.to_string()));
+            };
+            let body = if source.ends_with(".md") {
+                render_core_template(&raw, project_name, cfg)
+            } else {
+                raw
+            };
+            write_template_file(repo_root, target, &body, force)?;
+            installed_targets.push(target.to_string());
         }
     }
 
     let mut index_extra = String::new();
+    let mut pack_fitness_defaults = Vec::new();
+
     for (section, ids) in [("packs", &cfg.packs), ("domains", &cfg.domains)] {
         let Some(entries) = manifest.get(section).and_then(JsonValue::as_array) else {
             continue;
         };
         for id in ids {
-            let Some(entry) = entries
-                .iter()
-                .find(|e| e.get("id").and_then(JsonValue::as_str) == Some(id.as_str()))
-            else {
-                continue;
-            };
-            let Some(pack_manifest) = entry.get("manifest").and_then(JsonValue::as_str) else {
+            let Some(pack_manifest) = find_pack_manifest_path(entries, id) else {
                 continue;
             };
             let Some(pack_raw) = registry.get_file(pack_manifest) else {
                 continue;
             };
-            let pack = interlinked_core::json::parse_json(&pack_raw)?;
+            let pack = parse_json(&pack_raw)?;
+            copy_pack_files(
+                registry,
+                repo_root,
+                pack_manifest,
+                &pack,
+                force,
+                &mut installed_targets,
+            )?;
+            append_pack_index_entries(&pack, &mut index_extra);
+            if let Some(fd) = pack.get("fitnessDefaults") {
+                pack_fitness_defaults.push(fd.clone());
+            }
+        }
+    }
+
+    merge_index_entries(repo_root, &index_extra)?;
+    merge_fitness_defaults(repo_root, &pack_fitness_defaults)?;
+    install_selected_shims(
+        registry,
+        manifest,
+        repo_root,
+        active_shims,
+        force,
+        &mut installed_targets,
+    )?;
+
+    Ok(installed_targets)
+}
+
+fn find_pack_manifest_path<'a>(entries: &'a [JsonValue], id: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|e| e.get("id").and_then(JsonValue::as_str) == Some(id))
+        .and_then(|e| e.get("manifest").and_then(JsonValue::as_str))
+}
+
+fn copy_pack_files(
+    registry: &Registry,
+    repo_root: &Path,
+    pack_manifest: &str,
+    pack: &JsonValue,
+    force: bool,
+    installed_targets: &mut Vec<String>,
+) -> Result<(), CoreError> {
+    let Some(files) = pack.get("files").and_then(JsonValue::as_array) else {
+        return Ok(());
+    };
+    for file in files {
+        let source = file.get("source").and_then(JsonValue::as_str).unwrap_or("");
+        let target = file.get("target").and_then(JsonValue::as_str).unwrap_or("");
+        if source.is_empty() || target.is_empty() {
+            continue;
+        }
+        let source_path = resolve_pack_source_path(registry, pack_manifest, source);
+        let Some(content) = registry.get_file(&source_path) else {
+            return Err(CoreError::NotFound(source_path));
+        };
+        write_template_file(repo_root, target, &content, force)?;
+        installed_targets.push(target.to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_pack_source_path(
+    registry: &Registry,
+    pack_manifest: &str,
+    source: &str,
+) -> String {
+    if registry.get_file(source).is_some() {
+        source.to_string()
+    } else {
+        let parent = Path::new(pack_manifest)
+            .parent()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        format!("{parent}/{source}")
+    }
+}
+
+fn append_pack_index_entries(pack: &JsonValue, index_extra: &mut String) {
+    if let Some(lines) = pack.get("indexEntries").and_then(JsonValue::as_array) {
+        for line in lines {
+            if let Some(text) = line.as_str() {
+                index_extra.push_str(text);
+                index_extra.push('\n');
+            }
+        }
+    }
+}
+
+fn merge_index_entries(repo_root: &Path, index_extra: &str) -> Result<(), CoreError> {
+    if index_extra.is_empty() {
+        return Ok(());
+    }
+    let index_path = canonicalize_confined(repo_root, Path::new(".agents/INDEX.md"))?;
+    let Ok(current) = fs::read_to_string(&index_path) else {
+        return Ok(());
+    };
+    let mut updated = normalize_lf(&current);
+    let mut changed = false;
+    for entry_line in index_extra.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if !updated
+            .lines()
+            .any(|existing| existing.trim() == entry_line)
+        {
+            if !updated.ends_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str(entry_line);
+            updated.push('\n');
+            changed = true;
+        }
+    }
+    if changed {
+        atomic_write_lf(&index_path, &updated)?;
+    }
+    Ok(())
+}
+
+fn merge_fitness_defaults(repo_root: &Path, defaults_list: &[JsonValue]) -> Result<(), CoreError> {
+    if defaults_list.is_empty() {
+        return Ok(());
+    }
+    let fitness_path = canonicalize_confined(repo_root, Path::new(".agents/fitness.json"))?;
+    if !fitness_path.is_file() {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(&fitness_path)?;
+    let parsed = parse_json(&raw)?;
+    let Some(mut fitness_obj) = parsed.as_object().cloned() else {
+        return Ok(());
+    };
+
+    let mut changed = false;
+    for fd in defaults_list {
+        for (array_key, dedup_field) in [
+            ("bannedPatterns", "name"),
+            ("importRules", "fromGlob"),
+            ("maxFileLines", "glob"),
+        ] {
+            if let Some(incoming) = fd.get(array_key).and_then(JsonValue::as_array)
+                && merge_fitness_rule_array(&mut fitness_obj, array_key, dedup_field, incoming)
+            {
+                changed = true;
+            }
+        }
+    }
+
+    if changed {
+        atomic_write_lf(
+            &fitness_path,
+            &JsonValue::Object(fitness_obj).to_pretty_string(),
+        )?;
+    }
+    Ok(())
+}
+
+fn merge_fitness_rule_array(
+    fitness_obj: &mut BTreeMap<String, JsonValue>,
+    array_key: &str,
+    dedup_field: &str,
+    incoming: &[JsonValue],
+) -> bool {
+    let mut existing_arr = fitness_obj
+        .get(array_key)
+        .and_then(JsonValue::as_array)
+        .map(<[JsonValue]>::to_vec)
+        .unwrap_or_default();
+    let mut seen: BTreeSet<String> = existing_arr
+        .iter()
+        .filter_map(|item| item.get(dedup_field).and_then(JsonValue::as_str))
+        .map(str::to_string)
+        .collect();
+
+    let mut added = false;
+    for rule in incoming {
+        if let Some(k) = rule.get(dedup_field).and_then(JsonValue::as_str)
+            && !seen.contains(k)
+        {
+            seen.insert(k.to_string());
+            existing_arr.push(rule.clone());
+            added = true;
+        }
+    }
+    if added {
+        fitness_obj.insert(array_key.to_string(), JsonValue::Array(existing_arr));
+    }
+    added
+}
+
+fn install_selected_shims(
+    registry: &Registry,
+    manifest: &JsonValue,
+    repo_root: &Path,
+    active_shims: &[String],
+    force: bool,
+    installed_targets: &mut Vec<String>,
+) -> Result<(), CoreError> {
+    let Some(shims) = manifest.get("shims").and_then(JsonValue::as_array) else {
+        return Ok(());
+    };
+    for shim_id in active_shims {
+        if let Some(shim) = shims
+            .iter()
+            .find(|s| s.get("id").and_then(JsonValue::as_str) == Some(shim_id.as_str()))
+        {
+            let source = shim.get("source").and_then(JsonValue::as_str).unwrap_or("");
+            let target = shim.get("target").and_then(JsonValue::as_str).unwrap_or("");
+            if !source.is_empty()
+                && !target.is_empty()
+                && let Some(content) = registry.get_file(source)
+            {
+                write_template_file(repo_root, target, &content, force)?;
+                installed_targets.push(target.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn collect_managed_files(
+    registry: &Registry,
+    manifest: &JsonValue,
+    project_name: &str,
+    cfg: &RepoConfig,
+) -> Result<BTreeMap<String, (String, String)>, CoreError> {
+    let mut managed = BTreeMap::new();
+    if let Some(core) = manifest.get("core").and_then(JsonValue::as_array) {
+        for item in core {
+            let source = item.get("source").and_then(JsonValue::as_str).unwrap_or("");
+            let target = item.get("target").and_then(JsonValue::as_str).unwrap_or("");
+            if source.is_empty() || target.is_empty() || target == "AGENTS.md" {
+                continue;
+            }
+            if let Some(raw) = registry.get_file(source) {
+                let rendered = if source.ends_with(".md") {
+                    render_core_template(&raw, project_name, cfg)
+                } else {
+                    raw
+                };
+                managed.insert(target.to_string(), (source.to_string(), rendered));
+            }
+        }
+    }
+    for (section, ids) in [("packs", &cfg.packs), ("domains", &cfg.domains)] {
+        let Some(entries) = manifest.get(section).and_then(JsonValue::as_array) else {
+            continue;
+        };
+        for id in ids {
+            let Some(pack_manifest) = find_pack_manifest_path(entries, id) else {
+                continue;
+            };
+            let Some(pack_raw) = registry.get_file(pack_manifest) else {
+                continue;
+            };
+            let pack = parse_json(&pack_raw)?;
             if let Some(files) = pack.get("files").and_then(JsonValue::as_array) {
                 for file in files {
                     let source = file.get("source").and_then(JsonValue::as_str).unwrap_or("");
@@ -517,56 +1125,83 @@ pub(crate) fn install_catalog(
                     if source.is_empty() || target.is_empty() {
                         continue;
                     }
-                    let source_path = if registry.get_file(source).is_some() {
-                        source.to_string()
-                    } else {
-                        let parent = Path::new(pack_manifest)
-                            .parent()
-                            .map(|p| p.to_string_lossy().replace('\\', "/"))
-                            .unwrap_or_default();
-                        format!("{parent}/{source}")
-                    };
-                    copy_registry_file(&registry, repo_root, &source_path, target, force)?;
-                }
-            }
-            if let Some(lines) = pack.get("indexEntries").and_then(JsonValue::as_array) {
-                for line in lines {
-                    if let Some(text) = line.as_str() {
-                        index_extra.push_str(text);
-                        index_extra.push('\n');
+                    let source_path = resolve_pack_source_path(registry, pack_manifest, source);
+                    if let Some(content) = registry.get_file(&source_path) {
+                        managed.insert(target.to_string(), (source_path, content));
                     }
                 }
             }
         }
     }
+    Ok(managed)
+}
 
-    if !index_extra.is_empty() {
-        let index_path = repo_root.join(".agents/INDEX.md");
-        if let Ok(mut index) = fs::read_to_string(&index_path)
-            && !index.contains(&index_extra)
-        {
-            if !index.ends_with('\n') {
-                index.push('\n');
+pub(crate) fn write_lockfile(
+    repo_root: &Path,
+    packs: &[String],
+    domains: &[String],
+    preset: Option<&str>,
+    posture: &str,
+    multi_agent_default: bool,
+) -> Result<(), CoreError> {
+    let registry = Registry::open_default();
+    let manifest = registry.manifest_json()?;
+    let project_name = resolve_project_name(repo_root);
+    let temp_cfg = RepoConfig {
+        packs: packs.to_vec(),
+        domains: domains.to_vec(),
+        ..RepoConfig::default()
+    };
+    let managed_src = collect_managed_files(&registry, &manifest, &project_name, &temp_cfg)?;
+    let mut managed = BTreeMap::new();
+    for (target, (source, content)) in managed_src {
+        let norm_up = normalize_lf(&content);
+        let up_sha = sha256_hex(norm_up.as_bytes());
+        let disk = canonicalize_confined(repo_root, Path::new(&target))?;
+        if disk.is_file() {
+            let current = fs::read(&disk)?;
+            let cur_sha = sha256_hex(&current);
+            let cur_lf = String::from_utf8(current)
+                .ok()
+                .map(|s| sha256_hex(normalize_lf(&s).as_bytes()));
+            if cur_sha != up_sha && cur_lf.as_deref() != Some(up_sha.as_str()) {
+                continue;
             }
-            index.push_str(&index_extra);
-            atomic_write_lf(&index_path, &index)?;
         }
+        let mut entry = BTreeMap::new();
+        entry.insert("source".to_string(), JsonValue::Str(source));
+        entry.insert("sha256".to_string(), JsonValue::Str(up_sha));
+        managed.insert(target, JsonValue::Object(entry));
     }
 
-    for shim_id in ["claude", "cursor", "copilot"] {
-        let Some(shims) = manifest.get("shims").and_then(JsonValue::as_array) else {
-            break;
-        };
-        if let Some(shim) = shims
-            .iter()
-            .find(|s| s.get("id").and_then(JsonValue::as_str) == Some(shim_id))
-        {
-            let source = shim.get("source").and_then(JsonValue::as_str).unwrap_or("");
-            let target = shim.get("target").and_then(JsonValue::as_str).unwrap_or("");
-            if !source.is_empty() && !target.is_empty() {
-                copy_registry_file(&registry, repo_root, source, target, force)?;
-            }
-        }
+    let mut lock = BTreeMap::new();
+    lock.insert(
+        "schemaVersion".to_string(),
+        JsonValue::Str("1.0.0".to_string()),
+    );
+    lock.insert(
+        "interlinkedVersion".to_string(),
+        JsonValue::Str(VERSION.to_string()),
+    );
+    lock.insert("engine".to_string(), JsonValue::Str("native".to_string()));
+    lock.insert("posture".to_string(), JsonValue::Str(posture.to_string()));
+    lock.insert(
+        "multiAgentDefault".to_string(),
+        JsonValue::Bool(multi_agent_default),
+    );
+    lock.insert(
+        "preset".to_string(),
+        preset
+            .map(|p| JsonValue::Str(p.to_string()))
+            .unwrap_or(JsonValue::Null),
+    );
+    lock.insert("packs".to_string(), json_str_array(packs));
+    lock.insert("domains".to_string(), json_str_array(domains));
+    lock.insert("managedFiles".to_string(), JsonValue::Object(managed));
+
+    let path = canonicalize_confined(repo_root, Path::new(LOCK_REL_PATH))?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    Ok(())
+    atomic_write_lf(&path, &JsonValue::Object(lock).to_pretty_string())
 }

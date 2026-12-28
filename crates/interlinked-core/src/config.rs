@@ -152,6 +152,35 @@ impl Default for RepoConfig {
     }
 }
 
+struct PendingTomlArray {
+    section: String,
+    key: String,
+    val_buf: String,
+    bracket_depth: i32,
+    start_line: usize,
+}
+
+#[derive(Default)]
+struct AutonomyConsistency {
+    seen_level: Option<(AutonomyLevel, usize)>,
+    seen_profile: Option<(AutonomyLevel, String, usize)>,
+}
+
+impl AutonomyConsistency {
+    fn check(&self) -> Result<(), CoreError> {
+        if let (Some((lvl, lvl_line)), Some((prof_lvl, prof_raw, prof_line))) =
+            (&self.seen_level, &self.seen_profile)
+            && lvl != prof_lvl
+        {
+            return Err(CoreError::MalformedConfig(format!(
+                "contradictory autonomy.level = {} (line {lvl_line}) and autonomy.profile = '{prof_raw}' (line {prof_line})",
+                lvl.as_u8()
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl RepoConfig {
     /// Load `.agents/interlinked.toml` (preferred) or legacy `.agents/autonomy.json`.
     /// Fails closed (`Err(CoreError::MalformedConfig)`) if either file is invalid or if
@@ -197,9 +226,7 @@ impl RepoConfig {
 
     pub fn to_toml_string(&self) -> String {
         let mut out = String::new();
-        out.push_str(
-            "# Thin interlinked v20 repository manifest (< 5 KB; zero vendored scripts)\n",
-        );
+        out.push_str("# Thin interlinked repository manifest (< 5 KB; zero vendored scripts)\n");
         out.push_str(&format!("version = {}\n", quote_toml(&self.version)));
         out.push_str(&format!("packs = {}\n", format_toml_list(&self.packs)));
         out.push_str(&format!(
@@ -233,6 +260,8 @@ impl RepoConfig {
     pub fn parse_toml(input: &str) -> Result<Self, CoreError> {
         let mut cfg = Self::default();
         let mut section = String::new();
+        let mut pending: Option<PendingTomlArray> = None;
+        let mut consistency = AutonomyConsistency::default();
         let stripped = input.strip_prefix('\u{feff}').unwrap_or(input);
 
         for (idx, raw_line) in stripped.lines().enumerate() {
@@ -241,15 +270,31 @@ impl RepoConfig {
             if line.is_empty() {
                 continue;
             }
-            if line.starts_with('[') && line.ends_with(']') {
-                section = line[1..line.len() - 1].trim().to_ascii_lowercase();
-                if section.is_empty() {
-                    return Err(CoreError::MalformedConfig(format!(
-                        "empty [section] at line {line_no}"
-                    )));
+            if let Some(mut cur) = pending.take() {
+                let next_depth = advance_bracket_depth(cur.bracket_depth, line, line_no)?;
+                cur.val_buf.push(' ');
+                cur.val_buf.push_str(line);
+                cur.bracket_depth = next_depth;
+                if cur.bracket_depth == 0 {
+                    apply_toml_kv(
+                        &mut cfg,
+                        &mut consistency,
+                        &cur.section,
+                        &cur.key,
+                        &cur.val_buf,
+                        cur.start_line,
+                    )?;
+                } else {
+                    pending = Some(cur);
                 }
                 continue;
             }
+
+            if line.starts_with('[') && line.ends_with(']') {
+                section = parse_section_header(line, line_no)?;
+                continue;
+            }
+
             let Some((raw_key, raw_val)) = line.split_once('=') else {
                 return Err(CoreError::MalformedConfig(format!(
                     "expected key = value at line {line_no}"
@@ -257,8 +302,29 @@ impl RepoConfig {
             };
             let key = raw_key.trim().to_ascii_lowercase();
             let val = raw_val.trim();
-            apply_toml_kv(&mut cfg, &section, &key, val, line_no)?;
+            if val.starts_with('[') {
+                let depth = advance_bracket_depth(0, val, line_no)?;
+                if depth > 0 {
+                    pending = Some(PendingTomlArray {
+                        section: section.clone(),
+                        key,
+                        val_buf: val.to_string(),
+                        bracket_depth: depth,
+                        start_line: line_no,
+                    });
+                    continue;
+                }
+            }
+            apply_toml_kv(&mut cfg, &mut consistency, &section, &key, val, line_no)?;
         }
+
+        if let Some(unclosed) = pending {
+            return Err(CoreError::MalformedConfig(format!(
+                "unclosed '[' array for '{}' starting at line {}",
+                unclosed.key, unclosed.start_line
+            )));
+        }
+        consistency.check()?;
         Ok(cfg)
     }
 
@@ -301,6 +367,58 @@ impl RepoConfig {
     }
 }
 
+fn parse_section_header(line: &str, line_no: usize) -> Result<String, CoreError> {
+    let inner = line[1..line.len() - 1].trim().to_ascii_lowercase();
+    if inner.is_empty() || inner.contains('[') || inner.contains(']') {
+        return Err(CoreError::MalformedConfig(format!(
+            "invalid [section] header at line {line_no}"
+        )));
+    }
+    Ok(inner)
+}
+
+fn advance_bracket_depth(
+    start_depth: i32,
+    fragment: &str,
+    line_no: usize,
+) -> Result<i32, CoreError> {
+    let mut depth = start_depth;
+    let mut in_quote = false;
+    let mut escaped = false;
+
+    for ch in fragment.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && in_quote {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            in_quote = !in_quote;
+        } else if !in_quote {
+            if ch == '[' {
+                depth += 1;
+            } else if ch == ']' {
+                depth -= 1;
+                if depth < 0 {
+                    return Err(CoreError::MalformedConfig(format!(
+                        "unmatched ']' at line {line_no}"
+                    )));
+                }
+            }
+        }
+    }
+
+    if in_quote {
+        return Err(CoreError::MalformedConfig(format!(
+            "unterminated string literal at line {line_no}"
+        )));
+    }
+    Ok(depth)
+}
+
 fn json_str_list(val: &JsonValue, field: &str) -> Result<Vec<String>, CoreError> {
     let arr = val.as_array().ok_or_else(|| {
         CoreError::MalformedConfig(format!("autonomy.json '{field}' must be an array"))
@@ -317,6 +435,7 @@ fn json_str_list(val: &JsonValue, field: &str) -> Result<Vec<String>, CoreError>
 
 fn apply_toml_kv(
     cfg: &mut RepoConfig,
+    consistency: &mut AutonomyConsistency,
     section: &str,
     key: &str,
     val: &str,
@@ -330,19 +449,27 @@ fn apply_toml_kv(
             let n: u8 = val.parse().map_err(|_| {
                 CoreError::MalformedConfig(format!("invalid autonomy.level at line {line_no}"))
             })?;
-            cfg.level = AutonomyLevel::from_u8(n).ok_or_else(|| {
+            let lvl = AutonomyLevel::from_u8(n).ok_or_else(|| {
                 CoreError::MalformedConfig(format!(
                     "autonomy.level out of range (0..=4) at line {line_no}"
                 ))
             })?;
+            cfg.level = lvl;
+            consistency.seen_level = Some((lvl, line_no));
+            consistency.check()?;
         }
         ("autonomy", "profile") => {
             let s = parse_toml_str(val, line_no)?;
-            if AutonomyLevel::from_name(&s).is_none() {
-                return Err(CoreError::MalformedConfig(format!(
+            let prof_lvl = AutonomyLevel::from_name(&s).ok_or_else(|| {
+                CoreError::MalformedConfig(format!(
                     "invalid autonomy.profile '{s}' at line {line_no}"
-                )));
+                ))
+            })?;
+            if consistency.seen_level.is_none() {
+                cfg.level = prof_lvl;
             }
+            consistency.seen_profile = Some((prof_lvl, s, line_no));
+            consistency.check()?;
         }
         ("autonomy", "stop_gate") => {
             let s = parse_toml_str(val, line_no)?;
@@ -368,10 +495,10 @@ fn apply_toml_kv(
             })?;
         }
         ("hooks", "jit") => cfg.jit_enabled = parse_toml_bool(val, line_no)?,
-        ("hooks", "max_agent_lines") => {
+        ("hooks" | "context", "max_agent_lines") => {
             cfg.max_agent_lines = val.parse().map_err(|_| {
                 CoreError::MalformedConfig(format!(
-                    "invalid hooks.max_agent_lines at line {line_no}"
+                    "invalid {section}.max_agent_lines at line {line_no}"
                 ))
             })?;
         }
@@ -428,25 +555,56 @@ fn parse_toml_bool(val: &str, line_no: usize) -> Result<bool, CoreError> {
 }
 
 fn parse_toml_list(val: &str, line_no: usize) -> Result<Vec<String>, CoreError> {
-    if !(val.starts_with('[') && val.ends_with(']')) {
+    let trimmed = val.trim();
+    if !(trimmed.starts_with('[') && trimmed.ends_with(']')) {
         return Err(CoreError::MalformedConfig(format!(
             "expected [...] list at line {line_no}"
         )));
     }
-    let parsed = parse_json(val).map_err(|_| {
-        CoreError::MalformedConfig(format!("invalid string array at line {line_no}"))
-    })?;
-    let arr = parsed
-        .as_array()
-        .ok_or_else(|| CoreError::MalformedConfig(format!("expected array at line {line_no}")))?;
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
-        let s = item.as_str().ok_or_else(|| {
-            CoreError::MalformedConfig(format!("array element must be string at line {line_no}"))
-        })?;
-        out.push(s.to_string());
+    let mut cursor = trimmed[1..trimmed.len() - 1].trim();
+    let mut out = Vec::new();
+    while !cursor.is_empty() {
+        let (item, rest) = consume_quoted_toml_item(cursor, line_no)?;
+        out.push(item);
+        let after = rest.trim_start();
+        if after.is_empty() {
+            break;
+        }
+        let Some(after_comma) = after.strip_prefix(',') else {
+            return Err(CoreError::MalformedConfig(format!(
+                "expected ',' or ']' in string array at line {line_no}"
+            )));
+        };
+        cursor = after_comma.trim_start();
     }
     Ok(out)
+}
+
+fn consume_quoted_toml_item(input: &str, line_no: usize) -> Result<(String, &str), CoreError> {
+    if !input.starts_with('"') {
+        return Err(CoreError::MalformedConfig(format!(
+            "array element must be quoted string at line {line_no}"
+        )));
+    }
+    let mut escaped = false;
+    for (idx, ch) in input.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            let token = &input[..=idx];
+            let parsed = parse_toml_str(token, line_no)?;
+            return Ok((parsed, &input[idx + 1..]));
+        }
+    }
+    Err(CoreError::MalformedConfig(format!(
+        "unterminated string in array at line {line_no}"
+    )))
 }
 
 fn quote_toml(s: &str) -> String {
@@ -474,8 +632,87 @@ mod tests {
         };
 
         let serialized = cfg.to_toml_string();
+        assert!(
+            serialized.starts_with("# Thin interlinked repository manifest"),
+            "unexpected header: {serialized}"
+        );
+        assert!(!serialized.contains("v20"));
         let reparsed = RepoConfig::parse_toml(&serialized).unwrap();
         assert_eq!(reparsed, cfg);
+    }
+
+    #[test]
+    fn parses_multiline_toml_arrays_with_comments_and_trailing_commas() {
+        let raw = r#"
+version = "21.1.0"
+packs = [
+    "rust", # systems stack
+    "typescript-node", # comment with ] bracket inside comment
+]
+domains = [
+    "crypto-and-protocols",
+    "testing-architecture",
+]
+
+[autonomy]
+level = 3
+profile = "branch-autonomous"
+allow = [
+    "cargo test",
+    "echo [literal-brackets] #inside-string",
+    "git status",
+]
+deny = ["rm", ]
+
+[sandbox]
+mode = "strict-no-net"
+timeout_secs = 120
+
+[hooks]
+jit = true
+max_agent_lines = 95
+"#;
+        let parsed = RepoConfig::parse_toml(raw).unwrap();
+        assert_eq!(parsed.packs, vec!["rust", "typescript-node"]);
+        assert_eq!(
+            parsed.domains,
+            vec!["crypto-and-protocols", "testing-architecture"]
+        );
+        assert_eq!(parsed.level, AutonomyLevel::L3BranchAutonomous);
+        assert_eq!(
+            parsed.allow,
+            vec![
+                "cargo test",
+                "echo [literal-brackets] #inside-string",
+                "git status"
+            ]
+        );
+        assert_eq!(parsed.deny, vec!["rm"]);
+        assert_eq!(parsed.sandbox, SandboxMode::StrictNoNet);
+        assert_eq!(parsed.timeout_secs, 120);
+        assert_eq!(parsed.max_agent_lines, 95);
+    }
+
+    #[test]
+    fn fails_closed_on_contradictory_level_and_profile_or_unclosed_arrays() {
+        // Contradiction: level first, profile second
+        let err1 = RepoConfig::parse_toml("[autonomy]\nlevel = 2\nprofile = \"supervised\"\n")
+            .unwrap_err();
+        assert!(err1.to_string().contains("contradictory"), "{err1}");
+
+        // Contradiction: profile first, level second
+        let err2 = RepoConfig::parse_toml("[autonomy]\nprofile = \"full-autonomous\"\nlevel = 1\n")
+            .unwrap_err();
+        assert!(err2.to_string().contains("contradictory"), "{err2}");
+
+        // Profile-only sets level cleanly
+        let prof_only = RepoConfig::parse_toml("[autonomy]\nprofile = \"supervised\"\n").unwrap();
+        assert_eq!(prof_only.level, AutonomyLevel::L0Supervised);
+
+        // Unclosed multi-line array and malformed commas fail closed
+        assert!(RepoConfig::parse_toml("packs = [\n  \"rust\",\n").is_err());
+        assert!(RepoConfig::parse_toml("packs = [,]").is_err());
+        assert!(RepoConfig::parse_toml("packs = [\"rust\",, \"go\"]").is_err());
     }
 
     #[test]

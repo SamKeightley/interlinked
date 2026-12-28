@@ -2,8 +2,9 @@
 
 const MAX_SUBSHELL_DEPTH: usize = 16;
 
-/// Splits a compound shell command on unquoted `;`, `&&`, `||`, `|`, `|&`, and newlines,
-/// and extracts subshell content inside `` `...` `` and `$(...)`.
+/// Splits a compound shell command on unquoted `;`, `&`, `&&`, `||`, `|`, `|&`, and newlines,
+/// and extracts subshell/group content inside `` `...` ``, `$(...)`, `( ... )`, `{ ...; }`,
+/// `<(...)`, and `>(...)`.
 pub fn split_shell_segments(cmd: &str) -> Vec<String> {
     let stripped = cmd.strip_prefix('\u{FEFF}').unwrap_or(cmd);
     let mut out = Vec::new();
@@ -11,14 +12,22 @@ pub fn split_shell_segments(cmd: &str) -> Vec<String> {
     out
 }
 
-/// Splits a command into pipe-separated chains (used to detect `curl ... | sh` patterns).
+/// Splits a command into pipe-separated chains (used to detect `curl ... | sh` patterns),
+/// including pipelines nested inside subshells, brace groups, or process substitutions.
 pub(crate) fn split_pipe_chains(cmd: &str) -> Vec<Vec<String>> {
     let mut chains = Vec::new();
+    split_pipe_chains_inner(cmd, 0, &mut chains);
+    chains
+}
+
+fn split_pipe_chains_inner(cmd: &str, depth: usize, chains: &mut Vec<Vec<String>>) {
+    let chars: Vec<char> = cmd.chars().collect();
     let mut current_chain = Vec::new();
+    let mut stage_subshells = Vec::new();
+    let mut all_subshells = Vec::new();
     let mut buf = String::new();
     let mut in_sq = false;
     let mut in_dq = false;
-    let chars: Vec<char> = cmd.chars().collect();
     let mut i = 0;
 
     while i < chars.len() {
@@ -29,21 +38,28 @@ pub(crate) fn split_pipe_chains(cmd: &str) -> Vec<Vec<String>> {
             i += 2;
             continue;
         }
-        if ch == '\'' && !in_dq {
-            in_sq = !in_sq;
+        if matches!(ch, '\'' | '"') && toggle_quote(ch, &mut in_sq, &mut in_dq) {
             buf.push(ch);
             i += 1;
             continue;
         }
-        if ch == '"' && !in_sq {
-            in_dq = !in_dq;
-            buf.push(ch);
-            i += 1;
+        if !in_sq
+            && depth < MAX_SUBSHELL_DEPTH
+            && let Some((maybe_inner, next_i)) = try_extract_subshell(&chars, i, in_dq, &mut buf)
+        {
+            if let Some(inner) = maybe_inner {
+                stage_subshells.push(inner.clone());
+                all_subshells.push(inner);
+            }
+            i = next_i;
             continue;
         }
         if !in_sq && !in_dq {
-            if ch == '|' && chars.get(i + 1).copied() != Some('|') {
-                push_trimmed(&mut current_chain, &mut buf);
+            if ch == '|'
+                && chars.get(i + 1).copied() != Some('|')
+                && (i == 0 || chars[i - 1] != '>')
+            {
+                flush_pipe_stage(&mut current_chain, &mut buf, &mut stage_subshells);
                 i += if chars.get(i + 1).copied() == Some('&') {
                     2
                 } else {
@@ -52,10 +68,7 @@ pub(crate) fn split_pipe_chains(cmd: &str) -> Vec<Vec<String>> {
                 continue;
             }
             if is_chain_boundary(&chars, i) {
-                push_trimmed(&mut current_chain, &mut buf);
-                if !current_chain.is_empty() {
-                    chains.push(std::mem::take(&mut current_chain));
-                }
+                finish_pipe_chain(chains, &mut current_chain, &mut buf, &mut stage_subshells);
                 i += chain_boundary_width(&chars, i);
                 continue;
             }
@@ -64,17 +77,74 @@ pub(crate) fn split_pipe_chains(cmd: &str) -> Vec<Vec<String>> {
         i += 1;
     }
 
-    push_trimmed(&mut current_chain, &mut buf);
-    if !current_chain.is_empty() {
-        chains.push(current_chain);
+    finish_pipe_chain(chains, &mut current_chain, &mut buf, &mut stage_subshells);
+    for sub in all_subshells {
+        split_pipe_chains_inner(&sub, depth + 1, chains);
     }
-    chains
+}
+
+fn flush_pipe_stage(
+    current_chain: &mut Vec<String>,
+    buf: &mut String,
+    stage_subshells: &mut Vec<String>,
+) {
+    if buf.trim().is_empty() && !stage_subshells.is_empty() {
+        for sub in stage_subshells.drain(..) {
+            current_chain.extend(split_shell_segments(&sub));
+        }
+    } else {
+        stage_subshells.clear();
+        push_trimmed(current_chain, buf);
+    }
+    buf.clear();
+}
+
+fn finish_pipe_chain(
+    chains: &mut Vec<Vec<String>>,
+    current_chain: &mut Vec<String>,
+    buf: &mut String,
+    stage_subshells: &mut Vec<String>,
+) {
+    if !current_chain.is_empty() {
+        flush_pipe_stage(current_chain, buf, stage_subshells);
+        if !current_chain.is_empty() {
+            chains.push(std::mem::take(current_chain));
+        }
+    } else {
+        stage_subshells.clear();
+        push_trimmed(current_chain, buf);
+        if !current_chain.is_empty() {
+            chains.push(std::mem::take(current_chain));
+        }
+    }
+}
+
+fn toggle_quote(ch: char, in_sq: &mut bool, in_dq: &mut bool) -> bool {
+    if ch == '\'' && !*in_dq {
+        *in_sq = !*in_sq;
+        return true;
+    }
+    if ch == '"' && !*in_sq {
+        *in_dq = !*in_dq;
+        return true;
+    }
+    false
+}
+
+fn is_standalone_ampersand(chars: &[char], i: usize) -> bool {
+    if chars.get(i).copied() != Some('&') {
+        return false;
+    }
+    let prev = i.checked_sub(1).and_then(|p| chars.get(p).copied());
+    let next = chars.get(i + 1).copied();
+    !matches!(prev, Some('&' | '|' | '>' | '<')) && !matches!(next, Some('&' | '>'))
 }
 
 fn is_chain_boundary(chars: &[char], i: usize) -> bool {
     let ch = chars[i];
     matches!(ch, ';' | '\n' | '\r')
         || (ch == '&' && chars.get(i + 1).copied() == Some('&'))
+        || is_standalone_ampersand(chars, i)
         || (ch == '|' && chars.get(i + 1).copied() == Some('|'))
 }
 
@@ -105,44 +175,28 @@ fn split_segments_inner(cmd: &str, depth: usize, out: &mut Vec<String>) {
             i += 2;
             continue;
         }
-        if ch == '\'' && !in_dq {
-            in_sq = !in_sq;
-            buf.push(ch);
-            i += 1;
-            continue;
-        }
-        if ch == '"' && !in_sq {
-            in_dq = !in_dq;
+        if matches!(ch, '\'' | '"') && toggle_quote(ch, &mut in_sq, &mut in_dq) {
             buf.push(ch);
             i += 1;
             continue;
         }
 
-        if !in_sq && depth < MAX_SUBSHELL_DEPTH {
-            if ch == '$' && chars.get(i + 1).copied() == Some('(') {
-                let (inner, next_i) = extract_dollar_paren(&chars, i + 2);
-                if !inner.trim().is_empty() {
-                    subshells.push(inner);
-                }
-                i = next_i;
-                continue;
+        if !in_sq
+            && depth < MAX_SUBSHELL_DEPTH
+            && let Some((maybe_inner, next_i)) = try_extract_subshell(&chars, i, in_dq, &mut buf)
+        {
+            if let Some(inner) = maybe_inner {
+                subshells.push(inner);
             }
-            if ch == '`' {
-                let (inner, next_i) = extract_backtick(&chars, i + 1);
-                if !inner.trim().is_empty() {
-                    subshells.push(inner);
-                }
-                i = next_i;
-                continue;
-            }
+            i = next_i;
+            continue;
         }
 
         if !in_sq
             && !in_dq
             && let Some(width) = separator_width(&chars, i)
         {
-            push_trimmed(out, &mut buf);
-            flush_subshells(&mut subshells, depth, out);
+            flush_segment_and_subshells(&mut buf, &mut subshells, depth, out);
             i += width;
             continue;
         }
@@ -151,8 +205,141 @@ fn split_segments_inner(cmd: &str, depth: usize, out: &mut Vec<String>) {
         i += 1;
     }
 
-    push_trimmed(out, &mut buf);
-    flush_subshells(&mut subshells, depth, out);
+    flush_segment_and_subshells(&mut buf, &mut subshells, depth, out);
+}
+
+fn flush_segment_and_subshells(
+    buf: &mut String,
+    subshells: &mut Vec<String>,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    if subshells.is_empty() || !is_redirection_only_fragment(buf) {
+        push_trimmed(out, buf);
+    } else {
+        buf.clear();
+    }
+    flush_subshells(subshells, depth, out);
+}
+
+fn try_extract_subshell(
+    chars: &[char],
+    i: usize,
+    in_dq: bool,
+    buf: &mut String,
+) -> Option<(Option<String>, usize)> {
+    let ch = chars[i];
+    if ch == '$' && chars.get(i + 1).copied() == Some('(') {
+        let (inner, next_i) = extract_balanced_group(chars, i + 2, '(', ')');
+        return Some((non_empty_trimmed(inner), next_i));
+    }
+    if ch == '$'
+        && chars.get(i + 1).copied() == Some('{')
+        && chars
+            .get(i + 2)
+            .is_some_and(|c| c.is_whitespace() || *c == '|')
+    {
+        let start = if chars.get(i + 2).copied() == Some('|') {
+            i + 3
+        } else {
+            i + 2
+        };
+        let (inner, next_i) = extract_balanced_group(chars, start, '{', '}');
+        return Some((non_empty_trimmed(inner), next_i));
+    }
+    if ch == '`' {
+        let (inner, next_i) = extract_backtick(chars, i + 1);
+        return Some((non_empty_trimmed(inner), next_i));
+    }
+    if in_dq {
+        return None;
+    }
+    try_extract_unquoted_group(chars, i, buf)
+}
+
+fn try_extract_unquoted_group(
+    chars: &[char],
+    i: usize,
+    buf: &mut String,
+) -> Option<(Option<String>, usize)> {
+    let ch = chars[i];
+    if matches!(ch, '<' | '>') && chars.get(i + 1).copied() == Some('(') {
+        let (inner, next_i) = extract_balanced_group(chars, i + 2, '(', ')');
+        return Some((non_empty_trimmed(inner), next_i));
+    }
+    if ch == '(' {
+        if chars.get(i + 1).copied() == Some(')') && is_shell_ident(buf.trim()) {
+            buf.clear();
+            return Some((None, i + 2));
+        }
+        let (inner, next_i) = extract_balanced_group(chars, i + 1, '(', ')');
+        return Some((non_empty_trimmed(inner), next_i));
+    }
+    if ch == '{' && is_command_group_prefix(buf) {
+        buf.clear();
+        let (inner, next_i) = extract_balanced_group(chars, i + 1, '{', '}');
+        return Some((non_empty_trimmed(inner), next_i));
+    }
+    None
+}
+
+fn non_empty_trimmed(s: String) -> Option<String> {
+    if s.trim().is_empty() { None } else { Some(s) }
+}
+
+fn is_shell_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_command_group_prefix(buf: &str) -> bool {
+    let trimmed = buf.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed.split_whitespace().all(|tok| {
+        matches!(
+            tok,
+            "!" | "time" | "if" | "then" | "elif" | "else" | "while" | "until" | "do"
+        )
+    })
+}
+
+fn is_redirection_only_fragment(buf: &str) -> bool {
+    let tokens = tokenize_segment(buf);
+    if tokens.is_empty() {
+        return false;
+    }
+    let mut expect_target = false;
+    for tok in &tokens {
+        if expect_target {
+            expect_target = false;
+            continue;
+        }
+        if is_redirection_operator_token(tok) {
+            expect_target = redirect_token_needs_next_arg(tok);
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+fn is_redirection_operator_token(tok: &str) -> bool {
+    let rest = tok.trim_start_matches(|c: char| c.is_ascii_digit());
+    rest.starts_with('>') || rest.starts_with('<') || rest.starts_with("&>")
+}
+
+fn redirect_token_needs_next_arg(tok: &str) -> bool {
+    let rest = tok.trim_start_matches(|c: char| c.is_ascii_digit());
+    matches!(
+        rest,
+        ">" | ">>" | ">|" | ">&" | "&>" | "&>>" | "<" | "<<" | "<<<" | "<>" | "<&"
+    )
 }
 
 fn flush_subshells(subshells: &mut Vec<String>, depth: usize, out: &mut Vec<String>) {
@@ -166,7 +353,8 @@ fn separator_width(chars: &[char], i: usize) -> Option<usize> {
     match ch {
         ';' | '\n' | '\r' => Some(1),
         '&' if chars.get(i + 1).copied() == Some('&') => Some(2),
-        '|' => {
+        '&' if is_standalone_ampersand(chars, i) => Some(1),
+        '|' if i == 0 || chars[i - 1] != '>' => {
             if matches!(chars.get(i + 1).copied(), Some('|' | '&')) {
                 Some(2)
             } else {
@@ -177,10 +365,15 @@ fn separator_width(chars: &[char], i: usize) -> Option<usize> {
     }
 }
 
-fn extract_dollar_paren(chars: &[char], start: usize) -> (String, usize) {
+fn extract_balanced_group(
+    chars: &[char],
+    start: usize,
+    open_ch: char,
+    close_ch: char,
+) -> (String, usize) {
     let mut inner = String::new();
     let mut i = start;
-    let mut paren_depth: usize = 1;
+    let mut group_depth: usize = 1;
     let mut in_sq = false;
     let mut in_dq = false;
 
@@ -192,24 +385,17 @@ fn extract_dollar_paren(chars: &[char], start: usize) -> (String, usize) {
             i += 2;
             continue;
         }
-        if ch == '\'' && !in_dq {
-            in_sq = !in_sq;
-            inner.push(ch);
-            i += 1;
-            continue;
-        }
-        if ch == '"' && !in_sq {
-            in_dq = !in_dq;
+        if matches!(ch, '\'' | '"') && toggle_quote(ch, &mut in_sq, &mut in_dq) {
             inner.push(ch);
             i += 1;
             continue;
         }
         if !in_sq && !in_dq {
-            if ch == '(' {
-                paren_depth += 1;
-            } else if ch == ')' {
-                paren_depth -= 1;
-                if paren_depth == 0 {
+            if ch == open_ch {
+                group_depth += 1;
+            } else if ch == close_ch {
+                group_depth -= 1;
+                if group_depth == 0 {
                     return (inner, i + 1);
                 }
             }
@@ -275,14 +461,7 @@ pub(crate) fn tokenize_segment(segment: &str) -> Vec<String> {
             i += 2;
             continue;
         }
-        if ch == '\'' && !in_dq {
-            in_sq = !in_sq;
-            has_token = true;
-            i += 1;
-            continue;
-        }
-        if ch == '"' && !in_sq {
-            in_dq = !in_dq;
+        if matches!(ch, '\'' | '"') && toggle_quote(ch, &mut in_sq, &mut in_dq) {
             has_token = true;
             i += 1;
             continue;
@@ -310,12 +489,7 @@ pub(crate) fn is_env_assignment(token: &str) -> bool {
     let Some((name, _)) = token.split_once('=') else {
         return false;
     };
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    is_shell_ident(name)
 }
 
 pub(crate) fn normalize_exe_name(raw: &str) -> String {
@@ -465,6 +639,7 @@ pub fn normalize_command_family(segment: &str) -> String {
         "git" => normalize_git_family(rest),
         "cargo" => normalize_cargo_family(rest),
         "python" => normalize_python_family(rest),
+        "find" => normalize_find_family(rest),
         "npm" | "pnpm" | "yarn" | "bun" | "go" | "zig" | "dotnet" | "mix" | "flutter" | "dart"
         | "swift" | "uv" | "poetry" | "ruff" | "gh" | "interlinked" | "rustup" | "docker"
         | "kubectl" => normalize_subcommand_family(&exe, rest),
@@ -472,10 +647,26 @@ pub fn normalize_command_family(segment: &str) -> String {
     }
 }
 
+fn normalize_find_family(rest: &[String]) -> String {
+    for tok in rest {
+        if matches!(tok.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
+            return "find -exec".to_string();
+        }
+        if matches!(
+            tok.as_str(),
+            "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls"
+        ) {
+            return "find -delete".to_string();
+        }
+    }
+    "find".to_string()
+}
+
 const MAX_SHELL_WRAPPER_DEPTH: usize = 4;
 
 /// Unwraps nested shell-invocation wrappers (`bash -c`, `sh -c`, `zsh -c`, `dash -c`,
-/// `cmd /c`, `powershell -Command`, `pwsh -Command`) into their inner command strings.
+/// `cmd /c`, `powershell -Command`, `pwsh -Command`) and `find -exec`/`-execdir` clauses
+/// into their inner command strings.
 pub(crate) fn extract_wrapped_commands(segments: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut queue: Vec<(String, usize)> = segments.iter().cloned().map(|s| (s, 0)).collect();
@@ -484,7 +675,7 @@ pub(crate) fn extract_wrapped_commands(segments: &[String]) -> Vec<String> {
         if depth >= MAX_SHELL_WRAPPER_DEPTH {
             continue;
         }
-        if let Some(inner) = unwrap_single_shell_wrapper(&seg) {
+        for inner in unwrap_segment_commands(&seg) {
             out.push(inner.clone());
             for child in split_shell_segments(&inner) {
                 queue.push((child, depth + 1));
@@ -494,68 +685,100 @@ pub(crate) fn extract_wrapped_commands(segments: &[String]) -> Vec<String> {
     out
 }
 
-fn unwrap_single_shell_wrapper(segment: &str) -> Option<String> {
+fn unwrap_segment_commands(segment: &str) -> Vec<String> {
     let tokens = tokenize_segment(segment);
     let effective = strip_command_wrappers(&tokens);
-    let (first, rest) = effective.split_first()?;
+    let Some((first, rest)) = effective.split_first() else {
+        return Vec::new();
+    };
     let exe = normalize_exe_name(first);
+    if exe == "find" {
+        return extract_find_exec_commands(rest);
+    }
+    unwrap_shell_exec_flag(&exe, rest).into_iter().collect()
+}
 
-    match exe.as_str() {
-        "bash" | "sh" | "zsh" | "dash" | "ash" | "ksh" => {
-            for (idx, tok) in rest.iter().enumerate() {
-                if tok == "--" || !tok.starts_with('-') || tok == "-" {
-                    break;
-                }
-                if tok == "-c"
-                    || (!tok.starts_with("--") && tok.len() > 1 && tok[1..].contains('c'))
-                {
-                    let payload = rest.get(idx + 1)?.trim();
-                    if !payload.is_empty() {
-                        return Some(payload.to_string());
-                    }
-                    return None;
-                }
+fn extract_find_exec_commands(rest: &[String]) -> Vec<String> {
+    let mut cmds = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        if matches!(rest[i].as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
+            i += 1;
+            let start = i;
+            while i < rest.len() && !matches!(rest[i].as_str(), ";" | "\\;" | "+") {
+                i += 1;
             }
-            None
-        }
-        "cmd" => {
-            for (idx, tok) in rest.iter().enumerate() {
-                let lower = tok.to_ascii_lowercase();
-                if lower == "/c" || lower == "/k" {
-                    let tail = rest.get(idx + 1..)?;
-                    if tail.is_empty() {
-                        return None;
-                    }
-                    let joined = tail.join(" ");
-                    let trimmed = joined.trim();
-                    if !trimmed.is_empty() {
-                        return Some(trimmed.to_string());
-                    }
-                    return None;
-                }
+            let joined = join_requoted_tokens(&rest[start..i]);
+            if !joined.is_empty() {
+                cmds.push(joined);
             }
-            None
         }
+        i += 1;
+    }
+    cmds
+}
+
+fn join_requoted_tokens(tokens: &[String]) -> String {
+    let mut parts = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        if tok == "{}" {
+            parts.push(tok.clone());
+        } else if tok
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '<' | '>'))
+        {
+            let escaped = tok.replace('\\', "\\\\").replace('"', "\\\"");
+            parts.push(format!("\"{escaped}\""));
+        } else {
+            parts.push(tok.clone());
+        }
+    }
+    parts.join(" ")
+}
+
+fn unwrap_shell_exec_flag(exe: &str, rest: &[String]) -> Option<String> {
+    match exe {
+        "bash" | "sh" | "zsh" | "dash" | "ash" | "ksh" => unwrap_posix_shell_c(rest),
+        "cmd" => unwrap_joined_tail_after_flag(rest, &["/c", "/k"]),
         "powershell" | "pwsh" => {
-            for (idx, tok) in rest.iter().enumerate() {
-                let lower = tok.to_ascii_lowercase();
-                if matches!(lower.as_str(), "-command" | "-c" | "/command" | "/c") {
-                    let tail = rest.get(idx + 1..)?;
-                    if tail.is_empty() {
-                        return None;
-                    }
-                    let joined = tail.join(" ");
-                    let trimmed = joined.trim();
-                    if !trimmed.is_empty() {
-                        return Some(trimmed.to_string());
-                    }
-                    return None;
-                }
-            }
-            None
+            unwrap_joined_tail_after_flag(rest, &["-command", "-c", "/command", "/c"])
         }
         _ => None,
     }
+}
+
+fn unwrap_posix_shell_c(rest: &[String]) -> Option<String> {
+    for (idx, tok) in rest.iter().enumerate() {
+        if tok == "--" || !tok.starts_with('-') || tok == "-" {
+            break;
+        }
+        if tok == "-c" || (!tok.starts_with("--") && tok.len() > 1 && tok[1..].contains('c')) {
+            let payload = rest.get(idx + 1)?.trim();
+            return if payload.is_empty() {
+                None
+            } else {
+                Some(payload.to_string())
+            };
+        }
+    }
+    None
+}
+
+fn unwrap_joined_tail_after_flag(rest: &[String], flags: &[&str]) -> Option<String> {
+    for (idx, tok) in rest.iter().enumerate() {
+        let lower = tok.to_ascii_lowercase();
+        if flags.contains(&lower.as_str()) {
+            let tail = rest.get(idx + 1..)?;
+            let joined = tail.join(" ");
+            let trimmed = joined.trim();
+            return if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+    }
+    None
 }
 
 fn normalize_git_family(rest: &[String]) -> String {

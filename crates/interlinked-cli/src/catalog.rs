@@ -1,4 +1,4 @@
-//! Native catalog apply, lockfile, budget, inspect, and upgrade.
+//! Native catalog apply, budget, inspect, and upgrade.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -6,138 +6,20 @@ use std::path::Path;
 
 use interlinked_core::CoreError;
 use interlinked_core::VERSION;
-use interlinked_core::config::RepoConfig;
+use interlinked_core::config::{LOCK_REL_PATH, RepoConfig};
 use interlinked_core::json::{JsonValue, parse_json};
+use interlinked_core::markdown::parse_frontmatter;
 use interlinked_core::registry::Registry;
 use interlinked_core::sha256::sha256_hex;
-use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
+use interlinked_core::util::{atomic_write_lf, canonicalize_confined, normalize_lf};
 
 use crate::detect::{
     detect_domains, detect_packs_from_scan, load_manifest, match_preset, scan_repo,
 };
-use crate::init::{InitOptions, install_catalog, run_init};
-
-const LOCK_REL: &str = ".agents/interlinked.lock.json";
-
-fn json_str_array(values: &[String]) -> JsonValue {
-    JsonValue::Array(values.iter().cloned().map(JsonValue::Str).collect())
-}
-
-fn collect_managed(
-    registry: &Registry,
-    manifest: &JsonValue,
-    packs: &[String],
-    domains: &[String],
-) -> Result<BTreeMap<String, (String, String)>, CoreError> {
-    let mut managed = BTreeMap::new();
-    if let Some(core) = manifest.get("core").and_then(JsonValue::as_array) {
-        for item in core {
-            let source = item.get("source").and_then(JsonValue::as_str).unwrap_or("");
-            let target = item.get("target").and_then(JsonValue::as_str).unwrap_or("");
-            if source.is_empty() || target.is_empty() || target == "AGENTS.md" {
-                continue;
-            }
-            if let Some(content) = registry.get_file(source) {
-                managed.insert(target.to_string(), (source.to_string(), content));
-            }
-        }
-    }
-    for (section, ids) in [("packs", packs), ("domains", domains)] {
-        let Some(entries) = manifest.get(section).and_then(JsonValue::as_array) else {
-            continue;
-        };
-        for id in ids {
-            let Some(entry) = entries
-                .iter()
-                .find(|e| e.get("id").and_then(JsonValue::as_str) == Some(id.as_str()))
-            else {
-                continue;
-            };
-            let Some(pack_manifest) = entry.get("manifest").and_then(JsonValue::as_str) else {
-                continue;
-            };
-            let Some(pack_raw) = registry.get_file(pack_manifest) else {
-                continue;
-            };
-            let pack = parse_json(&pack_raw)?;
-            if let Some(files) = pack.get("files").and_then(JsonValue::as_array) {
-                for file in files {
-                    let source = file.get("source").and_then(JsonValue::as_str).unwrap_or("");
-                    let target = file.get("target").and_then(JsonValue::as_str).unwrap_or("");
-                    if source.is_empty() || target.is_empty() {
-                        continue;
-                    }
-                    let source_path = if registry.get_file(source).is_some() {
-                        source.to_string()
-                    } else {
-                        let parent = Path::new(pack_manifest)
-                            .parent()
-                            .map(|p| p.to_string_lossy().replace('\\', "/"))
-                            .unwrap_or_default();
-                        format!("{parent}/{source}")
-                    };
-                    if let Some(content) = registry.get_file(&source_path) {
-                        managed.insert(target.to_string(), (source_path, content));
-                    }
-                }
-            }
-        }
-    }
-    Ok(managed)
-}
-
-pub(crate) fn write_lockfile(
-    repo_root: &Path,
-    packs: &[String],
-    domains: &[String],
-    preset: Option<&str>,
-) -> Result<(), CoreError> {
-    let registry = Registry::open_default();
-    let manifest = registry.manifest_json()?;
-    let managed_src = collect_managed(&registry, &manifest, packs, domains)?;
-    let mut managed = BTreeMap::new();
-    for (target, (source, content)) in managed_src {
-        let up_sha = sha256_hex(&content.as_bytes().replace_crlf());
-        let disk = canonicalize_confined(repo_root, Path::new(&target))?;
-        if disk.is_file() {
-            let current = fs::read(&disk)?;
-            let cur_sha = sha256_hex(&current);
-            let cur_lf = sha256_hex(&current.replace_crlf());
-            if cur_sha != up_sha && cur_lf != up_sha {
-                continue;
-            }
-        }
-        let mut entry = BTreeMap::new();
-        entry.insert("source".to_string(), JsonValue::Str(source));
-        entry.insert("sha256".to_string(), JsonValue::Str(up_sha));
-        managed.insert(target, JsonValue::Object(entry));
-    }
-    let mut lock = BTreeMap::new();
-    lock.insert(
-        "schemaVersion".to_string(),
-        JsonValue::Str("1.0.0".to_string()),
-    );
-    lock.insert(
-        "interlinkedVersion".to_string(),
-        JsonValue::Str(VERSION.to_string()),
-    );
-    lock.insert("engine".to_string(), JsonValue::Str("native".to_string()));
-    lock.insert(
-        "preset".to_string(),
-        preset
-            .map(|p| JsonValue::Str(p.to_string()))
-            .unwrap_or(JsonValue::Null),
-    );
-    lock.insert("packs".to_string(), json_str_array(packs));
-    lock.insert("domains".to_string(), json_str_array(domains));
-    lock.insert("managedFiles".to_string(), JsonValue::Object(managed));
-    let path = canonicalize_confined(repo_root, Path::new(LOCK_REL))?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    atomic_write_lf(&path, &JsonValue::Object(lock).to_pretty_string())?;
-    Ok(())
-}
+use crate::init::{
+    InitOptions, collect_managed_files, install_default_pack_assets, json_str_array,
+    load_user_defaults, resolve_project_name, run_init, write_lockfile,
+};
 
 pub(crate) fn run_inspect(repo_root: &Path) -> Result<JsonValue, CoreError> {
     let manifest = load_manifest()?;
@@ -164,24 +46,35 @@ pub(crate) struct ApplyOptions {
     pub(crate) packs: Option<Vec<String>>,
     pub(crate) domains: Vec<String>,
     pub(crate) preset: Option<String>,
+    pub(crate) shims: Option<Vec<String>>,
     pub(crate) force: bool,
     pub(crate) stealth: bool,
-    pub(crate) emit_agents: bool,
-    pub(crate) emit_commands: bool,
+    pub(crate) emit_agents: Option<bool>,
+    pub(crate) emit_commands: Option<bool>,
 }
 
 pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonValue, CoreError> {
     let manifest = load_manifest()?;
+    let defaults = load_user_defaults(&manifest)?;
     let scan = scan_repo(repo_root);
     let mut packs = match &opts.packs {
         Some(explicit) => explicit.clone(),
         None => detect_packs_from_scan(repo_root, &manifest, &scan),
     };
     let mut domains = if opts.domains.is_empty() {
-        detect_domains(&manifest, &scan, &packs)
+        let mut auto_doms = detect_domains(&manifest, &scan, &packs);
+        if let Some(def_doms) = &defaults.default_domains {
+            for d in def_doms {
+                if !auto_doms.contains(d) {
+                    auto_doms.push(d.clone());
+                }
+            }
+        }
+        auto_doms
     } else {
         opts.domains.clone()
     };
+
     if let Some(preset_id) = &opts.preset
         && let Some(info) = manifest
             .get("presets")
@@ -205,8 +98,9 @@ pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonVal
     let init = run_init(
         repo_root,
         &InitOptions {
-            packs: Some(packs.clone()),
-            domains: domains.clone(),
+            packs: Some(packs),
+            domains,
+            shims: opts.shims.clone(),
             level: None,
             sandbox: None,
             compile_gates: false,
@@ -216,22 +110,33 @@ pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonVal
             emit_commands: opts.emit_commands,
         },
     )?;
-    write_lockfile(
-        repo_root,
-        &init.config.packs,
-        &init.config.domains,
-        opts.preset.as_deref(),
-    )?;
+
+    if opts.preset.is_some() {
+        write_lockfile(
+            repo_root,
+            &init.config.packs,
+            &init.config.domains,
+            opts.preset.as_deref(),
+            &init.posture,
+            init.multi_agent_default,
+        )?;
+    }
 
     let mut root = BTreeMap::new();
     root.insert("ok".to_string(), JsonValue::Bool(true));
     root.insert("packs".to_string(), json_str_array(&init.config.packs));
     root.insert("domains".to_string(), json_str_array(&init.config.domains));
-    root.insert("stealth".to_string(), JsonValue::Bool(opts.stealth));
-    root.insert("emitAgents".to_string(), JsonValue::Bool(opts.emit_agents));
+    root.insert("shims".to_string(), json_str_array(&init.shims));
+    root.insert("posture".to_string(), JsonValue::Str(init.posture));
+    root.insert(
+        "multiAgentDefault".to_string(),
+        JsonValue::Bool(init.multi_agent_default),
+    );
+    root.insert("stealth".to_string(), JsonValue::Bool(init.stealth));
+    root.insert("emitAgents".to_string(), JsonValue::Bool(init.emit_agents));
     root.insert(
         "emitCommands".to_string(),
-        JsonValue::Bool(opts.emit_commands),
+        JsonValue::Bool(init.emit_commands),
     );
     Ok(JsonValue::Object(root))
 }
@@ -266,19 +171,18 @@ fn skill_frontmatter_tax(
         };
         let mut name = entry.file_name().to_string_lossy().to_string();
         let mut desc = String::new();
-        for line in text.lines() {
-            if let Some(v) = line.strip_prefix("name:") {
-                name = v.trim().to_string();
-            } else if let Some(v) = line.strip_prefix("description:") {
-                desc = v.trim().to_string();
-            } else if line.trim() == "---" && !desc.is_empty() {
-                break;
+        if let Some(fm) = parse_frontmatter(&text) {
+            if let Some(n) = fm.get("name").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                name = n.to_string();
+            }
+            if let Some(d) = fm.get("description") {
+                desc = d.trim().to_string();
             }
         }
-        if desc.len() > max_desc {
+        let desc_chars = desc.chars().count();
+        if desc_chars > max_desc {
             warnings.push(format!(
-                "Verbose SKILL.md description ({} chars > {max_desc}): {}",
-                desc.len(),
+                "Verbose SKILL.md description ({desc_chars} chars > {max_desc}): {}",
                 skill.display()
             ));
         }
@@ -387,29 +291,13 @@ pub(crate) fn run_budget(repo_root: &Path, max_always: usize, max_desc: usize) -
 }
 
 pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, CoreError> {
-    let lock_path = canonicalize_confined(repo_root, Path::new(LOCK_REL))?;
+    let lock_path = canonicalize_confined(repo_root, Path::new(LOCK_REL_PATH))?;
     if !lock_path.is_file() {
-        return Err(CoreError::NotFound(LOCK_REL.to_string()));
+        return Err(CoreError::NotFound(LOCK_REL_PATH.to_string()));
     }
     let lock = parse_json(&fs::read_to_string(&lock_path)?)?;
-    let packs: Vec<String> = lock
-        .get("packs")
-        .and_then(JsonValue::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let domains: Vec<String> = lock
-        .get("domains")
-        .and_then(JsonValue::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let packs = extract_lock_str_list(&lock, "packs");
+    let domains = extract_lock_str_list(&lock, "domains");
     let managed_lock = lock
         .get("managedFiles")
         .and_then(JsonValue::as_object)
@@ -418,49 +306,27 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
 
     let registry = Registry::open_default();
     let manifest = registry.manifest_json()?;
-    let upstream = collect_managed(&registry, &manifest, &packs, &domains)?;
+    let project_name = resolve_project_name(repo_root);
+    let temp_cfg = RepoConfig {
+        packs,
+        domains,
+        ..RepoConfig::load_opt(repo_root)?.unwrap_or_default()
+    };
+    let upstream = collect_managed_files(&registry, &manifest, &project_name, &temp_cfg)?;
 
-    let mut updated = 0i64;
-    let mut skipped = 0i64;
-    let mut added = 0i64;
+    let mut counts = UpgradeCounts::default();
     let mut new_managed = BTreeMap::new();
 
     for (rel, (source, content)) in &upstream {
         let dest = canonicalize_confined(repo_root, Path::new(rel))?;
-        let up_sha = sha256_hex(&content.as_bytes().replace_crlf());
+        let up_sha = sha256_hex(normalize_lf(content).as_bytes());
         let prev_sha = managed_lock
             .get(rel)
             .and_then(|v| v.get("sha256"))
             .and_then(JsonValue::as_str)
             .unwrap_or("");
-        let mut recorded = up_sha.clone();
-        if dest.is_file() {
-            let current = fs::read(&dest)?;
-            let cur_sha = sha256_hex(&current);
-            let cur_lf = sha256_hex(&current.replace_crlf());
-            if cur_sha == up_sha || cur_lf == up_sha {
-                recorded = up_sha;
-            } else if !prev_sha.is_empty() && (cur_sha == prev_sha || cur_lf == prev_sha) {
-                if !dry_run {
-                    if let Some(parent) = dest.parent() {
-                        fs::create_dir_all(parent)?;
-                    }
-                    atomic_write_lf(&dest, content)?;
-                }
-                updated += 1;
-            } else {
-                skipped += 1;
-                recorded = prev_sha.to_string();
-            }
-        } else {
-            if !dry_run {
-                if let Some(parent) = dest.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                atomic_write_lf(&dest, content)?;
-            }
-            added += 1;
-        }
+        let recorded =
+            reconcile_managed_file(&dest, content, &up_sha, prev_sha, dry_run, &mut counts)?;
         let mut entry = BTreeMap::new();
         entry.insert("source".to_string(), JsonValue::Str(source.clone()));
         entry.insert("sha256".to_string(), JsonValue::Str(recorded));
@@ -473,47 +339,83 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
             "interlinkedVersion".to_string(),
             JsonValue::Str(VERSION.to_string()),
         );
+        next.entry("posture".to_string())
+            .or_insert_with(|| JsonValue::Str("standard".to_string()));
+        next.entry("multiAgentDefault".to_string())
+            .or_insert(JsonValue::Bool(false));
         next.insert("managedFiles".to_string(), JsonValue::Object(new_managed));
         atomic_write_lf(&lock_path, &JsonValue::Object(next).to_pretty_string())?;
-        let _ = install_catalog(
-            repo_root,
-            &RepoConfig {
-                packs,
-                domains,
-                ..RepoConfig::load_opt(repo_root)?.unwrap_or_default()
-            },
-            false,
-        );
+        let _ = install_default_pack_assets(repo_root, &temp_cfg, false);
     }
 
     let mut root = BTreeMap::new();
     root.insert("ok".to_string(), JsonValue::Bool(true));
     root.insert("dryRun".to_string(), JsonValue::Bool(dry_run));
-    root.insert("updated".to_string(), JsonValue::Int(updated));
-    root.insert("added".to_string(), JsonValue::Int(added));
-    root.insert("skippedCustom".to_string(), JsonValue::Int(skipped));
+    root.insert("updated".to_string(), JsonValue::Int(counts.updated));
+    root.insert("added".to_string(), JsonValue::Int(counts.added));
+    root.insert("skippedCustom".to_string(), JsonValue::Int(counts.skipped));
     Ok(JsonValue::Object(root))
 }
 
-trait ReplaceCrlf {
-    fn replace_crlf(&self) -> Vec<u8>;
+#[derive(Default)]
+struct UpgradeCounts {
+    updated: i64,
+    added: i64,
+    skipped: i64,
 }
 
-impl ReplaceCrlf for [u8] {
-    fn replace_crlf(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.len());
-        let mut i = 0;
-        while i < self.len() {
-            if i + 1 < self.len() && self[i] == b'\r' && self[i + 1] == b'\n' {
-                out.push(b'\n');
-                i += 2;
-            } else {
-                out.push(self[i]);
-                i += 1;
+fn reconcile_managed_file(
+    dest: &Path,
+    content: &str,
+    up_sha: &str,
+    prev_sha: &str,
+    dry_run: bool,
+    counts: &mut UpgradeCounts,
+) -> Result<String, CoreError> {
+    if !dest.is_file() {
+        if !dry_run {
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
             }
+            atomic_write_lf(dest, content)?;
         }
-        out
+        counts.added += 1;
+        return Ok(up_sha.to_string());
     }
+
+    let current = fs::read(dest)?;
+    let cur_sha = sha256_hex(&current);
+    let cur_lf = String::from_utf8(current)
+        .ok()
+        .map(|s| sha256_hex(normalize_lf(&s).as_bytes()));
+
+    if cur_sha == up_sha || cur_lf.as_deref() == Some(up_sha) {
+        return Ok(up_sha.to_string());
+    }
+    if !prev_sha.is_empty() && (cur_sha == prev_sha || cur_lf.as_deref() == Some(prev_sha)) {
+        if !dry_run {
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            atomic_write_lf(dest, content)?;
+        }
+        counts.updated += 1;
+        return Ok(up_sha.to_string());
+    }
+
+    counts.skipped += 1;
+    Ok(prev_sha.to_string())
+}
+
+fn extract_lock_str_list(lock: &JsonValue, key: &str) -> Vec<String> {
+    lock.get(key)
+        .and_then(JsonValue::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -522,11 +424,11 @@ mod tests {
 
     #[test]
     fn crlf_and_lf_template_bytes_produce_identical_sha256() {
-        let lf = b"line1\nline2\nline3\n";
-        let crlf = b"line1\r\nline2\r\nline3\r\n";
+        let lf = "line1\nline2\nline3\n";
+        let crlf = "line1\r\nline2\r\nline3\r\n";
         assert_eq!(
-            sha256_hex(&lf.replace_crlf()),
-            sha256_hex(&crlf.replace_crlf())
+            sha256_hex(normalize_lf(lf).as_bytes()),
+            sha256_hex(normalize_lf(crlf).as_bytes())
         );
     }
 }

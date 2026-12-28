@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use interlinked_core::CoreError;
 use interlinked_core::json::{JsonValue, parse_json};
-use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
+use interlinked_core::util::{atomic_write_lf, canonicalize_confined, resolve_git_common_dir};
 
 #[derive(Debug, Clone)]
 pub(crate) struct SetupEntry {
@@ -660,14 +660,17 @@ fn uninstall_json_hooks(
         });
     }
     let mut root = load_existing_object(path)?;
-    let mut changed = false;
+    let mut changed = root.remove("interlinked").is_some();
     if let Some(hooks_obj) = root.get("hooks").and_then(JsonValue::as_object) {
         let mut cleaned_hooks = BTreeMap::new();
         for (ev_key, val) in hooks_obj {
             if let Some(arr) = val.as_array() {
                 let kept: Vec<JsonValue> = arr
                     .iter()
-                    .filter(|item| !item.to_compact_string().contains("interlinked hook"))
+                    .filter(|item| {
+                        let compact = item.to_compact_string();
+                        !compact.contains("interlinked hook") && !compact.contains("interlinked.py")
+                    })
                     .cloned()
                     .collect();
                 if kept.len() != arr.len() {
@@ -693,8 +696,10 @@ fn uninstall_json_hooks(
             status: "unchanged",
         });
     }
-    let only_version = root.len() == 1 && root.contains_key("version");
-    if root.is_empty() || only_version {
+    let only_meta = root
+        .keys()
+        .all(|k| matches!(k.as_str(), "version" | "$schema"));
+    if root.is_empty() || only_meta {
         if !dry_run {
             let _ = fs::remove_file(path);
         }
@@ -744,18 +749,22 @@ fn install_or_remove_git_hooks(
     uninstall: bool,
     entries: &mut Vec<SetupEntry>,
 ) -> Result<(), CoreError> {
-    let git_hooks_dir = canonicalize_confined(repo_root, Path::new(".git/hooks"))?;
-    if !repo_root.join(".git").exists() {
+    let Some(common_git_dir) = resolve_git_common_dir(repo_root) else {
         entries.push(SetupEntry {
             runtime: "git",
-            path: git_hooks_dir,
+            path: repo_root.join(".git/hooks"),
             status: "skipped-no-git",
         });
         return Ok(());
+    };
+
+    let git_hooks_dir = common_git_dir.join("hooks");
+    if !dry_run && !uninstall {
+        fs::create_dir_all(&git_hooks_dir)?;
     }
 
-    let pre_commit_path = canonicalize_confined(repo_root, Path::new(".git/hooks/pre-commit"))?;
-    let commit_msg_path = canonicalize_confined(repo_root, Path::new(".git/hooks/commit-msg"))?;
+    let pre_commit_path = git_hooks_dir.join("pre-commit");
+    let commit_msg_path = git_hooks_dir.join("commit-msg");
 
     let pre_commit_script = "\
 #!/bin/sh
