@@ -93,7 +93,7 @@ fn version_json_and_schema_draft_2020_12() {
     let val = parse_stdout_json(&res);
     assert_eq!(
         val.get("version").and_then(JsonValue::as_str),
-        Some("20.0.0")
+        Some(interlinked_core::VERSION)
     );
     assert_eq!(val.get("runtime").and_then(JsonValue::as_str), Some("rust"));
     assert!(
@@ -936,7 +936,11 @@ fn mcp_stdio_initialize_list_and_tool_calls() {
         .and_then(|r| r.get("tools"))
         .and_then(JsonValue::as_array)
         .unwrap();
-    assert_eq!(tools.len(), 11);
+    assert!(
+        tools.len() >= 14,
+        "expected >= 14 MCP tools, got {}",
+        tools.len()
+    );
 
     let r3 = parse_json(lines[2]).unwrap();
     let status = r3
@@ -946,7 +950,7 @@ fn mcp_stdio_initialize_list_and_tool_calls() {
     assert_eq!(status.get("configured"), Some(&JsonValue::Bool(true)));
     assert_eq!(
         status.get("version").and_then(JsonValue::as_str),
-        Some("20.0.0")
+        Some(interlinked_core::VERSION)
     );
 
     let r4 = parse_json(lines[3]).unwrap();
@@ -1388,4 +1392,982 @@ fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
         .unwrap();
     assert_eq!(sc.get("ok"), Some(&JsonValue::Bool(true)));
     assert_eq!(sc.get("coveredTuples"), sc.get("totalTuples"));
+}
+
+#[test]
+fn validate_pack_scan_skills_and_validate_kit_pure_rust() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+
+    // 1. Real Ring 1 stack & domain packs pass `validate-pack`
+    for rel_pack in [
+        "templates/stacks/rust/pack.json",
+        "templates/domains/testing-architecture/pack.json",
+        "templates/stacks/_example-pack/pack.json",
+    ] {
+        let pack_abs = repo_root.join(rel_pack);
+        let out = run_cli(&[
+            "validate-pack",
+            "--pack",
+            pack_abs.to_str().unwrap(),
+            "--kit-root",
+            repo_root.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(
+            out.code, 0,
+            "validate-pack failed for {rel_pack}: stdout={} stderr={}",
+            out.stdout, out.stderr
+        );
+        let j = parse_stdout_json(&out);
+        assert_eq!(j.get("ok"), Some(&JsonValue::Bool(true)));
+    }
+
+    // 2. `scan-skills` passes on `templates/core`
+    let scan_out = run_cli(&[
+        "scan-skills",
+        "--target",
+        repo_root.join("templates/core").to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(scan_out.code, 0, "stderr: {}", scan_out.stderr);
+    let scan_json = parse_stdout_json(&scan_out);
+    assert_eq!(scan_json.get("ok"), Some(&JsonValue::Bool(true)));
+
+    // 3. `validate-pack` rejects malformed frontmatter, bad angle brackets, and indexEntries drift
+    let bad_dir = TempDir::new("bad-pack");
+    fs::create_dir_all(bad_dir.path().join("skills/demo-skill")).unwrap();
+    fs::write(
+        bad_dir.path().join("skills/demo-skill/SKILL.md"),
+        "---\nname: wrong-name\ndescription: Bad <angle> bracket in description.\n---\n# Demo\n",
+    )
+    .unwrap();
+    let bad_pack_path = bad_dir.path().join("pack.json");
+    fs::write(
+        &bad_pack_path,
+        r#"{
+  "id": "Bad_ID",
+  "name": "Bad Pack",
+  "files": [
+    {
+      "source": "skills/demo-skill/SKILL.md",
+      "target": ".agents/skills/demo-skill/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- [`other`](./skills/other-skill/SKILL.md)"
+  ]
+}"#,
+    )
+    .unwrap();
+
+    let bad_res = run_cli(&[
+        "validate-pack",
+        "--pack",
+        bad_pack_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(bad_res.code, 1);
+    let bad_json = parse_stdout_json(&bad_res);
+    assert_eq!(bad_json.get("ok"), Some(&JsonValue::Bool(false)));
+    let errs = bad_json
+        .get("errors")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert!(errs.len() >= 3, "expected multiple errors, got: {errs:?}");
+
+    // 4. `validate-kit` passes cleanly on a complete synthetic v21 kit fixture and flags mismatches
+    let kit = TempDir::new("kit-fixture");
+    let kp = kit.path();
+    let ver = interlinked_core::VERSION;
+
+    for d in [
+        "templates/core/.agents/rules",
+        "templates/core/.agents/skills/orient-codebase",
+        "templates/shims",
+        "templates/stacks/_example-pack/rules",
+        "templates/stacks/rust/rules",
+        "templates/domains/testing-architecture/rules",
+        ".agents/rules",
+        ".agents/skills/orient-codebase",
+        "wiki",
+        "evals",
+        "docs",
+        "release_notes",
+    ] {
+        fs::create_dir_all(kp.join(d)).unwrap();
+    }
+
+    fs::write(
+        kp.join("templates/core/AGENTS.md"),
+        "# {{PROJECT_NAME}}\n\nSee [Index](./.agents/INDEX.md).\n",
+    )
+    .unwrap();
+    fs::write(
+        kp.join("templates/core/.agents/INDEX.md"),
+        "# Index\n\n- [`engineering.md`](./rules/engineering.md)\n- [`orient-codebase`](./skills/orient-codebase/SKILL.md)\n",
+    )
+    .unwrap();
+    fs::write(kp.join("templates/core/.agents/fitness.json"), "{}\n").unwrap();
+    fs::write(kp.join(".agents/fitness.json"), "{}\n").unwrap();
+    fs::write(kp.join(".agents/autonomy.json"), "{\"level\":2}\n").unwrap();
+
+    let core_rule = "---\ndescription: Core engineering baseline rule.\n---\n# Engineering\n";
+    fs::write(
+        kp.join("templates/core/.agents/rules/engineering.md"),
+        core_rule,
+    )
+    .unwrap();
+    fs::write(kp.join(".agents/rules/engineering.md"), core_rule).unwrap();
+
+    let core_skill = "---\nname: orient-codebase\ndescription: Use at session start to orient on repository structure.\n---\n# Orient\n";
+    fs::write(
+        kp.join("templates/core/.agents/skills/orient-codebase/SKILL.md"),
+        core_skill,
+    )
+    .unwrap();
+    fs::write(
+        kp.join(".agents/skills/orient-codebase/SKILL.md"),
+        core_skill,
+    )
+    .unwrap();
+
+    fs::write(
+        kp.join("templates/shims/CLAUDE.md"),
+        "Read `AGENTS.md` and `.agents/INDEX.md`.\n",
+    )
+    .unwrap();
+    fs::write(
+        kp.join("templates/stacks/_example-pack/rules/stack-conventions.md"),
+        "---\ndescription: Example stack rule.\n---\n# Example\n",
+    )
+    .unwrap();
+    fs::write(
+        kp.join("templates/stacks/_example-pack/pack.json"),
+        r#"{
+  "id": "example-pack",
+  "name": "Example",
+  "files": [{"source": "rules/stack-conventions.md", "target": ".agents/rules/example-stack.md"}],
+  "indexEntries": ["- [`example-stack.md`](./rules/example-stack.md)"]
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        kp.join("templates/stacks/rust/rules/rust.md"),
+        "---\ndescription: Rust stack conventions.\n---\n# Rust\n",
+    )
+    .unwrap();
+    fs::write(
+        kp.join("templates/stacks/rust/pack.json"),
+        r#"{
+  "id": "rust",
+  "name": "Rust",
+  "files": [{"source": "rules/rust.md", "target": ".agents/rules/rust.md"}],
+  "indexEntries": ["- [`rust.md`](./rules/rust.md)"]
+}"#,
+    )
+    .unwrap();
+    // Domain rule tests `./engineering.md` post-install resolution against `templates/core/.agents/rules/`
+    fs::write(
+        kp.join("templates/domains/testing-architecture/rules/testing.md"),
+        "---\ndescription: Testing domain conventions.\n---\nSee [Engineering](./engineering.md).\n",
+    )
+    .unwrap();
+    fs::write(
+        kp.join("templates/domains/testing-architecture/pack.json"),
+        r#"{
+  "id": "testing-architecture",
+  "name": "Testing Architecture",
+  "files": [{"source": "rules/testing.md", "target": ".agents/rules/testing.md"}],
+  "indexEntries": ["- [`testing.md`](./rules/testing.md)"]
+}"#,
+    )
+    .unwrap();
+
+    fs::write(kp.join("pack.schema.json"), "{\"type\":\"object\"}\n").unwrap();
+    fs::write(
+        kp.join("defaults.example.json"),
+        "{\"shims\":[\"claude\"],\"defaultDomains\":[\"testing-architecture\"]}\n",
+    )
+    .unwrap();
+    fs::write(kp.join("evals/tasks.json"), "{\"tasks\":[]}\n").unwrap();
+    fs::write(kp.join("README.md"), format!("# interlinked v{ver}\n")).unwrap();
+    fs::write(kp.join("wiki/Home.md"), format!("# Wiki v{ver}\n")).unwrap();
+    fs::write(
+        kp.join("RELEASE_NOTES.md"),
+        format!("# Release Notes v{ver}\n"),
+    )
+    .unwrap();
+    fs::write(kp.join("AGENTS.md"), "# Maintainer Hub\n").unwrap();
+    fs::write(
+        kp.join("BOOTSTRAP.md"),
+        "# Bootstrap\n\nSee [README](./README.md).\n",
+    )
+    .unwrap();
+    fs::write(
+        kp.join("manifest.json"),
+        format!(
+            r#"{{
+  "schemaVersion": "1.0.0",
+  "version": "{ver}",
+  "core": [
+    {{"id": "agents", "source": "templates/core/AGENTS.md", "target": "AGENTS.md"}},
+    {{"id": "index", "source": "templates/core/.agents/INDEX.md", "target": ".agents/INDEX.md"}},
+    {{"id": "rule-eng", "source": "templates/core/.agents/rules/engineering.md", "target": ".agents/rules/engineering.md"}},
+    {{"id": "skill-orient", "source": "templates/core/.agents/skills/orient-codebase/SKILL.md", "target": ".agents/skills/orient-codebase/SKILL.md"}}
+  ],
+  "shims": [
+    {{"id": "claude", "source": "templates/shims/CLAUDE.md", "target": "CLAUDE.md"}}
+  ],
+  "packs": [
+    {{"id": "rust", "manifest": "templates/stacks/rust/pack.json"}}
+  ],
+  "domains": [
+    {{"id": "testing-architecture", "manifest": "templates/domains/testing-architecture/pack.json"}}
+  ],
+  "presets": {{
+    "default": {{"domains": ["testing-architecture"]}}
+  }},
+  "placeholders": {{
+    "PROJECT_NAME": "Project display name"
+  }}
+}}"#
+        ),
+    )
+    .unwrap();
+
+    let kit_ok = run_cli(&["validate-kit", "--target", kp.to_str().unwrap(), "--json"]);
+    assert_eq!(
+        kit_ok.code, 0,
+        "validate-kit failed: stdout={} stderr={}",
+        kit_ok.stdout, kit_ok.stderr
+    );
+    let kit_json = parse_stdout_json(&kit_ok);
+    assert_eq!(kit_json.get("ok"), Some(&JsonValue::Bool(true)));
+
+    // Introduce dogfood drift and broken link -> must fail with clear diagnostics
+    fs::write(kp.join(".agents/rules/engineering.md"), "# Drifted\n").unwrap();
+    fs::write(
+        kp.join("BOOTSTRAP.md"),
+        "# Bootstrap\n\nSee [Broken](./does-not-exist.md).\n",
+    )
+    .unwrap();
+    let kit_fail = run_cli(&["validate-kit", "--target", kp.to_str().unwrap(), "--json"]);
+    assert_eq!(kit_fail.code, 1);
+    let fail_json = parse_stdout_json(&kit_fail);
+    let fail_errs = fail_json
+        .get("errors")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert!(
+        fail_errs
+            .iter()
+            .any(|e| e.as_str().unwrap_or("").contains("Dogfood parity"))
+    );
+    assert!(
+        fail_errs
+            .iter()
+            .any(|e| e.as_str().unwrap_or("").contains("Broken relative link"))
+    );
+}
+
+#[test]
+fn eval_validate_check_fixtures_and_export_matrix() {
+    // 1. Default `eval --validate --json`
+    let val_res = run_cli(&["eval", "--validate", "--json"]);
+    assert_eq!(
+        val_res.code, 0,
+        "stdout={} stderr={}",
+        val_res.stdout, val_res.stderr
+    );
+    let val_json = parse_stdout_json(&val_res);
+    assert_eq!(val_json.get("ok"), Some(&JsonValue::Bool(true)));
+    assert_eq!(val_json.get("armCount"), Some(&JsonValue::Int(3)));
+    assert_eq!(val_json.get("taskCount"), Some(&JsonValue::Int(10)));
+
+    // 2. `eval --check-fixtures --json` materializes all 30 fixtures (10 tasks x 3 arms)
+    let fix_res = run_cli(&["eval", "--check-fixtures", "--json"]);
+    assert_eq!(
+        fix_res.code, 0,
+        "stdout={} stderr={}",
+        fix_res.stdout, fix_res.stderr
+    );
+    let fix_json = parse_stdout_json(&fix_res);
+    assert_eq!(fix_json.get("ok"), Some(&JsonValue::Bool(true)));
+    assert_eq!(fix_json.get("tasksChecked"), Some(&JsonValue::Int(10)));
+    assert_eq!(
+        fix_json.get("fixturesMaterialized"),
+        Some(&JsonValue::Int(30))
+    );
+
+    // 3. `eval --export-matrix --format json` and `--format markdown`
+    let mat_json_res = run_cli(&["eval", "--export-matrix", "--format", "json"]);
+    assert_eq!(mat_json_res.code, 0, "stderr={}", mat_json_res.stderr);
+    let mat_json = parse_stdout_json(&mat_json_res);
+    assert_eq!(mat_json.get("totalRuns"), Some(&JsonValue::Int(90)));
+
+    let mat_md_res = run_cli(&["eval", "--export-matrix", "--format", "markdown"]);
+    assert_eq!(mat_md_res.code, 0);
+    assert!(mat_md_res.stdout.contains("# Run Plan:"));
+    assert!(mat_md_res.stdout.contains("t1-localized-bugfix"));
+
+    // 4. Rejects malformed tasks.json (unknown skill ID & missing audit groundTruth)
+    let dir = TempDir::new("bad-eval");
+    let bad_tasks = dir.path().join("bad_tasks.json");
+    fs::write(
+        &bad_tasks,
+        r#"{
+  "schemaVersion": "1.0.0",
+  "suite": "bad-suite",
+  "arms": [{"id": "bare"}, {"id": "init-auto"}, {"id": "interlinked"}],
+  "tasks": [
+    {
+      "id": "t-bad",
+      "title": "Bad Audit",
+      "tier": 3,
+      "category": "security-audit",
+      "packs": ["rust"],
+      "domains": [],
+      "prompt": "Audit it",
+      "setupSpec": {},
+      "verification": {},
+      "expectedSkills": ["nonexistent-skill-id-xyz"],
+      "metrics": ["solve_rate", "bogus_metric"]
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+    let bad_out = run_cli(&[
+        "eval",
+        "--validate",
+        "--tasks",
+        bad_tasks.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(bad_out.code, 1);
+    let bad_j = parse_stdout_json(&bad_out);
+    assert_eq!(bad_j.get("ok"), Some(&JsonValue::Bool(false)));
+    let b_errs = bad_j.get("errors").and_then(JsonValue::as_array).unwrap();
+    assert!(b_errs.len() >= 3, "got: {b_errs:?}");
+}
+
+#[test]
+fn workflow_run_guard_fragment_orchestrate_check_and_stealth_emit() {
+    let dir = TempDir::new("workflow-day2");
+    let root = dir.path().to_str().unwrap();
+
+    // Pre-create `.git/info` so `--stealth` appends to `.git/info/exclude` without touching `.gitignore`
+    fs::create_dir_all(dir.path().join(".git/info")).unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/lib.rs"), "pub fn ok() -> i32 { 1 }\n").unwrap();
+
+    // 1. `init --stealth --emit-agents --emit-commands`
+    let init_res = run_cli(&[
+        "init",
+        "--target",
+        root,
+        "--packs",
+        "rust",
+        "--stealth",
+        "--emit-agents",
+        "--emit-commands",
+        "--json",
+    ]);
+    assert_eq!(init_res.code, 0, "stderr: {}", init_res.stderr);
+    let init_j = parse_stdout_json(&init_res);
+    assert_eq!(init_j.get("stealth"), Some(&JsonValue::Bool(true)));
+    assert_eq!(init_j.get("emitAgents"), Some(&JsonValue::Bool(true)));
+    assert_eq!(init_j.get("emitCommands"), Some(&JsonValue::Bool(true)));
+
+    assert!(
+        !dir.path().join(".gitignore").exists(),
+        "stealth mode must not touch .gitignore"
+    );
+    let exclude_text = fs::read_to_string(dir.path().join(".git/info/exclude")).unwrap();
+    assert!(exclude_text.contains("AGENTS.md"));
+    assert!(exclude_text.contains(".agents/"));
+    assert!(exclude_text.contains(".claude/"));
+
+    for role in [
+        "interlinked-explorer",
+        "interlinked-worker",
+        "interlinked-verifier",
+    ] {
+        assert!(
+            dir.path()
+                .join(format!(".claude/agents/{role}.md"))
+                .is_file(),
+            "missing agent role {role}"
+        );
+    }
+    for cmd_name in [
+        "orchestrate",
+        "doctor",
+        "ship",
+        "audit",
+        "spec",
+        "gc",
+        "handoff",
+    ] {
+        assert!(
+            dir.path()
+                .join(format!(".claude/commands/{cmd_name}.md"))
+                .is_file(),
+            "missing command {cmd_name}"
+        );
+    }
+
+    // 2. `check` alias for `verify`
+    let chk_res = run_cli(&["check", "--target", root, "--json"]);
+    assert_eq!(
+        chk_res.code, 0,
+        "stdout={} stderr={}",
+        chk_res.stdout, chk_res.stderr
+    );
+    assert_eq!(
+        parse_stdout_json(&chk_res).get("ok"),
+        Some(&JsonValue::Bool(true))
+    );
+
+    // 3. `run`: silent pass + 3x stuck-loop repeat breaker
+    #[cfg(windows)]
+    let pass_cmd = &[
+        "run",
+        "--target",
+        root,
+        "--label",
+        "smoke",
+        "--json",
+        "--",
+        "cmd.exe",
+        "/C",
+        "echo line1 & echo line2",
+    ];
+    #[cfg(not(windows))]
+    let pass_cmd = &[
+        "run",
+        "--target",
+        root,
+        "--label",
+        "smoke",
+        "--json",
+        "--",
+        "/bin/sh",
+        "-c",
+        "printf 'line1\\nline2\\n'",
+    ];
+    let pass_out = run_cli(pass_cmd);
+    assert_eq!(pass_out.code, 0, "stderr: {}", pass_out.stderr);
+    let pass_json = parse_stdout_json(&pass_out);
+    assert_eq!(pass_json.get("ok"), Some(&JsonValue::Bool(true)));
+
+    #[cfg(windows)]
+    let fail_args = &[
+        "run",
+        "--target",
+        root,
+        "--label",
+        "loop-test",
+        "--json",
+        "--",
+        "cmd.exe",
+        "/C",
+        "echo error: boom 0x1234abcd & exit /B 7",
+    ];
+    #[cfg(not(windows))]
+    let fail_args = &[
+        "run",
+        "--target",
+        root,
+        "--label",
+        "loop-test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "-c",
+        "echo 'error: boom 0x1234abcd'; exit 7",
+    ];
+    let f1 = run_cli(fail_args);
+    assert_eq!(f1.code, 7);
+    assert_eq!(parse_stdout_json(&f1).get("stuck"), Some(&JsonValue::Null));
+    let _f2 = run_cli(fail_args);
+    let f3 = run_cli(fail_args);
+    assert_eq!(
+        parse_stdout_json(&f3)
+            .get("stuck")
+            .and_then(JsonValue::as_str),
+        Some("repeat")
+    );
+
+    // 4. `guard`: AI trailer rejection + secret filename & token scanning
+    let msg_bad = dir.path().join("COMMIT_EDITMSG");
+    fs::write(
+        &msg_bad,
+        "feat: add parser\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n",
+    )
+    .unwrap();
+    let g_msg_fail = run_cli(&[
+        "guard",
+        "--target",
+        root,
+        "--commit-msg",
+        msg_bad.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(g_msg_fail.code, 1);
+
+    let g_msg_allow = run_cli(&[
+        "guard",
+        "--target",
+        root,
+        "--commit-msg",
+        msg_bad.to_str().unwrap(),
+        "--allow-ai-trailers",
+        "--json",
+    ]);
+    assert_eq!(g_msg_allow.code, 0);
+
+    fs::write(dir.path().join(".env"), "PORT=8080\n").unwrap();
+    fs::write(dir.path().join(".env.example"), "PORT=8080\n").unwrap();
+    fs::write(
+        dir.path().join("src/secret.rs"),
+        "const KEY: &str = \"sk-ant-1234567890abcdef123456\";\n",
+    )
+    .unwrap();
+
+    let g_example_ok = run_cli(&[
+        "guard",
+        "--target",
+        root,
+        "--scan-paths",
+        ".env.example",
+        "--json",
+    ]);
+    assert_eq!(g_example_ok.code, 0);
+
+    let g_secret_fail = run_cli(&[
+        "guard",
+        "--target",
+        root,
+        "--scan-paths",
+        ".env,src/secret.rs",
+        "--json",
+    ]);
+    assert_eq!(g_secret_fail.code, 1);
+    let g_violations = parse_stdout_json(&g_secret_fail)
+        .get("violations")
+        .and_then(JsonValue::as_array)
+        .unwrap()
+        .len();
+    assert_eq!(g_violations, 2);
+
+    // 5. `fragment`: new -> list -> preview -> rollup
+    let fn_out = run_cli(&[
+        "fragment",
+        "new",
+        "--target",
+        root,
+        "--title",
+        "Streamable HTTP MCP endpoint",
+        "--kind",
+        "added",
+        "--id",
+        "mcp-http",
+        "--body",
+        "Supports Bearer auth and Origin allowlist.",
+        "--json",
+    ]);
+    assert_eq!(fn_out.code, 0, "stderr: {}", fn_out.stderr);
+
+    let fl_out = parse_stdout_json(&run_cli(&["fragment", "list", "--target", root, "--json"]));
+    assert_eq!(fl_out.get("count"), Some(&JsonValue::Int(1)));
+
+    let fp_out = run_cli(&["fragment", "preview", "--target", root]);
+    assert_eq!(fp_out.code, 0);
+    assert!(fp_out.stdout.contains("Streamable HTTP MCP endpoint"));
+
+    fs::write(
+        dir.path().join("CHANGELOG.md"),
+        "# Changelog\n\n<!-- interlinked:fragments -->\n",
+    )
+    .unwrap();
+    let fr_out = parse_stdout_json(&run_cli(&[
+        "fragment",
+        "rollup",
+        "--target",
+        root,
+        "--into",
+        "CHANGELOG.md",
+        "--json",
+    ]));
+    assert_eq!(fr_out.get("rolledUp"), Some(&JsonValue::Int(1)));
+    let changelog = fs::read_to_string(dir.path().join("CHANGELOG.md")).unwrap();
+    assert!(changelog.contains("Streamable HTTP MCP endpoint"));
+    assert!(!dir.path().join("docs/fragments/mcp-http.md").exists());
+
+    // 6. `orchestrate`: plan (--write-tasks) -> status -> verify (blocked -> done -> pass)
+    fs::create_dir_all(dir.path().join("crates/alpha")).unwrap();
+    fs::create_dir_all(dir.path().join("crates/beta")).unwrap();
+    fs::write(dir.path().join("crates/alpha/lib.rs"), "pub fn a() {}\n").unwrap();
+    fs::write(dir.path().join("crates/beta/lib.rs"), "pub fn b() {}\n").unwrap();
+
+    let plan_out = run_cli(&[
+        "orchestrate",
+        "plan",
+        "--target",
+        root,
+        "--goal",
+        "Ship pure-Rust v21",
+        "--files",
+        "crates/alpha/lib.rs,crates/beta/lib.rs",
+        "--workers",
+        "2",
+        "--write-tasks",
+        "--json",
+    ]);
+    assert_eq!(plan_out.code, 0, "stderr: {}", plan_out.stderr);
+    let plan_j = parse_stdout_json(&plan_out);
+    assert_eq!(plan_j.get("workerCount"), Some(&JsonValue::Int(2)));
+    assert_eq!(plan_j.get("tasksWritten"), Some(&JsonValue::Bool(true)));
+
+    let status_j = parse_stdout_json(&run_cli(&[
+        "orchestrate",
+        "status",
+        "--target",
+        root,
+        "--json",
+    ]));
+    assert_eq!(
+        status_j
+            .get("counts")
+            .and_then(|c| c.get("total"))
+            .and_then(JsonValue::as_i64),
+        Some(3)
+    );
+
+    // Blocked while O-W1 and O-W2 are pending
+    let ver_blocked = run_cli(&["orchestrate", "verify", "--target", root, "--json"]);
+    assert_eq!(ver_blocked.code, 1);
+    assert_eq!(
+        parse_stdout_json(&ver_blocked)
+            .get("verdict")
+            .and_then(JsonValue::as_str),
+        Some("FAN_IN_BLOCKED")
+    );
+
+    // Claim and complete O-W1 and O-W2 -> orchestrate verify passes!
+    for tid in ["O-W1", "O-W2"] {
+        assert_eq!(
+            run_cli(&[
+                "tasks", "claim", "--id", tid, "--owner", "w", "--target", root
+            ])
+            .code,
+            0
+        );
+        assert_eq!(
+            run_cli(&["tasks", "done", "--id", tid, "--target", root]).code,
+            0
+        );
+    }
+
+    let ver_pass = run_cli(&["orchestrate", "verify", "--target", root, "--json"]);
+    assert_eq!(
+        ver_pass.code, 0,
+        "stdout={} stderr={}",
+        ver_pass.stdout, ver_pass.stderr
+    );
+    assert_eq!(
+        parse_stdout_json(&ver_pass)
+            .get("verdict")
+            .and_then(JsonValue::as_str),
+        Some("VERIFIED_PASS")
+    );
+
+    // 7. `mcp` Streamable HTTP CLI flags in schema & usage validation
+    let mcp_schema = parse_stdout_json(&run_cli(&["schema", "--command", "mcp"]));
+    let mcp_opts = mcp_schema
+        .get("commands")
+        .and_then(|c| c.get("mcp"))
+        .and_then(|m| m.get("options"))
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    for expected_flag in [
+        "--http",
+        "--endpoint",
+        "--auth-token",
+        "--allow-origin",
+        "--no-auth",
+        "--max-requests",
+    ] {
+        assert!(
+            mcp_opts.iter().any(|o| o.as_str() == Some(expected_flag)),
+            "missing {expected_flag} in mcp schema"
+        );
+    }
+    let bad_mcp = run_cli(&[
+        "mcp",
+        "--http",
+        "127.0.0.1:0",
+        "--max-requests",
+        "not-a-num",
+    ]);
+    assert_eq!(bad_mcp.code, 2);
+}
+
+#[test]
+fn pr_check_loc_lockfile_exclusion_and_mixed_governance_split() {
+    let dir = TempDir::new("pr-check-git");
+    let root = dir.path().to_str().unwrap();
+
+    // Initialize isolated git repository with a baseline commit
+    let git_ok = |args: &[&str]| {
+        let st = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success(), "git {args:?} failed");
+    };
+
+    git_ok(&["init"]);
+    git_ok(&["config", "user.name", "interlinked-test"]);
+    git_ok(&["config", "user.email", "test@interlinked.local"]);
+    git_ok(&["config", "commit.gpgsign", "false"]);
+
+    assert_eq!(
+        run_cli(&[
+            "apply",
+            "--target",
+            root,
+            "--packs",
+            "rust",
+            "--emit-agents",
+            "--emit-commands",
+        ])
+        .code,
+        0
+    );
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/lib.rs"), "pub fn v1() -> i32 { 1 }\n").unwrap();
+    fs::write(dir.path().join("Cargo.lock"), "# lock v1\n").unwrap();
+
+    git_ok(&["add", "-A"]);
+    git_ok(&["commit", "-m", "chore: baseline"]);
+
+    // 1. Modify only app source + huge Cargo.lock -> Cargo.lock excluded, Ready-For-Draft-PR
+    fs::write(
+        dir.path().join("src/lib.rs"),
+        "pub fn v1() -> i32 { 2 }\npub fn v2() -> i32 { 3 }\n",
+    )
+    .unwrap();
+    let big_lock: String = (0..500).map(|i| format!("pkg-{i} = \"1.0.0\"\n")).collect();
+    fs::write(dir.path().join("Cargo.lock"), big_lock).unwrap();
+
+    let pr_ready = run_cli(&["pr-check", "--target", root, "--max-loc", "20", "--json"]);
+    assert_eq!(pr_ready.code, 0, "stderr: {}", pr_ready.stderr);
+    let ready_j = parse_stdout_json(&pr_ready);
+    assert_eq!(
+        ready_j.get("status").and_then(JsonValue::as_str),
+        Some("Ready-For-Draft-PR")
+    );
+    assert!(
+        ready_j
+            .get("logicLocChanged")
+            .and_then(JsonValue::as_i64)
+            .unwrap()
+            <= 5
+    );
+
+    // 2. Also touch AGENTS.md alongside src/lib.rs -> Needs-Split (exit 1 under --strict)
+    let mut agents = fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+    agents.push_str("\n<!-- local note -->\n");
+    fs::write(dir.path().join("AGENTS.md"), agents).unwrap();
+
+    let pr_split = run_cli(&["pr-check", "--target", root, "--strict", "--json"]);
+    assert_eq!(pr_split.code, 1);
+    let split_j = parse_stdout_json(&pr_split);
+    assert_eq!(
+        split_j.get("status").and_then(JsonValue::as_str),
+        Some("Needs-Split")
+    );
+}
+
+#[test]
+fn compiled_binary_mcp_streamable_http_gemini_connector_roundtrip() {
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    let dir = TempDir::new("mcp-http-bin");
+    assert_eq!(
+        run_cli(&[
+            "init",
+            "--target",
+            dir.path().to_str().unwrap(),
+            "--packs",
+            "rust"
+        ])
+        .code,
+        0
+    );
+
+    // Reserve an ephemeral port cleanly, release it, and immediately bind the CLI server
+    let port = {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().port()
+    };
+    let bind_addr = format!("127.0.0.1:{port}");
+
+    let mut child = Command::new(BIN)
+        .args([
+            "mcp",
+            "--target",
+            dir.path().to_str().unwrap(),
+            "--http",
+            &bind_addr,
+            "--max-requests",
+            "3",
+        ])
+        .env("INTERLINKED_MCP_TOKEN", "gemini-connector-secret")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let send_http = |body: &str| -> String {
+        let mut last_err = None;
+        for _ in 0..40 {
+            match TcpStream::connect(&bind_addr) {
+                Ok(mut stream) => {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let req = format!(
+                        "POST /mcp HTTP/1.1\r\n\
+                         Host: {bind_addr}\r\n\
+                         Origin: https://gemini.google.com\r\n\
+                         Authorization: Bearer gemini-connector-secret\r\n\
+                         Accept: application/json\r\n\
+                         Content-Type: application/json\r\n\
+                         Content-Length: {}\r\n\
+                         Connection: close\r\n\r\n\
+                         {body}",
+                        body.len()
+                    );
+                    stream.write_all(req.as_bytes()).unwrap();
+                    stream.flush().unwrap();
+                    let mut resp = String::new();
+                    stream.read_to_string(&mut resp).unwrap();
+                    return resp;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+        panic!("failed to connect to {bind_addr}: {last_err:?}");
+    };
+
+    // 1. Gemini Custom MCP Connector `initialize` (2025-06-18)
+    let r1 = send_http(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"google-gemini","version":"1.0"}}}"#,
+    );
+    assert!(r1.starts_with("HTTP/1.1 200"), "resp1={r1}");
+    assert!(
+        r1.to_ascii_lowercase().contains("mcp-session-id:"),
+        "missing session header: {r1}"
+    );
+    assert!(r1.contains("\"2025-06-18\""), "resp1={r1}");
+
+    // 2. Stateless `interlinked_check_diff` oracle over HTTP
+    let r2 = send_http(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"interlinked_check_diff","arguments":{"path":"tests/auth.test.ts","content":"it.skip('bypasses auth', () => {});\nconst k = 'sk-ant-1234567890abcdef123456';\n"}}}"#,
+    );
+    assert!(r2.starts_with("HTTP/1.1 200"), "resp2={r2}");
+    assert!(r2.contains("floor-guard-ratchet"), "resp2={r2}");
+
+    // 3. Embedded `interlinked://theories/frontier-theories` MCP resource over HTTP
+    let r3 = send_http(
+        r#"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"interlinked://theories/frontier-theories"}}"#,
+    );
+    assert!(r3.starts_with("HTTP/1.1 200"), "resp3={r3}");
+    assert!(r3.contains("Shannon"), "resp3={r3}");
+
+    let status = child.wait().unwrap();
+    assert!(status.success(), "mcp --http exited with {status}");
+}
+
+#[test]
+fn install_hooks_all_nine_runtimes_and_uninstall_roundtrip() {
+    let dir = TempDir::new("install-hooks-9");
+    let root = dir.path().to_str().unwrap();
+    fs::create_dir_all(dir.path().join(".git/hooks")).unwrap();
+
+    // Preserve pre-existing custom key in `.claude/settings.json`
+    fs::create_dir_all(dir.path().join(".claude")).unwrap();
+    fs::write(
+        dir.path().join(".claude/settings.json"),
+        "{\"theme\":\"dark\"}\n",
+    )
+    .unwrap();
+
+    let inst = run_cli(&[
+        "install-hooks",
+        "--target",
+        root,
+        "--agent",
+        "all",
+        "--json",
+    ]);
+    assert_eq!(inst.code, 0, "stderr: {}", inst.stderr);
+    let inst_j = parse_stdout_json(&inst);
+    assert_eq!(inst_j.get("ok"), Some(&JsonValue::Bool(true)));
+    let entries = inst_j.get("entries").and_then(JsonValue::as_array).unwrap();
+    // 8 agent CLIs + 2 git hooks (pre-commit & commit-msg) = 10 entries
+    assert_eq!(entries.len(), 10, "entries={entries:?}");
+
+    for rel in [
+        ".agents/hooks.json",
+        ".claude/settings.json",
+        ".cursor/hooks.json",
+        ".opencode/plugins/interlinked/index.js",
+        ".gemini/settings.json",
+        ".codex/hooks.json",
+        ".github/hooks/interlinked.json",
+        ".windsurf/hooks.json",
+        ".git/hooks/pre-commit",
+        ".git/hooks/commit-msg",
+    ] {
+        assert!(dir.path().join(rel).is_file(), "missing hook file {rel}");
+    }
+
+    let claude_raw = fs::read_to_string(dir.path().join(".claude/settings.json")).unwrap();
+    assert!(claude_raw.contains("\"theme\": \"dark\""));
+    assert!(claude_raw.contains("interlinked hook"));
+
+    // Uninstall removes managed hooks while preserving `.claude/settings.json` `"theme": "dark"`
+    let uninst = run_cli(&[
+        "install-hooks",
+        "--target",
+        root,
+        "--agent",
+        "all",
+        "--uninstall",
+        "--json",
+    ]);
+    assert_eq!(uninst.code, 0, "stderr: {}", uninst.stderr);
+    let claude_after = fs::read_to_string(dir.path().join(".claude/settings.json")).unwrap();
+    assert!(claude_after.contains("\"theme\": \"dark\""));
+    assert!(!claude_after.contains("interlinked hook"));
+    assert!(!dir.path().join(".git/hooks/pre-commit").exists());
 }

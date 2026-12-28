@@ -8,7 +8,7 @@ use interlinked_core::CoreError;
 use interlinked_core::config::{AutonomyLevel, RepoConfig, SandboxMode};
 use interlinked_core::json::JsonValue;
 use interlinked_core::registry::Registry;
-use interlinked_core::util::atomic_write_lf;
+use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
 use interlinked_gates::{GateWriteStatus, GeneratedGate, compile_gates};
 
 #[derive(Debug, Clone)]
@@ -19,6 +19,9 @@ pub(crate) struct InitOptions {
     pub(crate) sandbox: Option<SandboxMode>,
     pub(crate) compile_gates: bool,
     pub(crate) force: bool,
+    pub(crate) stealth: bool,
+    pub(crate) emit_agents: bool,
+    pub(crate) emit_commands: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -27,6 +30,9 @@ pub(crate) struct InitReport {
     pub(crate) detected_packs: Vec<String>,
     pub(crate) agents_status: &'static str,
     pub(crate) gates: Vec<GeneratedGate>,
+    pub(crate) stealth: bool,
+    pub(crate) emit_agents: bool,
+    pub(crate) emit_commands: bool,
 }
 
 impl InitReport {
@@ -84,6 +90,12 @@ impl InitReport {
         root.insert(
             "agentsMd".to_string(),
             JsonValue::Str(self.agents_status.to_string()),
+        );
+        root.insert("stealth".to_string(), JsonValue::Bool(self.stealth));
+        root.insert("emitAgents".to_string(), JsonValue::Bool(self.emit_agents));
+        root.insert(
+            "emitCommands".to_string(),
+            JsonValue::Bool(self.emit_commands),
         );
         let gates_json: Vec<JsonValue> = self
             .gates
@@ -153,8 +165,9 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
 
     cfg.save(repo_root)?;
 
-    let agents_path = repo_root.join("AGENTS.md");
-    let agents_status = if agents_path.is_file() && !opts.force {
+    let agents_path = canonicalize_confined(repo_root, Path::new("AGENTS.md"))?;
+    let existed_before = agents_path.is_file();
+    let agents_status = if existed_before && !opts.force {
         "preserved"
     } else {
         let project_name = repo_root
@@ -164,14 +177,19 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
             .unwrap_or("project");
         let content = render_agents_md(project_name, &cfg);
         atomic_write_lf(&agents_path, &content)?;
-        if agents_path.is_file() && opts.force {
-            "written"
-        } else {
-            "created"
-        }
+        if existed_before { "written" } else { "created" }
     };
 
     install_catalog(repo_root, &cfg, opts.force)?;
+    if opts.emit_agents {
+        emit_claude_agents(repo_root, opts.force)?;
+    }
+    if opts.emit_commands {
+        emit_claude_commands(repo_root, opts.force)?;
+    }
+    if opts.stealth {
+        apply_stealth_git_exclude(repo_root)?;
+    }
     crate::catalog::write_lockfile(repo_root, &cfg.packs, &cfg.domains, None)?;
 
     let gates = if opts.compile_gates {
@@ -185,7 +203,166 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         detected_packs,
         agents_status,
         gates,
+        stealth: opts.stealth,
+        emit_agents: opts.emit_agents,
+        emit_commands: opts.emit_commands,
     })
+}
+
+fn apply_stealth_git_exclude(repo_root: &Path) -> Result<(), CoreError> {
+    let dot_git = repo_root.join(".git");
+    let git_dir = if dot_git.is_file() {
+        let raw = fs::read_to_string(&dot_git).unwrap_or_default();
+        if let Some(rest) = raw.trim().strip_prefix("gitdir:") {
+            let p = Path::new(rest.trim());
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                repo_root.join(p)
+            }
+        } else {
+            dot_git
+        }
+    } else {
+        dot_git
+    };
+
+    let info_dir = git_dir.join("info");
+    if !info_dir.is_dir() {
+        return Ok(());
+    }
+
+    let exclude_path = info_dir.join("exclude");
+    let current = fs::read_to_string(&exclude_path).unwrap_or_default();
+    let mut updated = current.replace("\r\n", "\n").replace('\r', "\n");
+    let mut changed = false;
+
+    for entry in ["AGENTS.md", ".agents/", ".claude/"] {
+        if !updated.lines().any(|line| line.trim() == entry) {
+            if !updated.is_empty() && !updated.ends_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str(entry);
+            updated.push('\n');
+            changed = true;
+        }
+    }
+
+    if changed {
+        atomic_write_lf(&exclude_path, &updated)?;
+    }
+    Ok(())
+}
+
+fn emit_claude_agents(repo_root: &Path, force: bool) -> Result<(), CoreError> {
+    let roles: &[(&str, &str)] = &[
+        (
+            ".claude/agents/interlinked-explorer.md",
+            "---\n\
+             name: interlinked-explorer\n\
+             description: Read-only blast-radius and codebase scout mapping structure and impact before edits.\n\
+             tools: Read, Grep, Glob, Bash\n\
+             ---\n\n\
+             Operate strictly read-only; never create, edit, or delete files.\n\
+             Follow `AGENTS.md` and `.agents/skills/orient-codebase/SKILL.md`.\n\
+             Run `interlinked map --target .` and `interlinked impact --target . --files <csv>`.\n\
+             Return affected files, public contracts, and targeted tests concisely.\n",
+        ),
+        (
+            ".claude/agents/interlinked-worker.md",
+            "---\n\
+             name: interlinked-worker\n\
+             description: Disjoint file-lease implementation worker executing scoped slices under backpressure.\n\
+             tools: Read, Edit, Write, MultiEdit, Grep, Glob, Bash\n\
+             ---\n\n\
+             Edit strictly inside your assigned file-lease globs; never touch `AGENTS.md`, `.agents/`, or sibling shards.\n\
+             Follow `AGENTS.md`, `.agents/INDEX.md`, and `.agents/skills/agent-orchestration/SKILL.md`.\n\
+             Run targeted tests via `interlinked run --target . -- <test_cmd>`.\n\
+             Record completion via `interlinked tasks done --id <id> --target .` and report modified files and evidence.\n",
+        ),
+        (
+            ".claude/agents/interlinked-verifier.md",
+            "---\n\
+             name: interlinked-verifier\n\
+             description: Fresh-context Two-Stage Gatekeeper verifier auditing spec compliance and quality read-only.\n\
+             tools: Read, Grep, Glob, Bash\n\
+             ---\n\n\
+             Never edit source files; audit with zero builder confirmation bias.\n\
+             Follow `.agents/skills/agent-orchestration/SKILL.md` and `.agents/skills/convergent-audit/SKILL.md`.\n\
+             Stage 1: verify each requirement binary PASS/FAIL against diff and tests.\n\
+             Stage 2: audit security/architecture and run `interlinked orchestrate verify --target .`.\n",
+        ),
+    ];
+
+    for &(rel, body) in roles {
+        let dest = canonicalize_confined(repo_root, Path::new(rel))?;
+        if !dest.is_file() || force {
+            atomic_write_lf(&dest, body)?;
+        }
+    }
+    Ok(())
+}
+
+fn emit_claude_commands(repo_root: &Path, force: bool) -> Result<(), CoreError> {
+    let specs: &[(&str, &str, &str, &str)] = &[
+        (
+            "orchestrate",
+            "agent-orchestration",
+            "orchestrate plan --target . --goal \"<goal>\" --write-tasks",
+            "Plan disjoint multi-agent worker shards, task leases, and blind verifier gate.",
+        ),
+        (
+            "doctor",
+            "audit-context",
+            "doctor --target .",
+            "Run unified 0-100 harness health dashboard and prioritized remediations.",
+        ),
+        (
+            "ship",
+            "git-pr-workflow",
+            "pr-check --target .",
+            "Evaluate PR scope isolation, LOC budget, and Draft PR readiness.",
+        ),
+        (
+            "audit",
+            "convergent-audit",
+            "verify --target .",
+            "Run bounded convergent security, architecture, and fitness audit.",
+        ),
+        (
+            "spec",
+            "spec-feature",
+            "impact --target . --files <csv>",
+            "Author lean Given/When/Then acceptance spec and map blast radius.",
+        ),
+        (
+            "gc",
+            "garbage-collect",
+            "doctor --target .",
+            "Sweep stale assurance SHAs, expired retire-when tags, and context entropy.",
+        ),
+        (
+            "handoff",
+            "session-handoff",
+            "tasks list --target .",
+            "Write concise gitignored .agents/handoff.md before switching sessions or agents.",
+        ),
+    ];
+
+    for &(cmd_name, skill_name, cli_args, desc) in specs {
+        let rel = format!(".claude/commands/{cmd_name}.md");
+        let dest = canonicalize_confined(repo_root, Path::new(&rel))?;
+        if !dest.is_file() || force {
+            let body = format!(
+                "---\ndescription: {desc}\n---\n\n\
+                 Read and follow `.agents/skills/{skill_name}/SKILL.md` for `$ARGUMENTS`.\n\
+                 Run `interlinked {cli_args}` for deterministic checks.\n\
+                 Do not duplicate rules here; `AGENTS.md` and `.agents/` are authoritative.\n"
+            );
+            atomic_write_lf(&dest, &body)?;
+        }
+    }
+    Ok(())
 }
 
 const TBD_CMD: &str = "TBD — populate after first module/test is added";
@@ -282,7 +459,7 @@ fn copy_registry_file(
     target_rel: &str,
     force: bool,
 ) -> Result<(), CoreError> {
-    let dest = repo_root.join(target_rel);
+    let dest = canonicalize_confined(repo_root, Path::new(target_rel))?;
     if dest.is_file() && !force {
         return Ok(());
     }

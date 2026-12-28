@@ -1,12 +1,15 @@
 #![forbid(unsafe_code)]
-//! `interlinked` v20 single-binary Rust CLI.
+//! `interlinked` v21 single-binary Rust CLI.
 
 mod catalog;
 mod commands;
 mod detect;
+mod eval;
 mod hooks;
 mod init;
 mod setup_global;
+mod validate_kit;
+mod workflow;
 
 use std::env;
 use std::process::ExitCode;

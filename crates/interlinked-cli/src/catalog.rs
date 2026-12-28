@@ -10,7 +10,7 @@ use interlinked_core::config::RepoConfig;
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::registry::Registry;
 use interlinked_core::sha256::sha256_hex;
-use interlinked_core::util::atomic_write_lf;
+use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
 
 use crate::detect::{
     detect_domains, detect_packs_from_scan, load_manifest, match_preset, scan_repo,
@@ -98,7 +98,7 @@ pub(crate) fn write_lockfile(
     let mut managed = BTreeMap::new();
     for (target, (source, content)) in managed_src {
         let up_sha = sha256_hex(&content.as_bytes().replace_crlf());
-        let disk = repo_root.join(&target);
+        let disk = canonicalize_confined(repo_root, Path::new(&target))?;
         if disk.is_file() {
             let current = fs::read(&disk)?;
             let cur_sha = sha256_hex(&current);
@@ -131,7 +131,7 @@ pub(crate) fn write_lockfile(
     lock.insert("packs".to_string(), json_str_array(packs));
     lock.insert("domains".to_string(), json_str_array(domains));
     lock.insert("managedFiles".to_string(), JsonValue::Object(managed));
-    let path = repo_root.join(LOCK_REL);
+    let path = canonicalize_confined(repo_root, Path::new(LOCK_REL))?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -161,10 +161,13 @@ pub(crate) fn run_inspect(repo_root: &Path) -> Result<JsonValue, CoreError> {
 }
 
 pub(crate) struct ApplyOptions {
-    pub packs: Option<Vec<String>>,
-    pub domains: Vec<String>,
-    pub preset: Option<String>,
-    pub force: bool,
+    pub(crate) packs: Option<Vec<String>>,
+    pub(crate) domains: Vec<String>,
+    pub(crate) preset: Option<String>,
+    pub(crate) force: bool,
+    pub(crate) stealth: bool,
+    pub(crate) emit_agents: bool,
+    pub(crate) emit_commands: bool,
 }
 
 pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonValue, CoreError> {
@@ -208,6 +211,9 @@ pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonVal
             sandbox: None,
             compile_gates: false,
             force: opts.force,
+            stealth: opts.stealth,
+            emit_agents: opts.emit_agents,
+            emit_commands: opts.emit_commands,
         },
     )?;
     write_lockfile(
@@ -221,6 +227,12 @@ pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonVal
     root.insert("ok".to_string(), JsonValue::Bool(true));
     root.insert("packs".to_string(), json_str_array(&init.config.packs));
     root.insert("domains".to_string(), json_str_array(&init.config.domains));
+    root.insert("stealth".to_string(), JsonValue::Bool(opts.stealth));
+    root.insert("emitAgents".to_string(), JsonValue::Bool(opts.emit_agents));
+    root.insert(
+        "emitCommands".to_string(),
+        JsonValue::Bool(opts.emit_commands),
+    );
     Ok(JsonValue::Object(root))
 }
 
@@ -375,7 +387,7 @@ pub(crate) fn run_budget(repo_root: &Path, max_always: usize, max_desc: usize) -
 }
 
 pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, CoreError> {
-    let lock_path = repo_root.join(LOCK_REL);
+    let lock_path = canonicalize_confined(repo_root, Path::new(LOCK_REL))?;
     if !lock_path.is_file() {
         return Err(CoreError::NotFound(LOCK_REL.to_string()));
     }
@@ -414,7 +426,7 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
     let mut new_managed = BTreeMap::new();
 
     for (rel, (source, content)) in &upstream {
-        let dest = repo_root.join(rel);
+        let dest = canonicalize_confined(repo_root, Path::new(rel))?;
         let up_sha = sha256_hex(&content.as_bytes().replace_crlf());
         let prev_sha = managed_lock
             .get(rel)

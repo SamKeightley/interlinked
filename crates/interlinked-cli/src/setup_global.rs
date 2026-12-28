@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use interlinked_core::CoreError;
 use interlinked_core::json::{JsonValue, parse_json};
-use interlinked_core::util::atomic_write_lf;
+use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
 
 #[derive(Debug, Clone)]
 pub(crate) struct SetupEntry {
@@ -442,4 +442,362 @@ export default function interlinkedPlugin() {
 }
 "
     .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Per-repository 9-runtime hook installer (`interlinked install-hooks`)
+// ---------------------------------------------------------------------------
+
+const ALL_REPO_AGENTS: &[&str] = &[
+    "antigravity",
+    "claude",
+    "cursor",
+    "opencode",
+    "gemini",
+    "codex",
+    "copilot",
+    "windsurf",
+    "git",
+];
+
+pub(crate) fn expand_repo_agents(spec: &str) -> Result<Vec<&'static str>, String> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for raw in spec.split(',') {
+        let tok = raw.trim().to_ascii_lowercase();
+        if tok.is_empty() {
+            continue;
+        }
+        match tok.as_str() {
+            "all" => {
+                for &rt in ALL_REPO_AGENTS {
+                    if !out.contains(&rt) {
+                        out.push(rt);
+                    }
+                }
+            }
+            "agents" => {
+                for &rt in ALL_REPO_AGENTS {
+                    if rt != "git" && !out.contains(&rt) {
+                        out.push(rt);
+                    }
+                }
+            }
+            "antigravity" => push_unique(&mut out, "antigravity"),
+            "claude" => push_unique(&mut out, "claude"),
+            "cursor" => push_unique(&mut out, "cursor"),
+            "opencode" => push_unique(&mut out, "opencode"),
+            "gemini" => push_unique(&mut out, "gemini"),
+            "codex" => push_unique(&mut out, "codex"),
+            "copilot" => push_unique(&mut out, "copilot"),
+            "windsurf" => push_unique(&mut out, "windsurf"),
+            "git" => push_unique(&mut out, "git"),
+            other => {
+                return Err(format!(
+                    "unknown --agent '{other}' (expected antigravity|claude|cursor|opencode|gemini|codex|copilot|windsurf|git|agents|all or CSV)"
+                ));
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err("missing --agent runtime selection".to_string());
+    }
+    Ok(out)
+}
+
+fn push_unique(vec: &mut Vec<&'static str>, val: &'static str) {
+    if !vec.contains(&val) {
+        vec.push(val);
+    }
+}
+
+pub(crate) fn run_install_hooks(
+    repo_root: &Path,
+    agent_spec: &str,
+    dry_run: bool,
+    uninstall: bool,
+) -> Result<Vec<SetupEntry>, CoreError> {
+    let selected = expand_repo_agents(agent_spec).map_err(CoreError::MalformedConfig)?;
+    let mut entries = Vec::new();
+
+    for rt in selected {
+        match rt {
+            "antigravity" => {
+                let p = canonicalize_confined(repo_root, Path::new(".agents/hooks.json"))?;
+                if uninstall {
+                    entries.push(uninstall_json_hooks("antigravity", &p, dry_run)?);
+                } else {
+                    entries.push(write_or_merge_json(
+                        "antigravity",
+                        &p,
+                        build_antigravity_hooks(),
+                        dry_run,
+                    )?);
+                }
+            }
+            "claude" => {
+                let p = canonicalize_confined(repo_root, Path::new(".claude/settings.json"))?;
+                if uninstall {
+                    entries.push(uninstall_json_hooks("claude", &p, dry_run)?);
+                } else {
+                    let merged = merge_claude_settings(&p)?;
+                    entries.push(write_or_merge_json("claude", &p, merged, dry_run)?);
+                }
+            }
+            "cursor" => {
+                let p = canonicalize_confined(repo_root, Path::new(".cursor/hooks.json"))?;
+                if uninstall {
+                    entries.push(uninstall_json_hooks("cursor", &p, dry_run)?);
+                } else {
+                    let merged = merge_cursor_hooks(&p)?;
+                    entries.push(write_or_merge_json("cursor", &p, merged, dry_run)?);
+                }
+            }
+            "opencode" => {
+                let p = canonicalize_confined(
+                    repo_root,
+                    Path::new(".opencode/plugins/interlinked/index.js"),
+                )?;
+                if uninstall {
+                    entries.push(remove_managed_file(
+                        "opencode",
+                        &p,
+                        "interlinkedPlugin",
+                        dry_run,
+                    )?);
+                } else {
+                    entries.push(write_text_file(
+                        "opencode",
+                        &p,
+                        &render_opencode_plugin(),
+                        dry_run,
+                    )?);
+                }
+            }
+            "gemini" => {
+                let p = canonicalize_confined(repo_root, Path::new(".gemini/settings.json"))?;
+                if uninstall {
+                    entries.push(uninstall_json_hooks("gemini", &p, dry_run)?);
+                } else {
+                    let merged = merge_gemini_settings(&p)?;
+                    entries.push(write_or_merge_json("gemini", &p, merged, dry_run)?);
+                }
+            }
+            "codex" => {
+                let p = canonicalize_confined(repo_root, Path::new(".codex/hooks.json"))?;
+                if uninstall {
+                    entries.push(uninstall_json_hooks("codex", &p, dry_run)?);
+                } else {
+                    let merged = merge_simple_hooks(
+                        &p,
+                        "codex",
+                        &[
+                            ("SessionStart", "session-start"),
+                            ("PreToolUse", "pre-tool"),
+                            ("PostToolUse", "post-tool"),
+                            ("Stop", "stop"),
+                        ],
+                    )?;
+                    entries.push(write_or_merge_json("codex", &p, merged, dry_run)?);
+                }
+            }
+            "copilot" => {
+                let p =
+                    canonicalize_confined(repo_root, Path::new(".github/hooks/interlinked.json"))?;
+                if uninstall {
+                    entries.push(uninstall_json_hooks("copilot", &p, dry_run)?);
+                } else {
+                    let merged = merge_simple_hooks(
+                        &p,
+                        "copilot",
+                        &[
+                            ("sessionStart", "session-start"),
+                            ("preToolUse", "pre-tool"),
+                            ("postToolUse", "post-tool"),
+                            ("sessionEnd", "stop"),
+                        ],
+                    )?;
+                    entries.push(write_or_merge_json("copilot", &p, merged, dry_run)?);
+                }
+            }
+            "windsurf" => {
+                let p = canonicalize_confined(repo_root, Path::new(".windsurf/hooks.json"))?;
+                if uninstall {
+                    entries.push(uninstall_json_hooks("windsurf", &p, dry_run)?);
+                } else {
+                    let merged = merge_simple_hooks(
+                        &p,
+                        "windsurf",
+                        &[
+                            ("pre_run_command", "pre-tool"),
+                            ("pre_write_code", "pre-tool"),
+                            ("post_write_code", "post-tool"),
+                            ("post_agent_response", "stop"),
+                        ],
+                    )?;
+                    entries.push(write_or_merge_json("windsurf", &p, merged, dry_run)?);
+                }
+            }
+            "git" => {
+                install_or_remove_git_hooks(repo_root, dry_run, uninstall, &mut entries)?;
+            }
+            _ => {}
+        }
+    }
+
+    Ok(entries)
+}
+
+fn uninstall_json_hooks(
+    runtime: &'static str,
+    path: &Path,
+    dry_run: bool,
+) -> Result<SetupEntry, CoreError> {
+    if !path.is_file() {
+        return Ok(SetupEntry {
+            runtime,
+            path: path.to_path_buf(),
+            status: "absent",
+        });
+    }
+    let mut root = load_existing_object(path)?;
+    let mut changed = false;
+    if let Some(hooks_obj) = root.get("hooks").and_then(JsonValue::as_object) {
+        let mut cleaned_hooks = BTreeMap::new();
+        for (ev_key, val) in hooks_obj {
+            if let Some(arr) = val.as_array() {
+                let kept: Vec<JsonValue> = arr
+                    .iter()
+                    .filter(|item| !item.to_compact_string().contains("interlinked hook"))
+                    .cloned()
+                    .collect();
+                if kept.len() != arr.len() {
+                    changed = true;
+                }
+                if !kept.is_empty() {
+                    cleaned_hooks.insert(ev_key.clone(), JsonValue::Array(kept));
+                }
+            } else {
+                cleaned_hooks.insert(ev_key.clone(), val.clone());
+            }
+        }
+        if cleaned_hooks.is_empty() {
+            root.remove("hooks");
+        } else {
+            root.insert("hooks".to_string(), JsonValue::Object(cleaned_hooks));
+        }
+    }
+    if !changed {
+        return Ok(SetupEntry {
+            runtime,
+            path: path.to_path_buf(),
+            status: "unchanged",
+        });
+    }
+    let only_version = root.len() == 1 && root.contains_key("version");
+    if root.is_empty() || only_version {
+        if !dry_run {
+            let _ = fs::remove_file(path);
+        }
+        return Ok(SetupEntry {
+            runtime,
+            path: path.to_path_buf(),
+            status: if dry_run { "dry-run-remove" } else { "removed" },
+        });
+    }
+    write_or_merge_json(runtime, path, JsonValue::Object(root), dry_run)
+}
+
+fn remove_managed_file(
+    runtime: &'static str,
+    path: &Path,
+    marker: &str,
+    dry_run: bool,
+) -> Result<SetupEntry, CoreError> {
+    if !path.is_file() {
+        return Ok(SetupEntry {
+            runtime,
+            path: path.to_path_buf(),
+            status: "absent",
+        });
+    }
+    let content = fs::read_to_string(path).unwrap_or_default();
+    if !content.contains(marker) {
+        return Ok(SetupEntry {
+            runtime,
+            path: path.to_path_buf(),
+            status: "skipped-custom",
+        });
+    }
+    if !dry_run {
+        let _ = fs::remove_file(path);
+    }
+    Ok(SetupEntry {
+        runtime,
+        path: path.to_path_buf(),
+        status: if dry_run { "dry-run-remove" } else { "removed" },
+    })
+}
+
+fn install_or_remove_git_hooks(
+    repo_root: &Path,
+    dry_run: bool,
+    uninstall: bool,
+    entries: &mut Vec<SetupEntry>,
+) -> Result<(), CoreError> {
+    let git_hooks_dir = canonicalize_confined(repo_root, Path::new(".git/hooks"))?;
+    if !repo_root.join(".git").exists() {
+        entries.push(SetupEntry {
+            runtime: "git",
+            path: git_hooks_dir,
+            status: "skipped-no-git",
+        });
+        return Ok(());
+    }
+
+    let pre_commit_path = canonicalize_confined(repo_root, Path::new(".git/hooks/pre-commit"))?;
+    let commit_msg_path = canonicalize_confined(repo_root, Path::new(".git/hooks/commit-msg"))?;
+
+    let pre_commit_script = "\
+#!/bin/sh
+# interlinked:managed-git-hook
+set -e
+if command -v interlinked >/dev/null 2>&1; then
+  interlinked guard --target . --staged
+fi
+";
+    let commit_msg_script = "\
+#!/bin/sh
+# interlinked:managed-git-hook
+set -e
+if command -v interlinked >/dev/null 2>&1; then
+  interlinked guard --target . --commit-msg \"$1\"
+fi
+";
+
+    for (label, path, script) in [
+        ("git-pre-commit", &pre_commit_path, pre_commit_script),
+        ("git-commit-msg", &commit_msg_path, commit_msg_script),
+    ] {
+        if uninstall {
+            entries.push(remove_managed_file(
+                label,
+                path,
+                "interlinked:managed-git-hook",
+                dry_run,
+            )?);
+        } else {
+            let entry = write_text_file(label, path, script, dry_run)?;
+            #[cfg(unix)]
+            if !dry_run && path.is_file() {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = fs::metadata(path) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o755);
+                    let _ = fs::set_permissions(path, perms);
+                }
+            }
+            entries.push(entry);
+        }
+    }
+    Ok(())
 }

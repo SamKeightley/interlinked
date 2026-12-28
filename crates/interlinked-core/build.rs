@@ -44,10 +44,18 @@ fn main() {
         .unwrap_or(manifest_dir);
 
     let mut files: Vec<(String, PathBuf)> = Vec::new();
-    let manifest_json = repo_root.join("manifest.json");
-    if manifest_json.is_file() {
-        println!("cargo:rerun-if-changed={}", manifest_json.display());
-        files.push(("manifest.json".to_string(), manifest_json));
+    for top_rel in [
+        "manifest.json",
+        "pack.schema.json",
+        "defaults.example.json",
+        "docs/frontier-theories.md",
+        "evals/tasks.json",
+    ] {
+        let candidate = repo_root.join(top_rel);
+        if candidate.is_file() {
+            println!("cargo:rerun-if-changed={}", candidate.display());
+            files.push((top_rel.to_string(), candidate));
+        }
     }
 
     let templates_dir = repo_root.join("templates");
