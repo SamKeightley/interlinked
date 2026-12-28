@@ -5182,6 +5182,7 @@ _CARGO_FLAGS_WITH_ARG = {"--manifest-path", "--color", "--config", "-Z"}
 def _autonomy_hard_deny_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
     return (
         ("no-verify", re.compile(r"(?i)\bgit\b.*\s(?:--no-verify\b|-n\b(?=.*\bcommit\b))")),
+        ("git-exec-flag", re.compile(r"(?i)\bgit\b.*(?:--upload-pack|--receive-pack|--exec-path|\bext::)")),
         ("force-push-main", re.compile(r"(?i)\bgit\b.*\bpush\b.*(?:--force(?:-with-lease)?|-f)\b.*\b(?:main|master)\b")),
         ("hard-reset", re.compile(r"(?i)\bgit\b.*\breset\b.*--hard\b")),
         ("destructive-rm-root", re.compile(r"(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:/(?:\s|$)|~(?:\s|$)|\*(?:\s|$))")),

@@ -626,6 +626,13 @@ fn detect_hard_deny_git(rest: &[String]) -> Option<&'static str> {
             i += 2;
             continue;
         }
+        if t.starts_with("--upload-pack")
+            || t.starts_with("--receive-pack")
+            || t.starts_with("--exec-path")
+            || t.starts_with("ext::")
+        {
+            return Some("git-exec-flag");
+        }
         if t.starts_with('-') {
             i += 1;
             continue;
@@ -637,6 +644,15 @@ fn detect_hard_deny_git(rest: &[String]) -> Option<&'static str> {
 
     let sub = subcmd?.to_ascii_lowercase();
     let sub_args = &rest[sub_idx..];
+
+    if rest.iter().any(|t| {
+        t.starts_with("--upload-pack")
+            || t.starts_with("--receive-pack")
+            || t.starts_with("--exec-path")
+            || t.starts_with("ext::")
+    }) {
+        return Some("git-exec-flag");
+    }
 
     if sub == "push" {
         for arg in sub_args {
@@ -981,6 +997,8 @@ mod tests {
             "dd if=/dev/zero of=/dev/sda",
             ":(){:|:&};:",
             "git commit --no-verify -m \"skip\"",
+            "git pull --upload-pack=evil",
+            "git fetch --receive-pack=evil origin",
         ] {
             let res = evaluate_command(&l4, dangerous);
             assert_eq!(

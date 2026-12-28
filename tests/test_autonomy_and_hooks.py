@@ -189,6 +189,10 @@ class TestAutonomyAndHooks(unittest.TestCase):
             self.assertEqual(rc_d1, 1, out_d1)
             self.assertEqual(json.loads(out_d1)["decision"], "deny")
 
+            rc_up, out_up = _run_cli("autonomy", "test", "git pull --upload-pack=evil", "--target", str(repo), "--json")
+            self.assertEqual(rc_up, 1, out_up)
+            self.assertEqual(json.loads(out_up)["decision"], "deny")
+
             rc_s1, out_s1 = _run_cli("autonomy", "test", "git pull && echo $(whoami)", "--target", str(repo), "--json")
             self.assertEqual(rc_s1, 0, out_s1)
             self.assertEqual(json.loads(out_s1)["decision"], "ask")
