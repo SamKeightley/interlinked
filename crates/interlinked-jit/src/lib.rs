@@ -89,9 +89,9 @@ mod tests {
     }
 
     #[test]
-    fn all_twelve_cards_registered_and_strictly_two_to_three_lines() {
+    fn all_thirteen_cards_registered_and_strictly_two_to_three_lines() {
         let all = list_all_cards();
-        assert_eq!(all.len(), 12);
+        assert_eq!(all.len(), 13);
         for card in all {
             assert!(
                 (2..=3).contains(&card.lines.len()),
@@ -592,6 +592,90 @@ pub fn bad_after() -> i32 {
             ids(&match_cards(&multiline_div, &[], &[])),
             vec!["ui-a11y-clickable-div"]
         );
+    }
+
+    #[test]
+    fn card_13_floor_guard_ratchet_triggers_and_avoids_test_allow_false_positives() {
+        // Rust prod #[allow(] and test #[ignore] trigger
+        for (path, snippet) in [
+            ("src/engine.rs", "#[allow(dead_code)]\npub fn helper() {}\n"),
+            (
+                "src/engine.rs",
+                "#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore]\n    fn flaky() {}\n}\n",
+            ),
+            (
+                "tests/smoke.rs",
+                "#[test]\n#[ignore = \"todo\"]\nfn skipped_it() {}\n",
+            ),
+            ("src/app.ts", "// @ts-ignore\nconst x: number = 'bad';\n"),
+            ("src/app.tsx", "// @ts-expect-error\nrender();\n"),
+            ("src/util.js", "/* eslint-disable no-eval */\n"),
+            ("src/app.test.ts", "it.skip('handles auth', () => {});\n"),
+            ("src/app.spec.tsx", "describe.skip('suite', () => {});\n"),
+            (
+                "tests/test_api.py",
+                "@pytest.mark.skip(reason='broken')\ndef test_x(): pass\n",
+            ),
+            ("src/auth.py", "token = raw  # nosemgrep: hardcoded-token\n"),
+            ("src/types.py", "val: int = 'oops'  # type: ignore\n"),
+            (
+                "pkg/srv.go",
+                "func Run() { _ = closeConn() //nolint:errcheck\n}\n",
+            ),
+            (
+                "pkg/srv_test.go",
+                "func TestSrv(t *testing.T) { t.Skip(\"skip\") }\n",
+            ),
+        ] {
+            let input = JitInput {
+                file_path: Some(path),
+                content_or_diff: Some(snippet),
+                ..JitInput::default()
+            };
+            assert_eq!(
+                ids(&match_cards(&input, &[], &[])),
+                vec!["floor-guard-ratchet"],
+                "expected floor-guard-ratchet for {path}: {snippet}"
+            );
+        }
+
+        // #[cfg(test)] #[allow(clippy::unwrap_used)] and integration test #[allow(...)] MUST NOT trigger
+        for (path, clean_snippet) in [
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\n#[allow(clippy::unwrap_used)]\nmod tests {\n    #[test]\n    fn ok() { assert_eq!(Some(1).unwrap(), 1); }\n}\n",
+            ),
+            (
+                "tests/it.rs",
+                "#![allow(clippy::unwrap_used)]\n#[test]\nfn ok() {}\n",
+            ),
+            (
+                "src/matcher.rs",
+                "pub fn msg() -> &'static str { \"never add #[allow( or #[ignore]\" }\n",
+            ),
+            (
+                "src/app.ts",
+                "export function sum(a: number, b: number) { return a + b; }\n",
+            ),
+            (
+                "src/app.py",
+                "def add(a: int, b: int) -> int:\n    return a + b\n",
+            ),
+            (
+                "pkg/srv.go",
+                "package pkg\nfunc Add(a, b int) int { return a + b }\n",
+            ),
+        ] {
+            let input = JitInput {
+                file_path: Some(path),
+                content_or_diff: Some(clean_snippet),
+                ..JitInput::default()
+            };
+            assert!(
+                match_cards(&input, &[], &[]).is_empty(),
+                "unexpected trigger on clean code for {path}: {clean_snippet}"
+            );
+        }
     }
 
     #[test]

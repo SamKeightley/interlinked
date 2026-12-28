@@ -3,8 +3,8 @@ use crate::JitCard;
 /// Maximum number of JIT cards returned per tool event to avoid context spam.
 pub(crate) const MAX_CARDS_PER_EVENT: usize = 2;
 
-/// All 12 built-in JIT micro-cards ordered in deterministic priority order.
-pub(crate) const ALL_CARDS: [JitCard; 12] = [
+/// All 13 built-in JIT micro-cards ordered in deterministic priority order.
+pub(crate) const ALL_CARDS: [JitCard; 13] = [
     JitCard {
         id: "constitution-edit-guard",
         title: "Constitution Edit Guard",
@@ -94,6 +94,15 @@ pub(crate) const ALL_CARDS: [JitCard; 12] = [
         lines: &[
             "Propagate typed errors with `?` and `.get()` instead of `.unwrap()`/`.expect()`/`panic!()`.",
             "Keep panicking assertions strictly inside `#[cfg(test)]` or `tests/`.",
+        ],
+    },
+    JitCard {
+        id: "floor-guard-ratchet",
+        title: "Floor-Guard Suppression & Skip Ratchet",
+        trigger: "Test skip (.skip, #[ignore], pytest.mark.skip) or inline lint/type suppression",
+        lines: &[
+            "Never pass gates via test skips (`.skip`, `#[ignore]`, `pytest.mark.skip`).",
+            "Fix root causes instead of adding `@ts-ignore`, `eslint-disable`, `nosemgrep`, or `#[allow(`.",
         ],
     },
     JitCard {

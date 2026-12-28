@@ -936,7 +936,7 @@ fn mcp_stdio_initialize_list_and_tool_calls() {
         .and_then(|r| r.get("tools"))
         .and_then(JsonValue::as_array)
         .unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
 
     let r3 = parse_json(lines[2]).unwrap();
     let status = r3
@@ -1213,4 +1213,179 @@ fn rust_security_parity_shell_wrappers_unmapped_mutating_tools_and_lock_fail_clo
             .and_then(JsonValue::as_str),
         Some("deny")
     );
+}
+
+#[test]
+fn frontier_matrix_jit_ratchet_map_topology_and_mcp_eleven_tools() {
+    // 1. CLI `interlinked matrix` (--spec, --file, --strength 2 & 3, --seed, --json, human table, schema)
+    let spec_str = r#"{"os":["linux","windows","macos"],"arch":["x64","arm64"],"tls":[true,false],"mode":["fast","strict"]}"#;
+    let mat2 = run_cli(&[
+        "matrix",
+        "--spec",
+        spec_str,
+        "--strength",
+        "2",
+        "--seed",
+        "42",
+        "--json",
+    ]);
+    assert_eq!(mat2.code, 0, "stderr: {}", mat2.stderr);
+    let mat2_json = parse_stdout_json(&mat2);
+    assert_eq!(mat2_json.get("ok"), Some(&JsonValue::Bool(true)));
+    assert_eq!(mat2_json.get("strength"), Some(&JsonValue::Int(2)));
+    assert_eq!(
+        mat2_json.get("fullCartesianRows"),
+        Some(&JsonValue::Int(24))
+    );
+    let total2 = mat2_json
+        .get("totalTuples")
+        .and_then(JsonValue::as_i64)
+        .unwrap();
+    let covered2 = mat2_json
+        .get("coveredTuples")
+        .and_then(JsonValue::as_i64)
+        .unwrap();
+    assert_eq!(total2, covered2);
+    let count2 = mat2_json.get("count").and_then(JsonValue::as_i64).unwrap();
+    assert!(
+        count2 < 24,
+        "expected compressed pairwise count, got {count2}"
+    );
+
+    let dir = TempDir::new("frontier");
+    let root = dir.path().to_str().unwrap();
+    let spec_file = dir.path().join("matrix_spec.json");
+    fs::write(&spec_file, spec_str).unwrap();
+
+    let mat_human = run_cli(&[
+        "matrix",
+        "--file",
+        spec_file.to_str().unwrap(),
+        "--strength",
+        "3",
+    ]);
+    assert_eq!(mat_human.code, 0, "stderr: {}", mat_human.stderr);
+    assert!(mat_human.stdout.contains("| # "));
+    assert!(
+        mat_human
+            .stdout
+            .contains("3-way tuples (vs 24 Cartesian rows)")
+    );
+
+    let schema_res = run_cli(&["schema", "--command", "matrix"]);
+    assert_eq!(schema_res.code, 0, "stderr: {}", schema_res.stderr);
+    let schema_json = parse_stdout_json(&schema_res);
+    assert!(
+        schema_json
+            .get("commands")
+            .and_then(|c| c.get("matrix"))
+            .is_some()
+    );
+
+    // 2. Card 13 `floor-guard-ratchet` via post-tool hook
+    assert_eq!(
+        run_cli(&["init", "--target", root, "--packs", "rust", "--level", "2"]).code,
+        0
+    );
+
+    let skip_hook = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "claude",
+            "--event",
+            "post-tool",
+            "--target",
+            root,
+        ],
+        Some(
+            r#"{"file_path":"src/client.ts","content":"// @ts-ignore\nexport const x: number = 'bad';"}"#,
+        ),
+        &[],
+    );
+    assert_eq!(skip_hook.code, 0);
+    let skip_json = parse_stdout_json(&skip_hook);
+    let ctx_msg = skip_json
+        .get("additionalContext")
+        .and_then(JsonValue::as_str)
+        .unwrap();
+    assert!(ctx_msg.contains("[floor-guard-ratchet]"), "ctx={ctx_msg}");
+
+    // #[cfg(test)] #[allow(clippy::unwrap_used)] MUST NOT trigger floor-guard-ratchet
+    let clean_test_allow = run_cli_with_stdin(
+        &[
+            "hook",
+            "--runtime",
+            "claude",
+            "--event",
+            "post-tool",
+            "--target",
+            root,
+        ],
+        Some(
+            r##"{"file_path":"src/lib.rs","content":"#[cfg(test)]\n#[allow(clippy::unwrap_used)]\nmod tests { #[test] fn ok() { Some(1).unwrap(); } }"}"##,
+        ),
+        &[],
+    );
+    assert_eq!(clean_test_allow.code, 0);
+    assert_eq!(clean_test_allow.stdout.trim(), "{}");
+
+    // 3. `interlinked map --json` topology fields (sccCycles, sharedKernels, couplingHubs, treewidthUpperBound)
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/kernel.rs"),
+        "pub fn kernel_base() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("src/cycle_a.rs"),
+        "pub fn cycle_alpha() { cycle_beta(); kernel_base(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("src/cycle_b.rs"),
+        "pub fn cycle_beta() { cycle_alpha(); kernel_base(); }\n",
+    )
+    .unwrap();
+    for idx in 0..3 {
+        fs::write(
+            dir.path().join(format!("src/leaf_{idx}.rs")),
+            format!("pub fn leaf_fn_{idx}() {{ kernel_base(); }}\n"),
+        )
+        .unwrap();
+    }
+
+    let map_out = run_cli(&["map", "--target", root, "--json"]);
+    assert_eq!(map_out.code, 0, "stderr: {}", map_out.stderr);
+    let map_json = parse_stdout_json(&map_out);
+    assert_eq!(map_json.get("ok"), Some(&JsonValue::Bool(true)));
+    assert_eq!(map_json.get("count"), Some(&JsonValue::Int(6)));
+    let topo = map_json.get("topology").unwrap();
+    let cycles = topo.get("sccCycles").and_then(JsonValue::as_array).unwrap();
+    assert_eq!(cycles.len(), 1);
+    let kernels = topo
+        .get("sharedKernels")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert_eq!(kernels, &[JsonValue::Str("src/kernel.rs".to_string())]);
+    assert_eq!(
+        topo.get("couplingHubs").and_then(JsonValue::as_array),
+        Some([].as_slice())
+    );
+    assert_eq!(
+        topo.get("treewidthUpperBound").and_then(JsonValue::as_i64),
+        Some(2)
+    );
+
+    // 4. MCP `interlinked_matrix` tool call via `interlinked mcp`
+    let mcp_in = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"interlinked_matrix\",\"arguments\":{\"parameters\":{\"a\":[1,2],\"b\":[\"x\",\"y\"],\"c\":[true,false]},\"strength\":2}}}\n";
+    let mcp_out = run_cli_with_stdin(&["mcp", "--target", root], Some(mcp_in), &[]);
+    assert_eq!(mcp_out.code, 0, "stderr: {}", mcp_out.stderr);
+    let mcp_resp = parse_json(mcp_out.stdout.trim()).unwrap();
+    let sc = mcp_resp
+        .get("result")
+        .and_then(|r| r.get("structuredContent"))
+        .unwrap();
+    assert_eq!(sc.get("ok"), Some(&JsonValue::Bool(true)));
+    assert_eq!(sc.get("coveredTuples"), sc.get("totalTuples"));
 }

@@ -276,6 +276,11 @@ fn build_tools_list() -> JsonValue {
             "Distill receipt telemetry into allow-rate metrics, hot/cold JIT cards, and recommendations.",
             empty_schema(),
         ),
+        tool_spec(
+            "interlinked_matrix",
+            "Generate a deterministic IPOG t-way combinatorial covering array (strength 1..=3) guaranteeing 100% t-tuple coverage.",
+            matrix_schema(),
+        ),
     ];
 
     let mut result = BTreeMap::new();
@@ -308,6 +313,7 @@ fn handle_tools_call(
         "interlinked_list_packs" => Ok(tool_list_packs(registry)),
         "interlinked_receipt" => Ok(Receipt::load(repo_root).to_json()),
         "interlinked_distill" => Ok(distill::run_distill(repo_root).to_json()),
+        "interlinked_matrix" => tool_matrix(args),
         _ => {
             return rpc_error(req_id, -32602, &format!("Unknown tool: {name}"));
         }
@@ -409,8 +415,9 @@ fn tool_map(repo_root: &Path, args: Option<&JsonValue>) -> JsonValue {
         .map(|n| n.clamp(1, MAX_MAP_MAX_FILES))
         .unwrap_or(DEFAULT_MAP_MAX_FILES);
 
-    let files = map::build_repo_map(repo_root, max_files);
+    let (files, topology) = map::build_repo_map_with_topology(repo_root, max_files);
     let mut root = BTreeMap::new();
+    root.insert("ok".to_string(), JsonValue::Bool(true));
     root.insert(
         "count".to_string(),
         JsonValue::Int(i64::try_from(files.len()).unwrap_or(i64::MAX)),
@@ -419,7 +426,49 @@ fn tool_map(repo_root: &Path, args: Option<&JsonValue>) -> JsonValue {
         "files".to_string(),
         JsonValue::Array(files.iter().map(map::FileSymbols::to_json).collect()),
     );
+    root.insert("topology".to_string(), topology.to_json());
     JsonValue::Object(root)
+}
+
+fn tool_matrix(args: Option<&JsonValue>) -> Result<JsonValue, String> {
+    use interlinked_core::covering_array::{
+        DEFAULT_SEED, DEFAULT_STRENGTH, generate_covering_array, parse_matrix_spec,
+    };
+
+    let Some(args_obj) = args else {
+        return Err("Missing arguments object for interlinked_matrix.".to_string());
+    };
+    let spec_val = args_obj
+        .get("parameters")
+        .or_else(|| args_obj.get("spec"))
+        .unwrap_or(args_obj);
+
+    let parsed_from_str;
+    let effective_spec = if let Some(raw_json) = spec_val.as_str() {
+        parsed_from_str = parse_json(raw_json).map_err(|e| e.to_string())?;
+        &parsed_from_str
+    } else {
+        spec_val
+    };
+
+    let params = parse_matrix_spec(effective_spec).map_err(|e| e.to_string())?;
+    let strength = match args_obj.get("strength") {
+        Some(v) => v
+            .as_i64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| "Invalid 'strength': expected integer in 1..=3.".to_string())?,
+        None => DEFAULT_STRENGTH,
+    };
+    let seed = match args_obj.get("seed") {
+        Some(v) => v
+            .as_i64()
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| "Invalid 'seed': expected non-negative 64-bit integer.".to_string())?,
+        None => DEFAULT_SEED,
+    };
+
+    let array = generate_covering_array(params, strength, seed).map_err(|e| e.to_string())?;
+    Ok(array.to_json())
 }
 
 fn tool_impact(repo_root: &Path, args: Option<&JsonValue>) -> JsonValue {
@@ -761,6 +810,29 @@ fn impact_schema() -> JsonValue {
     JsonValue::Object(schema)
 }
 
+fn matrix_schema() -> JsonValue {
+    object_schema(
+        &[
+            (
+                "parameters",
+                "object",
+                "Object mapping parameter names (1..=16) to non-empty value arrays (1..=12 values each).",
+            ),
+            (
+                "strength",
+                "integer",
+                "Combinatorial interaction strength t in 1..=3 (default 2 pairwise).",
+            ),
+            (
+                "seed",
+                "integer",
+                "Optional SplitMix64 seed for deterministic tie-breaking.",
+            ),
+        ],
+        &["parameters"],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -846,11 +918,11 @@ mod tests {
             .and_then(|r| r.get("tools"))
             .and_then(JsonValue::as_array)
             .unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 11);
     }
 
     #[test]
-    fn dispatches_all_ten_read_only_tools_successfully() {
+    fn dispatches_all_eleven_read_only_tools_successfully() {
         let dir = TempDir::new("tools");
         let reg = test_registry();
 
@@ -940,13 +1012,13 @@ mod tests {
             &reg,
         )
         .unwrap();
-        assert_eq!(
-            r4.get("result")
-                .unwrap()
-                .get("structuredContent")
-                .unwrap()
-                .get("count"),
-            Some(&JsonValue::Int(2))
+        let sc4 = r4.get("result").unwrap().get("structuredContent").unwrap();
+        assert_eq!(sc4.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(sc4.get("count"), Some(&JsonValue::Int(2)));
+        assert!(
+            sc4.get("topology")
+                .and_then(|t| t.get("treewidthUpperBound"))
+                .is_some()
         );
 
         // 5. impact
@@ -1047,7 +1119,7 @@ mod tests {
                 .unwrap()
                 .contains(&JsonValue::Str("rust".to_string()))
         );
-        assert_eq!(sc8.get("jitCards").unwrap().as_array().unwrap().len(), 12);
+        assert_eq!(sc8.get("jitCards").unwrap().as_array().unwrap().len(), 13);
 
         // 9. receipt
         let r9 = handle_rpc_request(
@@ -1072,6 +1144,28 @@ mod tests {
             r10.get("result").unwrap().get("isError"),
             Some(&JsonValue::Bool(false))
         );
+
+        // 11. matrix
+        let r11 = handle_rpc_request(
+            &make_call(
+                11,
+                "interlinked_matrix",
+                parse_json(
+                    r#"{"parameters":{"os":["linux","windows"],"arch":["x64","arm64"],"tls":[true,false]},"strength":2}"#,
+                )
+                .unwrap(),
+            ),
+            dir.path(),
+            &reg,
+        )
+        .unwrap();
+        assert_eq!(
+            r11.get("result").unwrap().get("isError"),
+            Some(&JsonValue::Bool(false))
+        );
+        let sc11 = r11.get("result").unwrap().get("structuredContent").unwrap();
+        assert_eq!(sc11.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(sc11.get("coveredTuples"), sc11.get("totalTuples"));
     }
 
     #[test]

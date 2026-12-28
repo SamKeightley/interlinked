@@ -45,6 +45,7 @@ pub(crate) fn dispatch(args: &[String]) -> i32 {
         "doctor" => cmd_doctor(rest),
         "map" => cmd_map(rest),
         "impact" => cmd_impact(rest),
+        "matrix" => cmd_matrix(rest),
         "receipt" => cmd_receipt(rest),
         "distill" => cmd_distill(rest),
         "tasks" => cmd_tasks(rest),
@@ -82,6 +83,7 @@ COMMANDS:
   doctor          Score repository harness health 0-100 / A-F (--target, --json)
   map             Generate PageRank polyglot symbol map (--target, --max-files, --json)
   impact          Compute dependent files and affected tests (--target, --files <csv>, --json)
+  matrix          Generate IPOG t-way combinatorial covering array (--spec, --file, --strength, --seed, --json)
   receipt         Inspect or reset Proof-of-Use telemetry receipt (--target, --reset, --json)
   distill         Distill receipt telemetry into recommendations (--target, --json)
   tasks           Manage PID-leased task queue (list | ready | add | claim | done)
@@ -1000,9 +1002,10 @@ fn cmd_map(args: &[String]) -> i32 {
     }
 
     let root = resolve_target(target.as_deref());
-    let files = interlinked_mcp::map::build_repo_map(&root, max_files);
+    let (files, topology) = interlinked_mcp::map::build_repo_map_with_topology(&root, max_files);
     if as_json {
         let mut obj = BTreeMap::new();
+        obj.insert("ok".to_string(), JsonValue::Bool(true));
         obj.insert(
             "count".to_string(),
             JsonValue::Int(i64::try_from(files.len()).unwrap_or(i64::MAX)),
@@ -1011,11 +1014,19 @@ fn cmd_map(args: &[String]) -> i32 {
             "files".to_string(),
             JsonValue::Array(files.iter().map(|f| f.to_json()).collect()),
         );
+        obj.insert("topology".to_string(), topology.to_json());
         println!("{}", JsonValue::Object(obj).to_pretty_string().trim_end());
     } else {
         for f in &files {
             println!("{:.4}  {}  [{}]", f.score, f.rel_path, f.symbols.join(", "));
         }
+        println!(
+            "topology: treewidth<={} | cycles={} | hubs={} | shared_kernels={}",
+            topology.treewidth_upper_bound,
+            topology.scc_cycles.len(),
+            topology.coupling_hubs.len(),
+            topology.shared_kernels.len()
+        );
     }
     0
 }
@@ -1059,6 +1070,102 @@ fn cmd_impact(args: &[String]) -> i32 {
         println!("affected tests: {}", report.affected_tests.join(", "));
     }
     0
+}
+
+fn cmd_matrix(args: &[String]) -> i32 {
+    use interlinked_core::covering_array::{
+        DEFAULT_SEED, DEFAULT_STRENGTH, generate_covering_array, parse_matrix_spec,
+    };
+    use interlinked_core::json::parse_json;
+
+    let mut spec_raw: Option<String> = None;
+    let mut file_path: Option<String> = None;
+    let mut strength: usize = DEFAULT_STRENGTH;
+    let mut seed: u64 = DEFAULT_SEED;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--spec" => match next_flag_val(args, &mut i, "--spec") {
+                Ok(v) => spec_raw = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--file" => match next_flag_val(args, &mut i, "--file") {
+                Ok(v) => file_path = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--strength" => match next_flag_val(args, &mut i, "--strength") {
+                Ok(v) => match v.parse::<usize>() {
+                    Ok(t) if (1..=3).contains(&t) => strength = t,
+                    _ => {
+                        return fail_usage(&format!(
+                            "invalid --strength '{v}' (expected 1, 2, or 3)"
+                        ));
+                    }
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--seed" => match next_flag_val(args, &mut i, "--seed") {
+                Ok(v) => match parse_u64_seed(v) {
+                    Some(s) => seed = s,
+                    None => return fail_usage(&format!("invalid --seed '{v}' (expected u64)")),
+                },
+                Err(e) => return fail_usage(&e),
+            },
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for matrix")),
+        }
+        i += 1;
+    }
+
+    let json_source = match (spec_raw, file_path) {
+        (Some(_), Some(_)) => {
+            return fail_usage(
+                "matrix accepts either --spec <json-object> or --file <path>, not both",
+            );
+        }
+        (None, None) => {
+            return fail_usage("matrix requires --spec <json-object> or --file <path>");
+        }
+        (Some(inline), None) => inline,
+        (None, Some(path)) => match std::fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(err) => return fail_err(&format!("failed to read '{path}': {err}")),
+        },
+    };
+
+    let parsed = match parse_json(&json_source) {
+        Ok(val) => val,
+        Err(err) => return fail_err(&err.to_string()),
+    };
+    let params = match parse_matrix_spec(&parsed) {
+        Ok(p) => p,
+        Err(err) => return fail_err(&err.to_string()),
+    };
+    let array = match generate_covering_array(params, strength, seed) {
+        Ok(ca) => ca,
+        Err(err) => return fail_err(&err.to_string()),
+    };
+
+    if as_json {
+        println!("{}", array.to_json().to_compact_string());
+    } else {
+        println!("{}", array.to_markdown_table());
+    }
+    0
+}
+
+fn parse_u64_seed(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        trimmed.parse::<u64>().ok()
+    }
 }
 
 fn cmd_receipt(args: &[String]) -> i32 {
@@ -1447,6 +1554,11 @@ fn build_cli_schema(filter: Option<&str>) -> Option<JsonValue> {
             "impact",
             "Compute dependent files and affected tests.",
             &["--target", "--files", "--json"],
+        ),
+        (
+            "matrix",
+            "Generate deterministic IPOG t-way combinatorial covering array.",
+            &["--spec", "--file", "--strength", "--seed", "--json"],
         ),
         (
             "receipt",

@@ -62,6 +62,7 @@ pub(crate) fn matches_card(id: &str, ctx: &EvalContext<'_>) -> bool {
         "sql-migration-ddl" => match_sql_migration_ddl(ctx),
         "rust-async-lock" => match_rust_async_lock(ctx),
         "rust-unwrap-prod" => match_rust_unwrap_prod(ctx),
+        "floor-guard-ratchet" => match_floor_guard_ratchet(ctx),
         "dependency-manifest" => match_dependency_manifest(ctx),
         "ui-a11y-clickable-div" => match_ui_a11y_clickable_div(ctx),
         _ => false,
@@ -109,6 +110,83 @@ fn match_rust_unwrap_prod(ctx: &EvalContext<'_>) -> bool {
     prod_code.contains(".unwrap()")
         || prod_code.contains(".expect(")
         || contains_word_followed_by(prod_code, "panic", "!(")
+}
+
+fn match_floor_guard_ratchet(ctx: &EvalContext<'_>) -> bool {
+    let Some(path) = ctx.norm_path.as_deref() else {
+        return false;
+    };
+
+    if has_ext_ci(path, "rs") {
+        let prod_allow = !is_rust_test_path(path)
+            && ctx
+                .rust_prod_code
+                .as_deref()
+                .is_some_and(|code| code.contains("#[allow(") || code.contains("#![allow("));
+        let test_ignore = ctx
+            .rust_code_no_strings
+            .as_deref()
+            .is_some_and(has_rust_ignore_attr);
+        return prod_allow || test_ignore;
+    }
+
+    let Some(content) = ctx.raw_content.as_deref() else {
+        return false;
+    };
+
+    if has_ext_ci(path, "ts")
+        || has_ext_ci(path, "tsx")
+        || has_ext_ci(path, "js")
+        || has_ext_ci(path, "jsx")
+        || has_ext_ci(path, "mjs")
+        || has_ext_ci(path, "cjs")
+    {
+        return [
+            "@ts-ignore",
+            "@ts-expect-error",
+            "eslint-disable",
+            "it.skip(",
+            "test.skip(",
+            "describe.skip(",
+        ]
+        .iter()
+        .any(|needle| content.contains(needle));
+    }
+
+    if has_ext_ci(path, "py") {
+        return [
+            "pytest.mark.skip",
+            "unittest.skip",
+            "nosemgrep",
+            "# type: ignore",
+        ]
+        .iter()
+        .any(|needle| content.contains(needle));
+    }
+
+    if has_ext_ci(path, "go") {
+        return content.contains("//nolint")
+            || content.contains("// nolint")
+            || content.contains("t.Skip(");
+    }
+
+    false
+}
+
+fn has_rust_ignore_attr(code_no_strings: &str) -> bool {
+    let mut pos = 0usize;
+    while let Some(rel) = code_no_strings[pos..].find("#[ignore") {
+        let after = pos + rel + "#[ignore".len();
+        let next = code_no_strings.as_bytes().get(after).copied();
+        if matches!(
+            next,
+            Some(b']' | b'=' | b'(' | b' ' | b'\t' | b'\r' | b'\n')
+        ) {
+            return true;
+        }
+        pos = after;
+    }
+    false
 }
 
 fn match_rust_async_lock(ctx: &EvalContext<'_>) -> bool {

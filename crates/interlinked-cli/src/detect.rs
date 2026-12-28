@@ -26,6 +26,7 @@ pub(crate) struct RepoScan {
     pub names: BTreeSet<String>,
     pub dirs: BTreeSet<String>,
     pub exts: BTreeSet<String>,
+    pub mentions_scientific: bool,
 }
 
 pub(crate) fn scan_repo(root: &Path) -> RepoScan {
@@ -59,7 +60,17 @@ fn walk(root: &Path, dir: &Path, depth: usize, scan: &mut RepoScan) {
             .strip_prefix(root)
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or(name.clone());
-        scan.names.insert(name.to_ascii_lowercase());
+        let lower_name = name.to_ascii_lowercase();
+        if !scan.mentions_scientific
+            && is_scientific_probe_file(&lower_name)
+            && let Ok(meta) = fs::metadata(&path)
+            && meta.len() <= 128 * 1024
+            && let Ok(text) = fs::read_to_string(&path)
+            && mentions_scientific_token(&text)
+        {
+            scan.mentions_scientific = true;
+        }
+        scan.names.insert(lower_name);
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             scan.exts.insert(format!(".{}", ext.to_ascii_lowercase()));
         }
@@ -68,6 +79,38 @@ fn walk(root: &Path, dir: &Path, depth: usize, scan: &mut RepoScan) {
             return;
         }
     }
+}
+
+fn is_scientific_probe_file(lower_name: &str) -> bool {
+    lower_name.ends_with(".py")
+        || lower_name == "pyproject.toml"
+        || lower_name == "pipfile"
+        || lower_name == "environment.yml"
+        || lower_name == "environment.yaml"
+        || lower_name == "setup.cfg"
+        || (lower_name.starts_with("requirements") && lower_name.ends_with(".txt"))
+}
+
+fn mentions_scientific_token(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    for kw in ["scipy", "pint", "statsmodels"] {
+        let mut pos = 0usize;
+        while let Some(rel) = lower[pos..].find(kw) {
+            let idx = pos + rel;
+            let after = idx + kw.len();
+            let before_ok =
+                idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric() && bytes[idx - 1] != b'_';
+            let after_ok = bytes
+                .get(after)
+                .is_none_or(|&b| !b.is_ascii_alphanumeric() && b != b'_');
+            if before_ok && after_ok {
+                return true;
+            }
+            pos = after;
+        }
+    }
+    false
 }
 
 fn glob_match(name: &str, pat: &str) -> bool {
@@ -236,6 +279,32 @@ pub(crate) fn detect_domains(
     if packs.iter().any(|p| p == "sql") {
         push_domain(&mut domains, &valid, "data-and-storage");
     }
+    if scan.exts.contains(".ipynb")
+        || scan
+            .dirs
+            .iter()
+            .any(|d| matches!(d.as_str(), "notebooks" | "experiments"))
+        || scan.mentions_scientific
+        || scan.files.iter().any(|f| mentions_scientific_token(f))
+    {
+        push_domain(&mut domains, &valid, "scientific-and-research");
+    }
+    if scan
+        .exts
+        .iter()
+        .any(|e| matches!(e.as_str(), ".urdf" | ".sdf" | ".launch.py"))
+        || scan.names.iter().any(|n| n.ends_with(".launch.py"))
+        || scan
+            .files
+            .iter()
+            .any(|f| f.to_ascii_lowercase().ends_with(".launch.py"))
+        || scan
+            .dirs
+            .iter()
+            .any(|d| matches!(d.as_str(), "ros" | "ros2" | "controllers" | "robotics"))
+    {
+        push_domain(&mut domains, &valid, "control-and-robotics");
+    }
     domains
 }
 
@@ -265,4 +334,60 @@ pub(crate) fn match_preset(manifest: &JsonValue, domains: &[String]) -> Option<S
 
 pub(crate) fn load_manifest() -> Result<JsonValue, interlinked_core::CoreError> {
     Registry::open_default().manifest_json()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use interlinked_core::json::parse_json;
+
+    #[test]
+    fn detects_scientific_and_robotics_domains_without_substring_false_positives() {
+        let manifest = parse_json(
+            r#"{
+                "domains": [
+                    {"id": "testing-architecture"},
+                    {"id": "architecture-health"},
+                    {"id": "scientific-and-research"},
+                    {"id": "control-and-robotics"}
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let mut sci_scan = RepoScan::default();
+        sci_scan.exts.insert(".ipynb".to_string());
+        sci_scan.files.push("analysis/sim.ipynb".to_string());
+        let sci_domains = detect_domains(&manifest, &sci_scan, &[]);
+        assert!(sci_domains.contains(&"scientific-and-research".to_string()));
+        assert!(!sci_domains.contains(&"control-and-robotics".to_string()));
+
+        let lib_scan = RepoScan {
+            mentions_scientific: mentions_scientific_token("dependencies = [\"pint>=0.24\"]"),
+            ..RepoScan::default()
+        };
+        assert!(lib_scan.mentions_scientific);
+        assert!(
+            detect_domains(&manifest, &lib_scan, &[])
+                .contains(&"scientific-and-research".to_string())
+        );
+
+        // Word-boundary check: "pinto" or "_pint" must NOT match "pint"
+        assert!(!mentions_scientific_token("pinto_bean = 1; _pint = 2"));
+
+        let mut robo_scan = RepoScan::default();
+        robo_scan.names.insert("arm_bringup.launch.py".to_string());
+        robo_scan
+            .files
+            .push("bringup/arm_bringup.launch.py".to_string());
+        let robo_domains = detect_domains(&manifest, &robo_scan, &[]);
+        assert!(robo_domains.contains(&"control-and-robotics".to_string()));
+
+        let mut urdf_scan = RepoScan::default();
+        urdf_scan.exts.insert(".urdf".to_string());
+        assert!(
+            detect_domains(&manifest, &urdf_scan, &[])
+                .contains(&"control-and-robotics".to_string())
+        );
+    }
 }

@@ -5,6 +5,7 @@
 //! `.agents/.receipt.json` telemetry, and confined filesystem utilities.
 
 pub mod config;
+pub mod covering_array;
 pub mod json;
 pub mod receipt;
 pub mod registry;
