@@ -52,8 +52,8 @@ Maintainers author modular Python fallback code under `src/interlinked/` (compil
 
 | Component | Location | Responsibility |
 | :--- | :--- | :--- |
-| Native Rust Workspace | [`Cargo.toml`](../Cargo.toml), `crates/` | 7-crate zero-dependency Rust engine (`core`, `policy`, `jit`, `gates`, `sandbox`, `mcp`, `cli`) powering `setup-global`, `init --compile-gates`, `inspect`, `apply`, `upgrade`, `budget`, `sync`, native hooks, 12 JIT micro-cards, OS sandbox HAL, and native MCP + `distill`. |
-| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version, 34 core items, 10 shims, 17 stacks, 29 domains, 16 presets, and 16 core placeholders. |
+| Native Rust Workspace | [`Cargo.toml`](../Cargo.toml), `crates/` | 7-crate zero-dependency Rust engine (`core`, `policy`, `jit`, `gates`, `sandbox`, `mcp`, `cli`) powering `setup-global`, `init --compile-gates`, `inspect`, `apply`, `upgrade`, `budget`, `sync`, `matrix`, topological `map`, native hooks, 13 JIT micro-cards, OS sandbox HAL, and 11-tool native MCP + `distill`. |
+| Authoritative Catalog | [`manifest.json`](../manifest.json) | Single source of truth for version, 34 core items, 10 shims, 17 stacks, 31 domains, 18 presets, and 16 core placeholders. |
 | Modular Python Fallback | `src/interlinked/`, `scripts/build_bundle.py`, [`interlinked.py`](../interlinked.py) | Deterministic bundler compiling modular stdlib Python into the single-file fallback (30 CLI subcommands, 0-arg TUI, CSRF-guarded localhost `ui`, 18-tool MCP). Default apply does not vendor this file into target repos. |
 | Lifecycle Hooks | `interlinked-cli` / `interlinked-policy` / `interlinked.py` | Non-destructive hook installers and dispatchers across agent CLIs and Git, writing Proof-of-Use receipts to `.agents/.receipt.json`. |
 | Pack Schema & Templates | `templates/`, [`pack.schema.json`](../pack.schema.json) | Portable Markdown rules, skills, thin cross-agent shims (`<= 15` lines), and JSON Schema Draft 2020-12 pack validation. |
@@ -71,6 +71,7 @@ Maintainers author modular Python fallback code under `src/interlinked/` (compil
 
 ## Decision & Failure History
 
+- Frontier CS & Agentic Engineering Theories: [`docs/frontier-theories.md`](./frontier-theories.md)
 - Architectural Decision Records: [`docs/decisions/0000-template.md`](./decisions/0000-template.md)
 - Counterfactual Failure Memory: [`docs/decisions/TOMBSTONES.md`](./decisions/TOMBSTONES.md)
 - Security & Threat Coverage: [`docs/assurance-ledger.md`](./assurance-ledger.md)

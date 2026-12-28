@@ -1,21 +1,39 @@
 # UI Implement Checks
 
-Use with `ui-implement`. These are pass/fail checks distilled from Nielsen heuristics, WCAG 2.2 AA, and Core Web Vitals.
+Use with `ui-implement`. These are pass/fail checks distilled from visitor-mode ergonomics, perceptual optical craft, compositor/gesture physics, Nielsen heuristics, WCAG 2.2 AA, and Core Web Vitals.
 
-## Five states
+## Visitor mode and cognitive load
+
+- [ ] Route declares one mode: `Persuade` (landing/pricing), `Operate` (workspace/dashboard), `Read` (docs/prose), or `Experience` (showcase).
+- [ ] `Operate` views stay within `<= 4` distinct visual groups per viewport, use a compact fixed `rem` scale (`1.125–1.2`), and run `0ms` page-load choreography.
+- [ ] `Read` views hold `60–75ch` measure and `1.5–1.7` body leading.
+
+## Five states, 8-state forms, and `break-ui` stress
 
 - [ ] Loading: skeleton or placeholder; no layout jump when data arrives.
 - [ ] Empty: explains the empty set and offers a next action.
 - [ ] Error: human-readable message plus retry or recovery.
-- [ ] Populated: primary task is obvious.
-- [ ] Overflow / long text / narrow viewport: no clipped controls or unreachable actions.
+- [ ] Populated: primary task is obvious across `0`, `1`, and `1000+` item cardinalities.
+- [ ] Overflow / stress (`break-ui`): survives ZWJ emoji, stacked diacritics, mixed RTL Arabic/Hebrew, unbreakable German compounds/URLs, `320px` width, and `200%` zoom with zero clipped controls.
+- [ ] Forms handle all 8 states (idle, focus, dirty, validating, invalid, valid, disabled, readonly): first error defers until `blur`, then clears live on `input`.
 
-## Tokens and hierarchy
+## Tokens, `oklab` color, optical craft, and anti-slop
 
-- [ ] Color, type, spacing, radii, and elevation use Primitive → Semantic → Component tokens.
-- [ ] No hardcoded hex or arbitrary pixel offsets outside token definitions.
-- [ ] State is not conveyed by color alone.
-- [ ] Visual hierarchy matches the primary task.
+- [ ] Color, type, spacing, radii, and elevation use Primitive → Semantic → Component tokens with no hardcoded hex or arbitrary pixel offsets.
+- [ ] Color mixing uses `color-mix(in oklab, ...)` (never polar `in oklch` across low-chroma neutrals); pure `#000000` is absent.
+- [ ] Accents stay `<= 2` visible uses per screen (`5–10%` share vs. `90–95%` neutrals); state is not conveyed by color alone.
+- [ ] Single elevation mechanism per surface (border *or* shadow, never both) and concentric nested radii ($R_{\text{inner}} = \max(0, R_{\text{outer}} - \text{gap})$).
+- [ ] Heading vertical rhythm satisfies $M_{\text{top}} > M_{\text{bottom}}$; functional UI text is `>= 11px`; mobile `<input>`/`<select>`/`<textarea>` is `>= 16px` without `maximum-scale=1`.
+- [ ] Multi-script: CJK display leading `>= 1.3–1.4` with `letter-spacing: 0`; Arabic/RTL enforces `letter-spacing: 0` unconditionally and wraps mixed-direction strings in `<bdi>`.
+- [ ] Hover hit-boxes stay stationary under the pointer; nested submenus use Accot-Zhai safe-aiming triangles.
+- [ ] Zero AI-slop visuals: no default indigo/violet theme, purple-cyan hero gradients, gradient text, side-tab stripes on rounded cards, eyebrow kicker pills above every heading, or fabricated metrics.
+
+## Motion frequency gate and two-phase gestures
+
+- [ ] Actions used `100+/day` and all keyboard-initiated transitions (`⌘K`/`Ctrl+K`, tabs, list arrows, shortcuts) run in `0ms` (no animation).
+- [ ] Animated transitions touch only compositor properties (`transform`, `opacity`), use canonical curves (`--ease-out: cubic-bezier(0.23, 1, 0.32, 1)`, `--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)`, `--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)`), exit ~20% faster than entrance, and honor `prefers-reduced-motion`.
+- [ ] No `ease-in`, `transition: all`, or `scale(0)`; overlays enter from `scale(0.90–0.97)` + `opacity: 0` at trigger `transform-origin` and set `visibility: hidden` + `inert` when closed.
+- [ ] Direct manipulation splits Track (`0ms` 1:1 layer `transform`, `setPointerCapture`, `10px` hysteresis, zero ancestor CSS-var updates) from Release (final-sample velocity zeroed after `>50ms` dwell, signed flick checked before distance, $\zeta = 1.0$ UI / $\zeta = 0.8$ momentum springs, `overshootClamping: true` on dismiss).
 
 ## Nielsen checks
 

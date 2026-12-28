@@ -1,0 +1,19 @@
+{
+  "id": "control-and-robotics",
+  "name": "Control Systems, Robotics & Simplex Runtime Assurance",
+  "description": "Closed-loop control, cyber-physical systems, robotics, and learned-controller safety standards covering Control Barrier Functions (CBFs), Lyapunov/Simplex runtime assurance, sampled-data ZOH phase lag, anti-windup, damped kinematics, and dead-man watchdogs.",
+  "files": [
+    {
+      "source": "templates/domains/control-and-robotics/rules/control-and-robotics.md",
+      "target": ".agents/rules/control-and-robotics.md"
+    },
+    {
+      "source": "templates/domains/control-and-robotics/skills/control-safety-audit/SKILL.md",
+      "target": ".agents/skills/control-safety-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`control-and-robotics.md`](./rules/control-and-robotics.md) — Control Barrier Functions, Simplex runtime assurance, ZOH phase margins, anti-windup, & dead-man watchdogs.",
+    "- Skill: [`control-safety-audit`](./skills/control-safety-audit/SKILL.md) — Audit closed-loop controllers, robotics kinematics, and learned policies for forward safety invariance."
+  ]
+}

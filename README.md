@@ -4,7 +4,7 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-**`interlinked` (`v20.0.0`)** is a 3-Ring Hub-and-Spoke engineering harness. The Day-2 engine is a **zero-dependency 7-crate Rust binary on `PATH`**. Target repositories keep the hub and catalog (`AGENTS.md` + `.agents/` rules and skills) so agents can Read and auto-discover skills. Native hooks, 12 JIT 3-line micro-cards, deterministic `compile-gates`, an OS-level sandbox HAL, and MCP + `distill` run through that binary. When the binary is missing, the zero-dependency Python fallback (`interlinked.py`, 30 CLI commands, TUI, localhost UI, 18-tool MCP) remains available. Vendoring `.agents/interlinked.py` is optional (`--vendor-fallback`).
+**`interlinked` (`v20.0.0`)** is a 3-Ring Hub-and-Spoke engineering harness. The Day-2 engine is a **zero-dependency 7-crate Rust binary on `PATH`**. Target repositories keep the hub and catalog (`AGENTS.md` + `.agents/` rules and skills) so agents can Read and auto-discover skills. Native hooks, 13 JIT micro-cards, deterministic `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis (Tarjan SCC, coupling hubs, treewidth), and MCP + `distill` run through that binary. When the binary is missing, the zero-dependency Python fallback (`interlinked.py`, 30 CLI commands, TUI, localhost UI, 18-tool MCP) remains available. Vendoring `.agents/interlinked.py` is optional (`--vendor-fallback`).
 
 ---
 
@@ -20,9 +20,9 @@ interlinked sync                              # Keep compiled gates, shims, and 
 ```
 
 - **Hub + Catalog Repo Layout:** Root `AGENTS.md` stays `< 100` lines. Rules and skills live under `.agents/` so agents can Read and auto-discover them. Native policy lives in `.agents/interlinked.toml`.
-- **Native Hooks & 12 JIT Micro-Cards:** Dispatches `PreToolUse`, `PostToolUse`, `SessionStart`, and `Stop` hooks and injects the matching 3-line JIT micro-card for the file or command in flight. Wall-clock latency depends on process spawn; the native binary is the fast path.
-- **OS-Level Sandbox HAL (`interlinked-sandbox`):** Timeouts, pipe draining, and secret env scrubbing on all platforms. Windows uses Job Objects for process-tree kill. macOS Seatbelt can confine writes and, in `strict-no-net`, deny network. Linux uses `NO_NEW_PRIVS` + Landlock for filesystem rules and `unshare(CLONE_NEWNET)` for `strict-no-net`. Windows `strict-no-net` still relies on Job Object process control and does not install a kernel network filter.
-- **Native MCP + `distill`:** Serves repo maps, verification, and `distill` telemetry over stdio JSON-RPC 2.0. MCP tool handlers do not write repository source; hook receipts remain a separate telemetry file.
+- **Native Hooks & 13 JIT Micro-Cards:** Dispatches `PreToolUse`, `PostToolUse`, `SessionStart`, and `Stop` hooks and injects matching 2–3 line JIT micro-cards (including `floor-guard-ratchet` anti-Goodhart suppression/skip guards) for the file or command in flight.
+- **OS-Level Sandbox HAL (`interlinked-sandbox`):** Timeouts, pipe draining, and secret env scrubbing on all platforms. Windows uses Job Objects for process-tree kill. macOS Seatbelt confines writes and denies network in `strict-no-net`. Linux uses `NO_NEW_PRIVS` + Landlock for filesystem rules and unprivileged Landlock ABI v4+ TCP rules (with `CLONE_NEWUSER | CLONE_NEWNET` fallback) for `strict-no-net`.
+- **Native MCP, Topological `map` & IPOG `matrix`:** Serves repo maps (with Tarjan SCC cycles, coupling hubs vs. shared kernels, and min-fill dependency treewidth), $t$-way combinatorial covering arrays (`interlinked matrix`), verification, and `distill` telemetry over 11 read-only stdio JSON-RPC 2.0 MCP tools.
 - **Python Fallback (`interlinked.py`):** When you cannot install a native binary, `interlinked.py` remains supported with all 30 CLI commands, arrow-key TUI, and localhost `ui`. Use `--vendor-fallback` only for airgap or stealth.
 
 ---
@@ -52,7 +52,7 @@ python .agents/interlinked.py ui                 # Local 127.0.0.1 Visual Contro
 ```
 
 > [!TIP]
-> **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets (16): `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `ai-agent-platform`, `numerical-dsp`, `cloud-infra-platform`, `mobile-app`, `embedded-firmware`, `legacy-onboard`, `game-dev`, `graphics-engine`, `high-assurance-fintech`, `wasm-plugin-runtime`.
+> **Skip repetitive setup across multiple repos:** Save your preferred shims and Git policy once in `~/.interlinked.json` (see [`defaults.example.json`](./defaults.example.json)), or name a preset directly in your prompt—e.g., *"bootstrap with preset `systems-cleanroom` in express mode"*. Available presets (18): `systems-cleanroom`, `distributed-node`, `realtime-engine`, `compiler-toolchain`, `web-fullstack`, `backend-service`, `ai-agent-platform`, `numerical-dsp`, `cloud-infra-platform`, `mobile-app`, `embedded-firmware`, `legacy-onboard`, `game-dev`, `graphics-engine`, `high-assurance-fintech`, `wasm-plugin-runtime`, `scientific-lab`, `robotics-control`.
 
 ### Option B — Day-N Expansion (Mode 2), Upgrade (Mode 3), Stealth (Mode 4) & Read-Only MCP
 
@@ -104,7 +104,7 @@ python .agents/interlinked.py receipt --target .                         # Inspe
 
 ## Engineering Wiki & Core Theories
 
-Every rule and skill in this toolkit is grounded in empirical research and production systems engineering. Explore the full [**Engineering Wiki**](./wiki/Home.md):
+Every rule and skill in this toolkit is grounded in empirical research and production systems engineering. Explore the full [**Engineering Wiki**](./wiki/Home.md) and the [**12 Frontier CS & Agentic Engineering Theories**](./docs/frontier-theories.md):
 
 | Pillar & Wiki Page | Key Theories, Research & Practices Canvassed |
 | :--- | :--- |
@@ -126,12 +126,12 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 - **Ring 1 (Signal-Triggered Official Matrix — `manifest.json` `v20.0.0`):** Install *only* the packs matching your repository's active stacks and traits (seeding conservative stack/domain `fitnessDefaults` into `.agents/fitness.json`, per-repo `L0`–`L4` autonomy into `.agents/autonomy.json`, and deterministic lifecycle hooks into `.agents/hooks.json` automatically).
 - **Ring 2 (Open Community Packs & Org Overlays):** Author `agentskills.io`-compliant packs (`SKILL.md` + optional `scripts/`, `references/`, `assets/`) conforming to [`pack.schema.json`](./pack.schema.json), validate schema + supply-chain safety mechanically with `python interlinked.py validate-pack`, and layer via `--overlay` / `extends`.
 
-### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 14 Packs)
+### Language, Runtime & Compute Assurance Packs (`templates/stacks/` — 17 Packs)
 - **Core Systems & Apps:** [`rust`](./templates/stacks/rust/pack.json) · [`typescript-node`](./templates/stacks/typescript-node/pack.json) · [`python`](./templates/stacks/python/pack.json) · [`go`](./templates/stacks/go/pack.json) · [`c-cpp`](./templates/stacks/c-cpp/pack.json)
 - **Compute, Native, Enterprise & Data:** [`gpu-shaders`](./templates/stacks/gpu-shaders/pack.json) · [`zig`](./templates/stacks/zig/pack.json) · [`csharp-dotnet`](./templates/stacks/csharp-dotnet/pack.json) · [`java-kotlin-jvm`](./templates/stacks/java-kotlin-jvm/pack.json) · [`sql`](./templates/stacks/sql/pack.json)
-- **Automation, Mobile & Functional Concurrency:** [`shell-and-automation`](./templates/stacks/shell-and-automation/pack.json) · [`swift-apple`](./templates/stacks/swift-apple/pack.json) · [`dart-flutter`](./templates/stacks/dart-flutter/pack.json) · [`elixir-beam`](./templates/stacks/elixir-beam/pack.json)
+- **Automation, Mobile, Wasm, Hermetic & Functional:** [`shell-and-automation`](./templates/stacks/shell-and-automation/pack.json) · [`swift-apple`](./templates/stacks/swift-apple/pack.json) · [`dart-flutter`](./templates/stacks/dart-flutter/pack.json) · [`elixir-beam`](./templates/stacks/elixir-beam/pack.json) · [`wasm-wasi`](./templates/stacks/wasm-wasi/pack.json) · [`functional-typed`](./templates/stacks/functional-typed/pack.json) · [`nix-and-hermetic-builds`](./templates/stacks/nix-and-hermetic-builds/pack.json)
 
-### Orthogonal Domain Packs (`templates/domains/` — 28 Packs)
+### Orthogonal Domain Packs (`templates/domains/` — 31 Packs)
 
 | Category | Pack | Key Capabilities |
 | :--- | :--- | :--- |
@@ -151,7 +151,7 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 | **DevOps, Cloud, SRE & Compliance** | [`devops-release`](./templates/domains/devops-release/pack.json) | Hardened containers, SHA-pinned CI, SBOM/SLSA, `cicd-and-build-hardening`, `release-and-supply-chain`, `dependency-upgrade` |
 | **DevOps, Cloud, SRE & Compliance** | [`cloud-iac-and-finops`](./templates/domains/cloud-iac-and-finops/pack.json) | Terraform/OpenTofu/Pulumi/K8s `.tfstate` safety, least-privilege IAM, FinOps circuit breakers, `iac-and-finops-audit` |
 | **DevOps, Cloud, SRE & Compliance** | [`privacy-and-compliance`](./templates/domains/privacy-and-compliance/pack.json) | PII minimization/classification, GDPR crypto-shredding, tamper-evident audit trails, `privacy-audit` |
-| **DevOps, Cloud, SRE & Compliance** | [`legacy-migration`](./templates/domains/legacy-migration/pack.json) | Risk-stratified Git history alignment, CI ratchets, churn × complexity hotspots, `legacy-modernize` |
+| **DevOps, Cloud, SRE & Compliance** | [`legacy-migration`](./templates/domains/legacy-migration/pack.json) | Risk-stratified Git history alignment, CI ratchets, Parallel Change, AST codemods, `legacy-modernize`, `codemod-migrate` |
 | **High-Assurance Systems & CS** | [`crypto-and-protocols`](./templates/domains/crypto-and-protocols/pack.json) | Constant-time + LLVM compiler barriers (`subtle`/`dudect`), zeroization, NIST/RFC vectors, Sans-I/O determinism, `protocol-audit` |
 | **High-Assurance Systems & CS** | [`networking-and-transport`](./templates/domains/networking-and-transport/pack.json) | Sans-I/O networking, pre-auth DoS/amplification bounds, Eclipse/Sybil diversity, `N`/`N-1` wire tests, Seeded DST, `network-audit` |
 | **High-Assurance Systems & CS** | [`systems-and-hardware`](./templates/domains/systems-and-hardware/pack.json) | Zero-alloc hot paths, 64B/128B cache/SoA/SIMD Mechanical Sympathy, flat arenas, HAL/ABI parity, `realtime-budget-audit` |
@@ -162,7 +162,9 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 | **High-Assurance Systems & CS** | [`formal-methods`](./templates/domains/formal-methods/pack.json) | Executable Hoare DbC (`check_rep()`), Bounded Model Checking (Kani/CBMC/CrossHair), TLA+/Quint/Stateright, `model-check` |
 | **High-Assurance Systems & CS** | [`concurrency-and-resilience`](./templates/domains/concurrency-and-resilience/pack.json) | Single-Writer, 128B padding, bounded queues, crash-safe persistence, `concurrency-audit` |
 | **High-Assurance Systems & CS** | [`game-engineering`](./templates/domains/game-engineering/pack.json) | Fixed-timestep sim, variable present, pools, spatial queries, deterministic replay, `game-loop` |
-| **High-Assurance Systems & CS** | [`graphics-rendering`](./templates/domains/graphics-rendering/pack.json) | Frame graphs, resource lifetimes, color, culling/LOD, SoA submit, GPU capture, `frame-audit` |
+| **High-Assurance Systems & CS** | [`graphics-rendering`](./templates/domains/graphics-rendering/pack.json) | Frame graphs, resource lifetimes, color, culling/LOD, White Furnace/MIS BSDF gates, GPU capture, `frame-audit` |
+| **High-Assurance Systems & CS** | [`scientific-and-research`](./templates/domains/scientific-and-research/pack.json) | Pre-registered statistics/FDR, anti-pseudoreplication, GUM metrology, unit traps, PRISMA/DOI verification, `scientific-rigor-audit` |
+| **High-Assurance Systems & CS** | [`control-and-robotics`](./templates/domains/control-and-robotics/pack.json) | Control Barrier Functions (CBFs), Simplex runtime assurance, ZOH phase margins, anti-windup, damped IK, `control-safety-audit` |
 | **Application & Client** | [`i18n-time-and-text`](./templates/domains/i18n-time-and-text/pack.json) | Grapheme clusters, NFC identifiers, Instant/UTC/IANA clocks, ISO-4217 money, `unicode-and-locale-safety`, `temporal-and-monetary-exactness` |
 
 ---
@@ -186,20 +188,20 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ├── interlinked.py                  # Legacy built single-file zero-dep Python fallback (30 CLI commands + 18-tool MCP)
 ├── src/interlinked/                # Modular Python source modules compiled into interlinked.py
 ├── scripts/build_bundle.py         # Deterministic bundler compiling src/interlinked/ -> interlinked.py (--check in CI)
-├── manifest.json                   # Authoritative catalog (34 core, 10 shims, 17 stacks, 29 domains, 16 presets)
+├── manifest.json                   # Authoritative catalog (34 core, 10 shims, 17 stacks, 31 domains, 18 presets)
 ├── pack.schema.json                # JSON Schema Draft 2020-12 for agentskills.io + fitnessDefaults Ring 1 & Ring 2 packs
 ├── defaults.example.json           # Reference schema for personal ~/.interlinked.json defaults
-├── docs/                           # Living architecture, assurance ledger, ADRs, and Tombstone failure memory
+├── docs/                           # Living architecture, frontier CS theories, assurance ledger, ADRs, and Tombstone failure memory
 ├── release_notes/                  # Conflict-free append-only release-note fragments
 ├── tests/                          # Modular stdlib unittest suite (subsystem modules, test_evals.py, and seeded test_security_fuzz.py)
 ├── evals/                          # Automated 3-arm git-worktree benchmark harness with beyond-pass-rate metrics (--execute, --validate, --export-matrix, --score)
 ├── assets/                         # Brand artwork (interlinked-header.jpg & interlinked-logo.jpg)
 ├── wiki/                           # 8-page Diátaxis engineering wiki (incl. 12 First-Principles Laws) + vector SVG diagrams
 └── templates/
-    ├── core/                       # Ring 0 Frozen Core (52-line AGENTS.md, INDEX.md, fitness.json, 6 rules, 16 skills, docs, TOMBSTONES.md)
+    ├── core/                       # Ring 0 Frozen Core (52-line AGENTS.md, INDEX.md, fitness.json, 6 rules, 17 skills, docs, TOMBSTONES.md)
     ├── shims/                      # 10 Optional Windows-safe pointers (Claude, Cursor, Copilot, Gemini, Windsurf, Cline, Aider, Roo Code, Continue, JetBrains Junie)
-    ├── stacks/                     # 14 Language, runtime & compute assurance packs
-    └── domains/                    # 26 Orthogonal opt-in domain packs
+    ├── stacks/                     # 17 Language, runtime & compute assurance packs
+    └── domains/                    # 31 Orthogonal opt-in domain packs
 ```
 
 ## When NOT to Use This

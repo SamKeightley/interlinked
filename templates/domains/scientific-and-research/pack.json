@@ -1,0 +1,19 @@
+{
+  "id": "scientific-and-research",
+  "name": "Computational Science, Statistical Rigor & Reproducible Metrology",
+  "description": "Epistemic, statistical, and metrological standards for scientific and analytical code: exploratory-vs-confirmatory pre-registration, anti-pseudoreplication, GUM uncertainty propagation, dimensional unit traps, PRISMA/DOI claim verification, and truthful vector figures with provenance sidecars.",
+  "files": [
+    {
+      "source": "templates/domains/scientific-and-research/rules/scientific-and-research.md",
+      "target": ".agents/rules/scientific-and-research.md"
+    },
+    {
+      "source": "templates/domains/scientific-and-research/skills/scientific-rigor-audit/SKILL.md",
+      "target": ".agents/skills/scientific-rigor-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`scientific-and-research.md`](./rules/scientific-and-research.md) — Anti-pseudoreplication, pre-registered statistics/FDR, GUM uncertainty, unit traps, & figure provenance.",
+    "- Skill: [`scientific-rigor-audit`](./skills/scientific-rigor-audit/SKILL.md) — Audit analytical code, statistics, units, citations, and figures for scientific validity."
+  ]
+}

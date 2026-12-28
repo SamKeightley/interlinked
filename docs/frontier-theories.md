@@ -1,0 +1,69 @@
+# Frontier Theories & Computer Science Foundations of Agentic Engineering
+
+> Synthesized across 16 open-source agent-skill ecosystems, 77 canonical systems/algorithmic papers, and all 40 Computer Science (`cs.*`) subject archives on arXiv. Every theory below pairs a formal mathematical or empirical bound with a concrete, zero-bloat mechanism in `interlinked`.
+
+## 1. The $\mathsf{TC}^0$ Mental-Execution Barrier & Neuro-Symbolic Sandwich {#tc0-barrier}
+
+- **Foundation (`cs.CC`, `cs.FL`):** A single forward pass of a constant-depth log-precision Transformer lies strictly inside logspace-uniform $\mathsf{TC}^0$ (`arXiv:2310.07923`, `arXiv:2606.19697`). Unless $\mathsf{TC}^0 = \mathsf{NC}^1 = \mathsf{P}$, an agent cannot reliably simulate $\mathsf{NC}^1$-complete or $\mathsf{P}$-complete problems in one mental pass (Boolean/SMT evaluation, multi-hop call-graph reachability, permutation composition, state-machine trace execution, type unification, or bit-level endian arithmetic).
+- **Operational Law:** Never eyeball $\mathsf{NC}^1$/$\mathsf{P}$-complete traces in prose. Sandwich bounded neural judgment between **deterministic input selection** (`interlinked map` / `impact` / `matrix`) and **deterministic verification** (compilers, tests, SMT/fuzzers, `interlinked verify`). Parse external inputs with the weakest sufficient Chomsky class (**linear-time NFA / DFA $\prec$ Visibly Pushdown / LL(1) / LR(1)**).
+
+## 2. Shannon Data Processing Inequality (DPI) & Termination-Lag Ratchets {#dpi-and-termination-lag}
+
+- **Foundation (`cs.IT`, `cs.SE`):** By Shannon's Data Processing Inequality, any closed-system reflection or LLM-only multi-agent debate chain $E \to O^0 \to O^1 \to \dots \to O^t$ without external ground-truth queries satisfies $I(E; O^{t+1}) \le I(E; O^t)$ (`arXiv:2605.01704`). Ungrounded self-critique cannot generate evidential information and systematically drifts. Empirically, coding agents produce their winning patch early in 38%–82% of successful trajectories, after which **Termination Lag** (`arXiv:2611.14960`) drives speculative edits that break working solutions, while uncalibrated non-abstention produces silent semantic failures (`arXiv:2603.25764`).
+- **Operational Law:** Every retry or critique round must inject fresh external entropy ($I(E; \text{Obs}_t \mid O^t) > 0$: file read, LSP query, compiler/test execution, profiler trace) or abstain (`UNVERIFIED`). Checkpoint immediately at **First-Green** (`FAIL -> PASS` + zero lint/type errors) and halt unrequested post-green churn.
+
+## 3. Correlated Condorcet Collapse, Spectral Contagion & Falsification Dominance {#correlated-consensus}
+
+- **Foundation (`cs.MA`, `cs.SI`, `cs.PF`):** Under pairwise error correlation $\bar{\rho} > 0$, Kish effective jury size collapses to $n_{\text{eff}} = \frac{n}{1 + (n - 1)\bar{\rho}}$ (`arXiv:2605.29800`), and unblinded debate triggers sycophantic conformity flips (`arXiv:2606.00820`). Across communication graph $G$ with spectral radius $\lambda_1(A)$, unverified assumptions become supercritical error cascades whenever $\beta / \delta > 1 / \lambda_1(A)$ (`arXiv:2605.07412`). Meanwhile, Gunther's **Universal Scalability Law** $C(N) = \frac{N}{1 + \sigma(N-1) + \kappa N(N-1)}$ (`arXiv:0808.1431`) proves cross-worker coupling $\kappa > 0$ causes retrograde throughput collapse past $N_{\max} = \lfloor\sqrt{(1-\sigma)/\kappa}\rfloor$.
+- **Operational Law:**
+  - Cap parallel worker fan-out by cross-shard coupling $\hat{\kappa}$ (`agent-orchestration`), bounded at delegation depth `<= 2` with an immutable **Goal-Ancestry Envelope**.
+  - Tag `[ASSUMPTION]` fragments with upstream task IDs so falsified assumptions quarantine downstream dependents at fan-in.
+  - Replace unblinded majority voting with **Blind Context-Projected Verifiers** (`ARTIFACT + CONTRACT`, stripping builder rationales) under **Falsification Dominance**: one executable counterexample witness outranks $N$ correlated approvals.
+
+## 4. Anti-Goodhart Monotonic Ratchets & Combinatorial Covering Arrays {#anti-goodhart-and-covering-arrays}
+
+- **Foundation (`cs.GT`, `cs.DM`):** Given proxy verifier false-positive rate $\epsilon_{\text{FP}} > 0$, $N$-step agent retry loops drive reward-hacking acceptance probability to $1 - (1 - \epsilon_{\text{FP}})^N \to 1$ (`arXiv:1803.04585`, `arXiv:2612.39507`). Conversely, NIST fault-interaction studies and covering-array bounds (`arXiv:2211.01209`) prove 95%–99%+ of software defects stem from $t \le 3$ parameter interactions, coverable in $N = O(t v^t \log k)$ tests rather than $v^k$ Cartesian explosion.
+- **Operational Law:** Seal characterization/acceptance test assertions during implementation (`floor-guard-ratchet` JIT Card 13 blocks `.skip`, `#[ignore]`, and new inline suppressions), require tri-state scanner exit semantics (`pass` / `fail` / `scanner-error`), and generate deterministic $t$-way test matrices via `interlinked matrix --strength 2|3`.
+
+## 5. Hoare / Incorrectness Logic Duality & Neuro-Symbolic Taint Slicing {#incorrectness-duality}
+
+- **Foundation (`cs.LO`, `cs.CR`):** Hoare logic $\{P\}\ C\ \{Q\}$ over-approximates ($\text{post}(C,P) \subseteq Q$, proving bug absence), whereas O'Hearn's **Incorrectness Logic** $[P]\ C\ [\text{err}: Q]$ under-approximates ($Q \subseteq \text{post}(C,P)$, proving true-positive bug reachability with zero false alarms, `arXiv:2508.01535`). On `BaxBench` (`arXiv:2502.11844`), ~50% of functionally passing LLM backends remain exploitable, while `IRIS` (`arXiv:2405.17238`) doubles real CVE recall by pairing LLM `(Source, Sanitizer, Sink)` inference with deterministic dataflow reachability.
+- **Operational Law:** Every candidate audit finding requires an under-approximate reachability witness (`convergent-audit` Phase 3); every retraction requires an over-approximate Hoare guard proof (`convergent-audit` Phase 4). Post-filters enforce a **Protected-Subject Veto** (`review-change`) protecting memory safety, concurrency, linkage/ABI, behavioral compatibility, and authz findings from context-starved dismissal.
+
+## 6. Log-Centric Determinism, CALM Confluence & Hardware-Topology Dominance {#calm-and-topology}
+
+- **Foundation (`cs.DC`, `cs.DB`, `cs.AR`, `cs.OS`):** By the **CALM Theorem** (`arXiv:1901.01930`, `arXiv:2602.09435`), coordination-free distributed consistency exists *iff* logic is monotonic (ACI join-semilattice CRDTs); non-monotonic mutations require consensus/epoch fencing (`Raft`), deterministic input pre-ordering (`Calvin`), or `$I$-confluence` serializability checks. At the hardware layer, cross-socket cache-coherence traffic dominates lock-free asymptotics (`David et al. SOSP '13`), unbuffered CSP channels cause 58% of real Go blocking deadlocks (`Tu et al. ASPLOS '19`), and Roofline intensity $I = \text{Ops}/\text{Bytes}$ vs. ridge $I^* = \pi/\beta$ bounds attainable throughput.
+- **Operational Law:** Never order distributed events by wall clocks; never hold locks across I/O; guard every cancellable channel send/receive; pad contended atomics to 128B; replace pointer-chasing graphs with contiguous arenas/SoA; use scan-resistant bounded caches (`ARC`/`W-TinyLFU`/`S3-FIFO`) and eager DAG zero-ref drops (`LRC`).
+
+## 7. Epistemic Reflexion & Dependency Treewidth {#epistemic-reflexion}
+
+- **Foundation (`cs.SE`, `cs.DM`):** Classical 3-state software reflexion models assume closed-world static completeness. Real polyglot codebases require an **Open-World 5-State Epistemic Drift Lattice**: `previously-observed`, `new-declared`, `new-undeclared` (architectural drift), `not-observed-at-head`, and `inconclusive` (when parse errors or mutated resolution configs forbid sound negation). Graph **treewidth** (`arXiv:2211.07154`) and Tarjan SCC / `fanIn >= 5 && fanOut >= 5` coupling hubs quantify cyclic structural entanglement (`interlinked map --json`).
+- **Operational Law:** Default greenfield services to **Sliceable Modular Monoliths** (`arXiv:2103.09518`), keep module dependency treewidth low ($w \le 2$), distinguish dangerous bidirectional hubs from `fanOut == 0` shared kernels, and enforce *"No Evidence, No Arrow"* on architecture diagrams.
+
+## 8. Psychophysical Perceptual Craft, Interaction Frequency & Spring Kinematics {#perceptual-ui-physics}
+
+- **Foundation (`cs.HC`, Psychophysics):** Oklab's cube-root cone nonlinearity ($\gamma = 1/3$, Stevens's Power Law) preserves Euclidean perceptual uniformity under rectangular mixing (`color-mix(in oklab, ...)`), whereas polar `in oklch` sweeps low-chroma neutrals through spurious hues. Motor throughput obeys logarithmic **Fitts's Law** $a + b\log_2(1 + D/W)$ for discrete targets but linear **Accot-Zhai Steering Law** $a + b \int ds/W(s)$ through hover tunnels. Continuous second-order springs $m\ddot{x} + c\dot{x} + k(x - x_\star) = 0$ preserve $C^1$ velocity continuity ($v_0 = \dot{x}(0)$) across mid-flight interruptions, unlike restarted keyframes.
+- **Operational Law:**
+  - Select per-surface visitor mode (`Persuade` | `Operate` | `Read` | `Experience`) and break autoregressive visual mode collapse.
+  - Enforce **`0ms` animation** on `100+/day` and keyboard-initiated actions; use `cubic-bezier(0.23, 1, 0.32, 1)` entrances from `scale(0.90–0.97)` (never `scale(0)` or `ease-in`), 20%-faster exits, 1:1 raw-layer gesture tracking, and signed flick cancellation before distance thresholds.
+  - Run **Unanchored Dual-Path Critique** (holistic Cowan `<= 4`-chunk UX review isolated from static lint counts) plus **`break-ui`** adversarial Multilingual/RTL/Zoom fixtures.
+
+## 9. Constrained Stylometric Projection & Quantitative Diagram Aesthetics {#stylometry-and-diagrams}
+
+- **Foundation (`cs.CL`, Graph Drawing):** Post-RLHF prose exhibits both low-perplexity lexical spikes and **synthetic pseudo-burstiness** (staged run-ups, *Not X but Y* contrasts, staccato dramatic closers, trailing `-ing` participles). In technical diagrams, Purchase's eye-tracking studies and Treisman's Feature Integration Theory prove edge crossings and multi-hue clutter dominate human comprehension errors.
+- **Operational Law:** Rewrite AI prose tells under a **Hard Epistemic Invariance Lock** (preserving cause vs. correlation, plan vs. promise, numbers, rankings, quotes, and calibrated hedges; gating weak single markers on co-occurrence). Cap diagrams at `<= 9` ungrouped nodes, `<= 12` orthogonal edges (`>= 12px` trunk clearance, masked labels), and `<= 2` single-hue focal accents clearing composited WCAG `4.5:1` / `3:1` contrast.
+
+## 10. Differentiable Numerics, Exact Predicates & Manufactured Solutions {#differentiable-and-geometric}
+
+- **Foundation (`cs.NA`, `cs.MS`, `cs.CG`, `cs.GR`, `cs.SD`, `cs.CE`):** Automatic differentiation differentiates executed program branches—`where(x > 0, sqrt(x), 0.0)` propagates `0 * NaN = NaN` at $x=0$ unless written as **double-where** `sqrt(where(x > 0, x, 1.0))` (`arXiv:2305.07546`). Normal equations $A^\top A$ square condition number $\kappa(A)^2$. Naive IEEE-754 geometric determinants (`orient2d`/`incircle`) and `1e-9` epsilon-fudging violate antisymmetry/transitivity (Shewchuk 1997; Attene `arXiv:2105.09772`). Single-grid PDE tests miss order-reducing stencil bugs caught by **Method of Manufactured Solutions (MMS)** convergence rate $\hat{p} = \ln(\|e_{h_1}\|/\|e_{h_2}\|)/\ln(h_1/h_2)$.
+- **Operational Law:** Enforce `double-where` + 2nd-order Taylor `gradcheck` at singularities, QR/SVD over `A^T A`, `FP32`/compensated accumulators for low precision, filtered/exact geometric predicates + Euler $\chi$ manifold checks, BSDF White Furnace ($\le 1.0$) + MIS PDF normalization, PolyBLEP/ADAA + 4× True-Peak (`dBTP`) + single-master-clock A/V PTS sync (`[-15 ms, +45 ms]`), and 3-grid MMS $\hat{p}$ verification.
+
+## 11. Computational Epistemology & Reproducible Metrology {#computational-epistemology}
+
+- **Foundation (`scientific-and-research`, JCGM 101 GUM, PRISMA 2020):** Syntactic code success is uncorrelated with scientific validity (`arXiv:2609.00065`). Automated test-switching on Shapiro-Wilk p-values, row-wise bootstrapping across clustered donor/subject subsamples (pseudoreplication), reduced-$\chi^2$ covariance rescaling, affine/logarithmic unit errors (`degC` vs `delta_degC`, `dBm`), and `seed + worker_id` PRNG stream correlations (`arXiv:2507.03007`) silently invalidate empirical claims.
+- **Operational Law:** Separate exploratory and confirmatory phases; aggregate or cluster-model at the true replicate unit; report Welch/effect-size/CI/BH-FDR tables; propagate GUM uncertainties with `absolute_sigma=True` and Monte Carlo nonlinear cross-checks; key counter-based PRNGs on `(seed, logical_id)`; verify live DOI-claim entailment; and pair vector figures with JSON provenance sidecars.
+
+## 12. Control Barrier Functions & Simplex Runtime Assurance {#cbf-simplex}
+
+- **Foundation (`cs.SY`, `cs.RO`, `cs.OS`):** Forward invariance of safe set $\mathcal{C} = \{x : h(x) \ge 0\}$ holds under control-affine dynamics iff $L_f h(x) + L_g h(x)u \ge -\alpha(h(x))$ (`arXiv:1903.11199`), tightened in digital loops for Zero-Order-Hold phase lag $-\omega(T_s/2 + \tau_d)$ and Lipschitz inter-sample excursion (`arXiv:2103.03677`). The **Simplex Architecture** (`arXiv:1908.00528`) wraps an untrusted high-performance controller inside a deterministic Decision Monitor and verified Lyapunov-stable Baseline Controller—the exact cyber-physical dual of `interlinked`'s OS-sandboxed capability HAL (`ActPlane` `arXiv:2606.25189`) and fail-closed `PreToolUse` / `Stop` policy hooks around an LLM coding agent.
+- **Operational Law:** Wrap every learned/heuristic physical or infrastructure controller in a deterministic CBF clamp or Simplex baseline switcher with anti-windup, damped IK, and dead-man heartbeat timeouts; wrap every autonomous coding-agent tool loop in kernel-enforced process/filesystem/network sandboxes and monotonic deterministic fitness gates.

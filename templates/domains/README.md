@@ -2,7 +2,7 @@
 
 Domain packs add specialized engineering standards and on-demand skills for orthogonal engineering traits **without bloating root `AGENTS.md`**. Install only the packs matching your repository's real traits—either during initial bootstrap or incrementally on Day N via `BOOTSTRAP.md` (**Add Pack Mode**).
 
-## Included Domain Packs (29 Packs)
+## Included Domain Packs (31 Packs)
 
 ### Application, Web, Mobile, AI & Delivery Engineering
 
@@ -40,8 +40,10 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | `concurrency-and-resilience` | Concurrency, Memory Ordering, Backpressure, CRDTs & Crash Safety | Rule + `concurrency-audit` skill | [`concurrency-and-resilience/pack.json`](./concurrency-and-resilience/pack.json) |
 | `networking-and-transport` | Networking, P2P, DoS Defense, Rolling Wire & Seeded DST | Rule + `network-audit` skill | [`networking-and-transport/pack.json`](./networking-and-transport/pack.json) |
 | `game-engineering` | Game Loop, Simulation, Assets & Replay | Rule + `game-loop` skill | [`game-engineering/pack.json`](./game-engineering/pack.json) |
-| `graphics-rendering` | Frame Graphs, Color, Culling & GPU Capture | Rule + `frame-audit` skill | [`graphics-rendering/pack.json`](./graphics-rendering/pack.json) |
+| `graphics-rendering` | Frame Graphs, Color, Culling, BSDF White Furnace & GPU Capture | Rule + `frame-audit` skill | [`graphics-rendering/pack.json`](./graphics-rendering/pack.json) |
 | `i18n-time-and-text` | Unicode, Time Domains & Exact Money | Rule + `unicode-and-locale-safety`, `temporal-and-monetary-exactness` | [`i18n-time-and-text/pack.json`](./i18n-time-and-text/pack.json) |
+| `scientific-and-research` | Computational Science, Statistical Rigor, GUM Metrology & Figures | Rule + `scientific-rigor-audit` skill | [`scientific-and-research/pack.json`](./scientific-and-research/pack.json) |
+| `control-and-robotics` | Control Barrier Functions, Simplex Runtime Assurance & Robotics | Rule + `control-safety-audit` skill | [`control-and-robotics/pack.json`](./control-and-robotics/pack.json) |
 
 ## How to Register a New Domain Pack
 
