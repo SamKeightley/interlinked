@@ -476,6 +476,17 @@
         "wasm32-wasip1",
         "wasm32-wasip2"
       ]
+    },
+    {
+      "id": "nix-and-hermetic-builds",
+      "name": "Nix & Hermetic Reproducible Builds",
+      "manifest": "templates/stacks/nix-and-hermetic-builds/pack.json",
+      "detectFiles": [
+        "flake.nix",
+        "flake.lock",
+        "default.nix",
+        "MODULE.bazel"
+      ]
     }
   ],
   "packsDirectory": "templates/stacks",

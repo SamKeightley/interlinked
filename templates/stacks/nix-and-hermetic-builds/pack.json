@@ -1,0 +1,36 @@
+{
+  "id": "nix-and-hermetic-builds",
+  "name": "Nix & Hermetic Reproducible Builds",
+  "description": "Hermetic flake derivations, locked inputs, native vs target build inputs, and CI-identical dev shells.",
+  "detectFiles": [
+    "flake.nix",
+    "flake.lock",
+    "default.nix",
+    "MODULE.bazel"
+  ],
+  "globs": [
+    "**/*.nix",
+    "**/flake.lock",
+    "**/MODULE.bazel",
+    "**/WORKSPACE",
+    "**/WORKSPACE.bazel"
+  ],
+  "recommendedCommands": {
+    "fullTest": "nix flake check",
+    "lint": "nixfmt --check ."
+  },
+  "files": [
+    {
+      "source": "templates/stacks/nix-and-hermetic-builds/rules/nix-and-hermetic-builds.md",
+      "target": ".agents/rules/nix-and-hermetic-builds.md"
+    },
+    {
+      "source": "templates/stacks/nix-and-hermetic-builds/skills/nix-and-hermetic-builds-assurance/SKILL.md",
+      "target": ".agents/skills/nix-and-hermetic-builds-assurance/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`nix-and-hermetic-builds.md`](./rules/nix-and-hermetic-builds.md) — Locked inputs, pure derivations, native vs target inputs, and CI/dev-shell parity.",
+    "- Stack Skill: [`nix-and-hermetic-builds-assurance`](./skills/nix-and-hermetic-builds-assurance/SKILL.md) — Audit flake locks, derivation purity, and hermetic CI parity."
+  ]
+}
