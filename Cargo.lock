@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "interlinked-cli"
-version = "21.1.0"
+version = "21.2.0"
 dependencies = [
  "interlinked-core",
  "interlinked-gates",
@@ -16,22 +16,22 @@ dependencies = [
 
 [[package]]
 name = "interlinked-core"
-version = "21.1.0"
+version = "21.2.0"
 
 [[package]]
 name = "interlinked-gates"
-version = "21.1.0"
+version = "21.2.0"
 dependencies = [
  "interlinked-core",
 ]
 
 [[package]]
 name = "interlinked-jit"
-version = "21.1.0"
+version = "21.2.0"
 
 [[package]]
 name = "interlinked-mcp"
-version = "21.1.0"
+version = "21.2.0"
 dependencies = [
  "interlinked-core",
  "interlinked-gates",
@@ -42,14 +42,14 @@ dependencies = [
 
 [[package]]
 name = "interlinked-policy"
-version = "21.1.0"
+version = "21.2.0"
 dependencies = [
  "interlinked-core",
 ]
 
 [[package]]
 name = "interlinked-sandbox"
-version = "21.1.0"
+version = "21.2.0"
 dependencies = [
  "interlinked-core",
 ]

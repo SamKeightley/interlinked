@@ -1,7 +1,5 @@
-//! Tarjan SCC cycle discovery, coupling hubs / shared kernels, and 2-core-peeled
-//! Min-Fill / min-degree degeneracy treewidth upper bound.
-
-use std::collections::{BTreeSet, VecDeque};
+//! Tarjan SCC cycle discovery, coupling hubs / shared kernels, and flat `$O(V + E)$`
+//! 2-core-peeled Min-Fill / Matula-Beck bucket-queue degeneracy treewidth upper bound.
 
 const HUB_KERNEL_FAN_THRESHOLD: usize = 5;
 const MAX_EXACT_TREEWIDTH_NODES: usize = 512;
@@ -214,107 +212,158 @@ pub(super) fn compute_hubs_and_kernels(
     (coupling_hubs, shared_kernels)
 }
 
-/// Symmetrizes the dependency graph, iteratively peels degree `<= 1` vertices (exact
-/// treewidth invariant reducing trees/forests to their 2-core), runs exact `BitSet512`
-/// Min-Fill triangulation when `<= 512` 2-core vertices remain, and uses min-degree
-/// degeneracy elimination if `> 512` vertices remain.
+/// Symmetrizes the dependency graph into flat sorted neighbor lists, iteratively peels
+/// degree `<= 1` vertices in `$O(V + E)$` time (exact treewidth invariant reducing
+/// trees/forests to their 2-core), runs exact `BitSet512` Min-Fill triangulation when
+/// `<= 512` 2-core vertices remain, and uses linear `$O(V + E)$` Matula-Beck bucket-queue
+/// min-degree degeneracy elimination when `> 512` vertices remain.
 pub(super) fn compute_treewidth_upper_bound(out_edges: &[Vec<usize>]) -> usize {
     let n = out_edges.len();
     if n <= 1 {
         return 0;
     }
 
-    let (mut adj, has_any_edge) = build_undirected_adj(out_edges);
+    let (adj, has_any_edge) = build_undirected_adj(out_edges);
     if !has_any_edge {
         return 0;
     }
 
-    let alive = peel_two_core(&mut adj);
-    let rem_nodes: Vec<usize> = (0..n).filter(|&v| alive[v]).collect();
+    let alive = peel_two_core(&adj);
+    let rem_nodes: Vec<usize> = (0..n)
+        .filter(|&v| alive.get(v).copied().unwrap_or(false))
+        .collect();
     if rem_nodes.is_empty() {
         return 1;
     }
 
     if rem_nodes.len() > MAX_EXACT_TREEWIDTH_NODES {
-        return min_degree_degeneracy(&mut adj, &alive).max(1);
+        return min_degree_degeneracy(&adj, &alive).max(1);
     }
 
     min_fill_on_core(&adj, &rem_nodes).max(1)
 }
 
-fn build_undirected_adj(out_edges: &[Vec<usize>]) -> (Vec<BTreeSet<usize>>, bool) {
+fn build_undirected_adj(out_edges: &[Vec<usize>]) -> (Vec<Vec<usize>>, bool) {
     let n = out_edges.len();
-    let mut adj = vec![BTreeSet::new(); n];
+    let mut deg_upper = vec![0usize; n];
     let mut has_edge = false;
 
     for (u, edges) in out_edges.iter().enumerate() {
         for &v in edges {
             if u != v && v < n {
                 has_edge = true;
-                adj[u].insert(v);
-                adj[v].insert(u);
+                deg_upper[u] += 1;
+                deg_upper[v] += 1;
             }
         }
     }
-    (adj, has_edge)
+    if !has_edge {
+        return (Vec::new(), false);
+    }
+
+    let mut adj: Vec<Vec<usize>> = deg_upper.into_iter().map(Vec::with_capacity).collect();
+    for (u, edges) in out_edges.iter().enumerate() {
+        for &v in edges {
+            if u != v && v < n {
+                adj[u].push(v);
+                adj[v].push(u);
+            }
+        }
+    }
+    for nbrs in &mut adj {
+        nbrs.sort_unstable();
+        nbrs.dedup();
+    }
+    (adj, true)
 }
 
-fn peel_two_core(adj: &mut [BTreeSet<usize>]) -> Vec<bool> {
+fn peel_two_core(adj: &[Vec<usize>]) -> Vec<bool> {
     let n = adj.len();
     let mut alive = vec![true; n];
-    let mut queue = VecDeque::new();
+    let mut queued = vec![false; n];
+    let mut deg: Vec<usize> = adj.iter().map(Vec::len).collect();
+    let mut queue = Vec::with_capacity(n);
 
-    for (v, nbrs) in adj.iter().enumerate() {
-        if nbrs.len() <= 1 {
-            queue.push_back(v);
+    for (v, &d) in deg.iter().enumerate() {
+        if d <= 1 {
+            queued[v] = true;
+            queue.push(v);
         }
     }
 
-    while let Some(v) = queue.pop_front() {
-        if !alive[v] {
-            continue;
-        }
+    let mut head = 0usize;
+    while let Some(&v) = queue.get(head) {
+        head += 1;
         alive[v] = false;
-        let maybe_nbr = adj[v].iter().next().copied();
-        adj[v].clear();
-        if let Some(u) = maybe_nbr
-            && alive[u]
-        {
-            adj[u].remove(&v);
-            if adj[u].len() <= 1 {
-                queue.push_back(u);
+        if let Some(nbrs) = adj.get(v) {
+            for &u in nbrs {
+                if alive.get(u).copied().unwrap_or(false) {
+                    deg[u] = deg[u].saturating_sub(1);
+                    if deg[u] <= 1 && !queued[u] {
+                        queued[u] = true;
+                        queue.push(u);
+                    }
+                }
             }
         }
     }
     alive
 }
 
-fn min_degree_degeneracy(adj: &mut [BTreeSet<usize>], alive: &[bool]) -> usize {
+fn min_degree_degeneracy(adj: &[Vec<usize>], alive: &[bool]) -> usize {
     let n = adj.len();
     let mut active = alive.to_vec();
-    let mut heap: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for v in 0..n {
-        if active[v] {
-            heap.insert((adj[v].len(), v));
+    let mut deg = vec![0usize; n];
+    let mut max_deg = 0usize;
+
+    for (v, nbrs) in adj.iter().enumerate() {
+        if active.get(v).copied().unwrap_or(false) {
+            let d = nbrs
+                .iter()
+                .filter(|&&u| active.get(u).copied().unwrap_or(false))
+                .count();
+            deg[v] = d;
+            max_deg = max_deg.max(d);
         }
     }
 
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); max_deg + 1];
+    for (v, &is_act) in active.iter().enumerate() {
+        if is_act && let Some(bucket) = buckets.get_mut(deg[v]) {
+            bucket.push(v);
+        }
+    }
+
+    let mut cur_min = 0usize;
     let mut width = 0usize;
-    while let Some(&(deg, v)) = heap.iter().next() {
-        heap.remove(&(deg, v));
-        if !active[v] {
+
+    loop {
+        while cur_min < buckets.len() && buckets[cur_min].is_empty() {
+            cur_min += 1;
+        }
+        let Some(bucket) = buckets.get_mut(cur_min) else {
+            break;
+        };
+        let Some(v) = bucket.pop() else {
+            continue;
+        };
+        if !active[v] || deg[v] != cur_min {
             continue;
         }
         active[v] = false;
-        width = width.max(deg);
-        let nbrs: Vec<usize> = adj[v].iter().copied().collect();
-        adj[v].clear();
-        for u in nbrs {
-            if active[u] {
-                let old_deg = adj[u].len();
-                if adj[u].remove(&v) {
-                    heap.remove(&(old_deg, u));
-                    heap.insert((adj[u].len(), u));
+        width = width.max(cur_min);
+
+        if let Some(nbrs) = adj.get(v) {
+            for &u in nbrs {
+                if active.get(u).copied().unwrap_or(false) {
+                    deg[u] = deg[u].saturating_sub(1);
+                    let next_d = deg[u];
+                    if let Some(dst_bucket) = buckets.get_mut(next_d) {
+                        dst_bucket.push(u);
+                    }
+                    if next_d < cur_min {
+                        cur_min = next_d;
+                    }
                 }
             }
         }
@@ -322,7 +371,7 @@ fn min_degree_degeneracy(adj: &mut [BTreeSet<usize>], alive: &[bool]) -> usize {
     width
 }
 
-fn min_fill_on_core(orig_adj: &[BTreeSet<usize>], rem_nodes: &[usize]) -> usize {
+fn min_fill_on_core(orig_adj: &[Vec<usize>], rem_nodes: &[usize]) -> usize {
     let m = rem_nodes.len();
     let max_orig = rem_nodes.iter().copied().max().unwrap_or(0);
     let mut orig_to_core = vec![usize::MAX; max_orig + 1];

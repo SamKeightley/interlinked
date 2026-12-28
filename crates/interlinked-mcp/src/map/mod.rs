@@ -1,26 +1,30 @@
-//! Fast polyglot symbol extractor, import-anchored + `Cargo.toml` crate-DAG PageRank
-//! repository map, architectural topology diagnostics, and transitive impact discovery.
+//! Fast polyglot symbol extractor, streaming parallel `ParsedSourceFile` ingestion,
+//! `$O(1)$` import-anchored + `Cargo.toml` crate-DAG PageRank repository map,
+//! architectural topology diagnostics, and transitive impact discovery.
 
 mod graph;
 mod symbols;
 mod topology;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use interlinked_core::fs_walk::{
+    list_repo_files, parallel_map_chunks, read_utf8_bounded_single_open,
+};
 use interlinked_core::json::JsonValue;
 
 use graph::{
-    build_reference_graph, compute_pagerank, compute_transitive_impact, is_test_path,
-    normalize_rel_path,
+    ParsedSourceFile, build_reference_graph, compute_pagerank, compute_transitive_impact,
+    is_test_path, normalize_rel_path, parse_source_text,
 };
-use symbols::{CargoWorkspace, SKIP_DIRS, is_c_cpp_path, is_ts_js_path};
+use symbols::{CargoWorkspace, SKIP_DIRS, is_supported_source_path};
 use topology::{
     compute_hubs_and_kernels, compute_tarjan_scc_cycles, compute_treewidth_upper_bound,
 };
 
 const MAX_SOURCE_FILE_BYTES: u64 = 512 * 1024;
+const SOURCE_PARSE_CHUNK_SIZE: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileSymbols {
@@ -142,9 +146,8 @@ pub fn build_repo_map(repo_root: &Path, max_files: usize) -> Vec<FileSymbols> {
     if max_files == 0 {
         return Vec::new();
     }
-    let sources = collect_source_files(repo_root);
-    let workspace = CargoWorkspace::load(repo_root);
-    rank_sources(&sources, &workspace, max_files, &[])
+    let (parsed_files, workspace) = load_parsed_repo(repo_root, true);
+    rank_parsed_files(&parsed_files, &workspace, max_files, &[])
 }
 
 /// Builds both the PageRank symbol map and non-test architectural `RepoTopology` in a single scan.
@@ -162,38 +165,42 @@ pub fn build_repo_map_boosted(
     max_files: usize,
     boost_files: &[String],
 ) -> (Vec<FileSymbols>, RepoTopology) {
-    let sources = collect_source_files(repo_root);
-    let workspace = CargoWorkspace::load(repo_root);
+    let (parsed_files, workspace) = load_parsed_repo(repo_root, true);
     let files = if max_files == 0 {
         Vec::new()
     } else {
-        rank_sources(&sources, &workspace, max_files, boost_files)
+        rank_parsed_files(&parsed_files, &workspace, max_files, boost_files)
     };
-    let topology = analyze_topology_from_sources(&sources, &workspace);
+    let topology = analyze_topology_from_parsed(&parsed_files, &workspace);
     (files, topology)
 }
 
 /// Analyzes architectural dependency topology (Tarjan SCC cycles, coupling hubs,
 /// shared kernels, and 2-core-peeled Min-Fill treewidth upper bound) over non-test source modules.
 pub fn analyze_repo_topology(repo_root: &Path) -> RepoTopology {
-    let sources = collect_source_files(repo_root);
-    let workspace = CargoWorkspace::load(repo_root);
-    analyze_topology_from_sources(&sources, &workspace)
+    let (parsed_files, workspace) = load_parsed_repo(repo_root, false);
+    analyze_topology_from_parsed(&parsed_files, &workspace)
 }
 
 /// Computes direct and transitive files depending on `changed_files` and surfaces
 /// affected inline `#[cfg(test)]` unit tests and `tests/**` integration suites.
 pub fn compute_impact(repo_root: &Path, changed_files: &[String]) -> ImpactReport {
-    let sources = collect_source_files(repo_root);
-    let workspace = CargoWorkspace::load(repo_root);
-
     let changed_set: BTreeSet<String> = changed_files
         .iter()
         .map(|s| normalize_rel_path(s))
         .filter(|s| !s.is_empty())
         .collect();
 
-    if sources.is_empty() || changed_set.is_empty() {
+    if changed_set.is_empty() {
+        return ImpactReport {
+            changed: Vec::new(),
+            dependents: Vec::new(),
+            affected_tests: Vec::new(),
+        };
+    }
+
+    let (parsed_files, workspace) = load_parsed_repo(repo_root, true);
+    if parsed_files.is_empty() {
         return ImpactReport {
             changed: changed_set.into_iter().collect(),
             dependents: Vec::new(),
@@ -201,8 +208,9 @@ pub fn compute_impact(repo_root: &Path, changed_files: &[String]) -> ImpactRepor
         };
     }
 
-    let graph = build_reference_graph(&sources, &workspace);
-    let (dependents, affected_tests) = compute_transitive_impact(&sources, &graph, &changed_set);
+    let graph = build_reference_graph(&parsed_files, &workspace);
+    let (dependents, affected_tests) =
+        compute_transitive_impact(&parsed_files, &graph, &changed_set);
 
     ImpactReport {
         changed: changed_set.into_iter().collect(),
@@ -211,13 +219,38 @@ pub fn compute_impact(repo_root: &Path, changed_files: &[String]) -> ImpactRepor
     }
 }
 
-fn rank_sources(
-    sources: &BTreeMap<String, String>,
+fn load_parsed_repo(
+    repo_root: &Path,
+    include_tests: bool,
+) -> (Vec<ParsedSourceFile>, CargoWorkspace) {
+    let all_rel_files = list_repo_files(repo_root, SKIP_DIRS);
+    let workspace = CargoWorkspace::load_from_paths(repo_root, &all_rel_files);
+
+    let source_rel_paths: Vec<String> = all_rel_files
+        .into_iter()
+        .filter(|rel| is_supported_source_path(rel) && (include_tests || !is_test_path(rel)))
+        .collect();
+
+    let parsed: Vec<ParsedSourceFile> =
+        parallel_map_chunks(&source_rel_paths, SOURCE_PARSE_CHUNK_SIZE, |rel_path| {
+            let full_path = repo_root.join(rel_path);
+            let raw = read_utf8_bounded_single_open(&full_path, MAX_SOURCE_FILE_BYTES)?;
+            Some(parse_source_text(rel_path, &raw))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+
+    (parsed, workspace)
+}
+
+fn rank_parsed_files(
+    parsed_files: &[ParsedSourceFile],
     workspace: &CargoWorkspace,
     max_files: usize,
     boost_files: &[String],
 ) -> Vec<FileSymbols> {
-    if max_files == 0 || sources.is_empty() {
+    if max_files == 0 || parsed_files.is_empty() {
         return Vec::new();
     }
     let boost_set: BTreeSet<String> = boost_files
@@ -226,7 +259,7 @@ fn rank_sources(
         .filter(|s| !s.is_empty())
         .collect();
 
-    let graph = build_reference_graph(sources, workspace);
+    let graph = build_reference_graph(parsed_files, workspace);
     let boost_mask: Vec<bool> = graph.paths.iter().map(|p| boost_set.contains(p)).collect();
     let scores = compute_pagerank(&graph.out_edges, &boost_mask);
 
@@ -251,21 +284,16 @@ fn rank_sources(
     ranked
 }
 
-fn analyze_topology_from_sources(
-    sources: &BTreeMap<String, String>,
+fn analyze_topology_from_parsed(
+    parsed_files: &[ParsedSourceFile],
     workspace: &CargoWorkspace,
 ) -> RepoTopology {
-    let prod_sources: BTreeMap<String, String> = sources
-        .iter()
-        .filter(|(rel_path, _)| !is_test_path(rel_path))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-
-    if prod_sources.is_empty() {
+    let prod_refs: Vec<&ParsedSourceFile> = parsed_files.iter().filter(|f| !f.is_test).collect();
+    if prod_refs.is_empty() {
         return RepoTopology::default();
     }
 
-    let graph = build_reference_graph(&prod_sources, workspace);
+    let graph = build_reference_graph(&prod_refs, workspace);
     let scc_cycles = compute_tarjan_scc_cycles(&graph.paths, &graph.out_edges);
     let (coupling_hubs, shared_kernels) = compute_hubs_and_kernels(&graph.paths, &graph.out_edges);
     let treewidth_upper_bound = compute_treewidth_upper_bound(&graph.out_edges);
@@ -278,63 +306,14 @@ fn analyze_topology_from_sources(
     }
 }
 
-fn collect_source_files(repo_root: &Path) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    walk_sources(repo_root, repo_root, &mut out);
-    out
-}
-
-fn walk_sources(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-
-    let mut sorted_paths: Vec<(String, PathBuf, bool)> = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        sorted_paths.push((name, entry.path(), ft.is_dir()));
-    }
-    sorted_paths.sort_by(|a, b| a.0.cmp(&b.0));
-
-    for (name, path, is_dir) in sorted_paths {
-        if is_dir {
-            if !SKIP_DIRS.contains(&name.as_str()) {
-                walk_sources(root, &path, out);
-            }
-        } else if is_supported_source(&name) {
-            let Ok(meta) = fs::metadata(&path) else {
-                continue;
-            };
-            if meta.len() <= MAX_SOURCE_FILE_BYTES
-                && let Ok(rel) = path.strip_prefix(root)
-                && let Ok(text) = fs::read_to_string(&path)
-            {
-                out.insert(rel.to_string_lossy().replace('\\', "/"), text);
-            }
-        }
-    }
-}
-
-fn is_supported_source(file_name: &str) -> bool {
-    let lower = file_name.to_ascii_lowercase();
-    lower.ends_with(".rs")
-        || lower.ends_with(".py")
-        || is_ts_js_path(&lower)
-        || lower.ends_with(".go")
-        || is_c_cpp_path(&lower)
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -595,5 +574,185 @@ mod tests {
             !topo.shared_kernels.is_empty(),
             "expected shared kernels in interlinked-core, got empty"
         );
+    }
+
+    #[test]
+    fn synthetic_mega_repo_4000_nodes_60000_includes_subsecond_o1_graph_and_degeneracy() {
+        let core_headers = [
+            "llvm/include/llvm/ADT/DenseMap.h",
+            "llvm/include/llvm/ADT/SmallVector.h",
+            "llvm/include/llvm/ADT/StringRef.h",
+            "llvm/include/llvm/ADT/Twine.h",
+            "llvm/include/llvm/Support/Casting.h",
+            "llvm/include/llvm/Support/ErrorHandling.h",
+            "llvm/include/llvm/Support/raw_ostream.h",
+            "llvm/include/llvm/IR/Value.h",
+            "llvm/include/llvm/IR/Instructions.inc",
+            "llvm/include/llvm/IR/Intrinsics.inl",
+            "include/linux/types.h",
+            "include/linux/kernel.h",
+            "include/linux/slab.h",
+            "include/linux/spinlock.h",
+            "include/linux/list.h",
+        ];
+
+        let mut parsed_files = Vec::with_capacity(4_000);
+        for &hdr in &core_headers {
+            parsed_files.push(parse_source_text(hdr, "struct HubHeaderType { int x; };\n"));
+        }
+        // 20 ambiguous bare `types.h` headers (> 16 bare-basename explosion threshold)
+        for i in 0..20 {
+            parsed_files.push(parse_source_text(
+                &format!("drivers/subsys_{i:02}/types.h"),
+                "int probe(int dev) { return dev; }\n",
+            ));
+        }
+        // 65 Rust modules exercising parallel Rust symbol/module index alongside C++
+        parsed_files.push(parse_source_text(
+            "src/lib.rs",
+            "pub mod arena;\npub struct RootHub;\n",
+        ));
+        parsed_files.push(parse_source_text(
+            "src/arena.rs",
+            "pub struct ArenaPool {}\npub fn alloc_slot() {}\n",
+        ));
+        for i in 0..63 {
+            parsed_files.push(parse_source_text(
+                &format!("src/worker_{i:04}.rs"),
+                "use crate::arena::ArenaPool;\npub fn step() { let _ = ArenaPool {}; crate::arena::alloc_slot(); }\n",
+            ));
+        }
+
+        // 3,900 C++ translation units * 16 `#include`s = 62,400 `#include` resolutions!
+        let include_block = "\
+#include \"llvm/ADT/DenseMap.h\"\n\
+#include \"llvm/ADT/SmallVector.h\"\n\
+#include \"llvm/ADT/StringRef.h\"\n\
+#include \"llvm/ADT/Twine.h\"\n\
+#include \"llvm/Support/Casting.h\"\n\
+#include \"llvm/Support/ErrorHandling.h\"\n\
+#include \"llvm/Support/raw_ostream.h\"\n\
+#include \"llvm/IR/Value.h\"\n\
+#include \"llvm/IR/Instructions.inc\"\n\
+#include \"llvm/IR/Intrinsics.inl\"\n\
+#include <linux/types.h>\n\
+#include <linux/kernel.h>\n\
+#include <linux/slab.h>\n\
+#include <linux/spinlock.h>\n\
+#include <linux/list.h>\n\
+#include \"types.h\"\n\
+int main(int argc) { return probe(argc); }\n";
+
+        for i in 0..3_900 {
+            parsed_files.push(parse_source_text(
+                &format!("llvm/lib/Transforms/Pass_{i:04}.cpp"),
+                include_block,
+            ));
+        }
+        assert_eq!(parsed_files.len(), 4_000);
+        parsed_files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+
+        let ws = CargoWorkspace::default();
+        let t0 = Instant::now();
+        let graph = build_reference_graph(&parsed_files, &ws);
+        let boost_mask = vec![false; graph.paths.len()];
+        let scores = compute_pagerank(&graph.out_edges, &boost_mask);
+        let tw = compute_treewidth_upper_bound(&graph.out_edges);
+        let elapsed = t0.elapsed();
+
+        assert!(
+            elapsed.as_millis() < 1000,
+            "expected < 1000 ms for 4,000-node / 62,400-include graph + PageRank + degeneracy, took {elapsed:?}"
+        );
+
+        // Determinism check across repeated parallel execution
+        let graph2 = build_reference_graph(&parsed_files, &ws);
+        let scores2 = compute_pagerank(&graph2.out_edges, &boost_mask);
+        assert_eq!(graph.out_edges, graph2.out_edges);
+        assert_eq!(scores, scores2);
+
+        // Every C++ pass resolves the 15 multi-segment headers in O(1), while skipping the
+        // 21-way ambiguous bare `"types.h"` and ambiguous `main`/`probe` symbols!
+        let sample_idx = graph
+            .paths
+            .binary_search(&"llvm/lib/Transforms/Pass_0042.cpp".to_string())
+            .unwrap();
+        assert_eq!(graph.out_edges[sample_idx].len(), 15);
+
+        // Bipartite K_{15, 3900} survives 2-core peeling (3,915 > 512 nodes) and exercises
+        // linear O(V + E) Matula-Beck bucket-queue degeneracy, returning exact degeneracy 15!
+        assert_eq!(tw, 15);
+
+        // Top 15 PageRank nodes must be the 15 shared C++ core headers
+        let mut ranked_paths: Vec<(&str, f64)> = graph
+            .paths
+            .iter()
+            .map(String::as_str)
+            .zip(scores.iter().copied())
+            .collect();
+        ranked_paths.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let top15: BTreeSet<&str> = ranked_paths.iter().take(15).map(|(p, _)| *p).collect();
+        let expected_hubs: BTreeSet<&str> = core_headers.into_iter().collect();
+        assert_eq!(top15, expected_hubs);
+    }
+
+    #[test]
+    fn go_package_suffix_and_module_domain_imports_resolve_in_o1() {
+        let parsed = vec![
+            parse_source_text(
+                "cmd/api/main.go",
+                "package main\nimport (\n    \"github.com/acme/mono/internal/auth\"\n    \"pkg/telemetry\"\n)\nfunc main() {}\n",
+            ),
+            parse_source_text(
+                "internal/auth/token.go",
+                "package auth\nfunc VerifyToken() {}\n",
+            ),
+            parse_source_text(
+                "services/core/pkg/telemetry/metrics.go",
+                "package telemetry\nfunc RecordSpan() {}\n",
+            ),
+        ];
+        let graph = build_reference_graph(&parsed, &CargoWorkspace::default());
+        assert_eq!(graph.out_edges[0], vec![1, 2]);
+    }
+
+    #[test]
+    fn cpp_deep_header_suffixes_exceeding_8_segments_resolve_cleanly() {
+        let deep_header =
+            "third_party/gen/cpp/org/acme/project/v2/internal/proto/wire/detail/envelope.hpp";
+        let parsed = vec![
+            parse_source_text(
+                "src/transport/client.cpp",
+                "#include \"org/acme/project/v2/internal/proto/wire/detail/envelope.hpp\"\nint send() { return 0; }\n",
+            ),
+            parse_source_text(deep_header, "struct Envelope {};\n"),
+        ];
+        let graph = build_reference_graph(&parsed, &CargoWorkspace::default());
+        assert_eq!(graph.out_edges[0], vec![1]);
+    }
+
+    #[test]
+    fn matula_beck_bucket_degeneracy_handles_large_non_uniform_two_core_with_leaves() {
+        // 700-node cycle (degree 2, survives 2-core peeling -> > 512 nodes)
+        // + embedded K_5 clique on nodes 0..5 (degeneracy 4)
+        // + 300 degree-1 leaves attached to node 0 (peeled in O(V + E))
+        let total = 1_000;
+        let mut out_edges = vec![Vec::new(); total];
+        for (i, edges) in out_edges.iter_mut().enumerate().take(700) {
+            edges.push((i + 1) % 700);
+        }
+        for (u, edges) in out_edges.iter_mut().enumerate().take(5) {
+            for v in (u + 1)..5 {
+                edges.push(v);
+            }
+        }
+        for edges in out_edges.iter_mut().skip(700) {
+            edges.push(0);
+        }
+        for edges in &mut out_edges {
+            edges.sort_unstable();
+            edges.dedup();
+        }
+        assert_eq!(compute_treewidth_upper_bound(&out_edges), 4);
     }
 }

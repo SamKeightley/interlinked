@@ -13,6 +13,13 @@ use interlinked_policy::{Decision, PolicyEval};
 
 const RECEIPT_LOCK_REL: &str = ".agents/.receipt.lock";
 
+const STOP_GATE_CORE_DOCS: &[&str] = &[
+    "AGENTS.md",
+    ".agents/INDEX.md",
+    ".agents/fitness.json",
+    "docs/decisions/TOMBSTONES.md",
+];
+
 const PAYLOAD_CONTAINERS: &[&str] = &[
     "toolCall",
     "args",
@@ -859,7 +866,15 @@ fn handle_stop(
 }
 
 fn handle_enforced_stop(target: &Path, runtime: RuntimeKind, cfg: &RepoConfig) -> (i32, String) {
-    let report = interlinked_mcp::verify::run_verify(target, cfg);
+    let report = match interlinked_core::fs_walk::git_dirty_rel_paths(target) {
+        Some(mut dirty) => {
+            for &doc in STOP_GATE_CORE_DOCS {
+                dirty.push(doc.to_string());
+            }
+            interlinked_mcp::verify::run_verify_filtered(target, cfg, Some(&dirty))
+        }
+        None => interlinked_mcp::verify::run_verify(target, cfg),
+    };
     if report.ok {
         record_receipt_locked(
             target,
@@ -1240,4 +1255,121 @@ fn find_u32_field(payload: &JsonValue, keys: &[&str]) -> Option<u32> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(label: &str) -> Result<PathBuf, std::io::Error> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = env::temp_dir().join(format!(
+            "interlinked_hooks_{label}_{}_{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn write_minimal_enforced_repo(root: &Path) -> Result<(), std::io::Error> {
+        fs::create_dir_all(root.join(".agents"))?;
+        fs::create_dir_all(root.join("src"))?;
+        fs::write(root.join("AGENTS.md"), "# AGENTS\n\nLean hub.\n")?;
+        fs::write(root.join(".agents/INDEX.md"), "# INDEX\n")?;
+        fs::write(
+            root.join(".agents/interlinked.toml"),
+            "version = \"21.2.0\"\n\n[autonomy]\nlevel = 2\nstop_gate = \"enforce\"\n",
+        )?;
+        fs::write(
+            root.join(".agents/fitness.json"),
+            r#"{"schemaVersion":"1.0.0","bannedPatterns":[{"name":"no-marker","glob":"src/**/*.rs","pattern":"STOP_GATE_BAD_TOKEN"}]}"#,
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn enforced_stop_falls_back_to_full_verify_outside_git()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = unique_temp_dir("non_git_stop")?;
+        write_minimal_enforced_repo(&root)?;
+        fs::write(root.join("src/lib.rs"), "pub fn STOP_GATE_BAD_TOKEN() {}\n")?;
+
+        let (code, out) = run_hook(&root, RuntimeKind::Claude, HookEvent::Stop, "{}");
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(code, 0);
+        assert!(out.contains("\"decision\":\"block\""), "out={out}");
+        assert!(out.contains("no-marker"), "out={out}");
+        Ok(())
+    }
+
+    #[test]
+    fn enforced_stop_scopes_to_git_dirty_paths_in_worktree()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let git_ok = Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !git_ok {
+            return Ok(());
+        }
+
+        let root = unique_temp_dir("git_dirty_stop")?;
+        write_minimal_enforced_repo(&root)?;
+        fs::write(
+            root.join("src/committed.rs"),
+            "pub fn STOP_GATE_BAD_TOKEN() {}\n",
+        )?;
+
+        let run_git = |args: &[&str]| -> bool {
+            Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+
+        if !run_git(&["init", "-q"])
+            || !run_git(&["config", "user.email", "test@example.com"])
+            || !run_git(&["config", "user.name", "Test"])
+            || !run_git(&["add", "."])
+            || !run_git(&["commit", "-q", "-m", "init"])
+        {
+            let _ = fs::remove_dir_all(&root);
+            return Ok(());
+        }
+
+        // Clean worktree: committed legacy file is skipped, governance docs pass.
+        let (clean_code, clean_out) = run_hook(&root, RuntimeKind::Claude, HookEvent::Stop, "{}");
+        assert_eq!(clean_code, 0);
+        assert_eq!(clean_out, "{\"continue\":false}");
+
+        // Dirty file with violation is caught immediately by diff-scoped stop gate.
+        fs::write(
+            root.join("src/dirty.rs"),
+            "pub fn STOP_GATE_BAD_TOKEN() {}\n",
+        )?;
+        let (dirty_code, dirty_out) = run_hook(&root, RuntimeKind::Claude, HookEvent::Stop, "{}");
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(dirty_code, 0);
+        assert!(
+            dirty_out.contains("\"decision\":\"block\""),
+            "out={dirty_out}"
+        );
+        assert!(dirty_out.contains("src/dirty.rs"), "out={dirty_out}");
+        Ok(())
+    }
 }

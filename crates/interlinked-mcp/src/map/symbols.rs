@@ -1,8 +1,13 @@
 //! Polyglot & brace-depth/visibility-aware Rust symbol extraction and `Cargo.toml` crate-DAG loader.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
+
+#[cfg(test)]
+use interlinked_core::fs_walk::list_repo_files;
+use interlinked_core::fs_walk::read_utf8_bounded_single_open;
+
+const MAX_CARGO_TOML_BYTES: u64 = 512 * 1024;
 
 pub(super) const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -59,15 +64,26 @@ pub(super) struct CargoWorkspace {
 }
 
 impl CargoWorkspace {
+    #[cfg(test)]
     pub(super) fn load(repo_root: &Path) -> Self {
-        let mut manifests = Vec::new();
-        collect_cargo_tomls(repo_root, repo_root, &mut manifests);
-        manifests.sort_by(|a, b| a.0.cmp(&b.0));
+        let all_rel_files = list_repo_files(repo_root, SKIP_DIRS);
+        Self::load_from_paths(repo_root, &all_rel_files)
+    }
 
+    pub(super) fn load_from_paths(repo_root: &Path, all_rel_files: &[String]) -> Self {
         let mut crates = BTreeMap::new();
-        for (rel_dir, toml_path) in manifests {
-            if let Ok(raw) = fs::read_to_string(&toml_path)
-                && let Some(info) = parse_cargo_toml(&rel_dir, &raw)
+        for rel_path in all_rel_files {
+            let rel_dir = if rel_path == "Cargo.toml" {
+                Some("")
+            } else {
+                rel_path.strip_suffix("/Cargo.toml")
+            };
+            let Some(dir) = rel_dir else {
+                continue;
+            };
+            let full_path = repo_root.join(rel_path);
+            if let Some(raw) = read_utf8_bounded_single_open(&full_path, MAX_CARGO_TOML_BYTES)
+                && let Some(info) = parse_cargo_toml(dir, &raw)
             {
                 crates.insert(info.name.clone(), info);
             }
@@ -106,33 +122,6 @@ impl CargoWorkspace {
             return false;
         };
         info.prod_deps.contains(dst_crate) || (allow_dev && info.dev_deps.contains(dst_crate))
-    }
-}
-
-fn collect_cargo_tomls(root: &Path, dir: &Path, out: &mut Vec<(String, std::path::PathBuf)>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        if ft.is_dir() {
-            if !SKIP_DIRS.contains(&name.as_str()) {
-                collect_cargo_tomls(root, &path, out);
-            }
-        } else if ft.is_file()
-            && name == "Cargo.toml"
-            && let Ok(rel_parent) = dir.strip_prefix(root)
-        {
-            let rel_dir = rel_parent.to_string_lossy().replace('\\', "/");
-            out.push((rel_dir, path));
-        }
     }
 }
 
@@ -322,8 +311,64 @@ fn unquote_toml_str(val: &str) -> Option<&str> {
     rest.get(..end)
 }
 
-pub(super) fn normalize_crate_ident(raw: &str) -> String {
+fn normalize_crate_ident(raw: &str) -> String {
     raw.trim().replace('-', "_")
+}
+
+// ---------------------------------------------------------------------------
+// Zero-allocation extension predicates
+// ---------------------------------------------------------------------------
+
+fn path_ext(path: &str) -> Option<&str> {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    let (_, ext) = file_name.rsplit_once('.')?;
+    Some(ext)
+}
+
+pub(super) fn is_rust_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| e.eq_ignore_ascii_case("rs"))
+}
+
+pub(super) fn is_python_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| e.eq_ignore_ascii_case("py"))
+}
+
+pub(super) fn is_go_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| e.eq_ignore_ascii_case("go"))
+}
+
+pub(super) fn is_ts_js_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| {
+        e.eq_ignore_ascii_case("ts")
+            || e.eq_ignore_ascii_case("tsx")
+            || e.eq_ignore_ascii_case("js")
+            || e.eq_ignore_ascii_case("jsx")
+            || e.eq_ignore_ascii_case("mjs")
+            || e.eq_ignore_ascii_case("cjs")
+    })
+}
+
+pub(super) fn is_c_cpp_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| {
+        e.eq_ignore_ascii_case("c")
+            || e.eq_ignore_ascii_case("h")
+            || e.eq_ignore_ascii_case("cpp")
+            || e.eq_ignore_ascii_case("cc")
+            || e.eq_ignore_ascii_case("cxx")
+            || e.eq_ignore_ascii_case("hpp")
+            || e.eq_ignore_ascii_case("hh")
+            || e.eq_ignore_ascii_case("hxx")
+            || e.eq_ignore_ascii_case("inc")
+            || e.eq_ignore_ascii_case("inl")
+    })
+}
+
+pub(super) fn is_supported_source_path(path: &str) -> bool {
+    is_rust_path(path)
+        || is_python_path(path)
+        || is_ts_js_path(path)
+        || is_go_path(path)
+        || is_c_cpp_path(path)
 }
 
 // ---------------------------------------------------------------------------
@@ -334,22 +379,26 @@ pub(super) fn extract_file_symbols(
     rel_path: &str,
     content_or_scrubbed: &str,
 ) -> ExtractedFileSymbols {
-    let lower = rel_path.to_ascii_lowercase();
-    if lower.ends_with(".rs") {
+    if is_rust_path(rel_path) {
         return extract_rust_top_level_symbols(content_or_scrubbed);
     }
+
+    let is_py = is_python_path(rel_path);
+    let is_ts = !is_py && is_ts_js_path(rel_path);
+    let is_go = !is_py && !is_ts && is_go_path(rel_path);
+    let is_c = !is_py && !is_ts && !is_go && is_c_cpp_path(rel_path);
 
     let mut display = Vec::new();
     let mut seen = BTreeSet::new();
     for line in content_or_scrubbed.lines() {
         let trimmed = line.trim();
-        let sym = if lower.ends_with(".py") {
+        let sym = if is_py {
             extract_python_symbol(trimmed)
-        } else if is_ts_js_path(&lower) {
+        } else if is_ts {
             extract_ts_js_symbol(trimmed)
-        } else if lower.ends_with(".go") {
+        } else if is_go {
             extract_go_symbol(trimmed)
-        } else if is_c_cpp_path(&lower) {
+        } else if is_c {
             extract_c_cpp_symbol(trimmed)
         } else {
             None
@@ -365,24 +414,6 @@ pub(super) fn extract_file_symbols(
         display_symbols: display,
         rust_symbols: Vec::new(),
     }
-}
-
-pub(super) fn is_ts_js_path(lower: &str) -> bool {
-    lower.ends_with(".ts")
-        || lower.ends_with(".tsx")
-        || lower.ends_with(".js")
-        || lower.ends_with(".jsx")
-        || lower.ends_with(".mjs")
-        || lower.ends_with(".cjs")
-}
-
-pub(super) fn is_c_cpp_path(lower: &str) -> bool {
-    lower.ends_with(".c")
-        || lower.ends_with(".h")
-        || lower.ends_with(".cpp")
-        || lower.ends_with(".cc")
-        || lower.ends_with(".cxx")
-        || lower.ends_with(".hpp")
 }
 
 /// Extracts top-level (`brace_depth == 0`) Rust items across all visibilities from

@@ -45,6 +45,9 @@ pub fn scan_secrets(text: &str) -> Vec<SecretHit> {
 }
 
 fn scan_line_secrets(line: &str, line_no: usize, hits: &mut Vec<SecretHit>) {
+    if line.len() < 16 || !may_contain_secret_marker(line.as_bytes()) {
+        return;
+    }
     if let Some(snippet) = find_private_key_header(line) {
         hits.push(SecretHit {
             line: line_no,
@@ -93,6 +96,10 @@ fn scan_line_secrets(line: &str, line_no: usize, hits: &mut Vec<SecretHit>) {
             snippet,
         });
     }
+}
+
+fn may_contain_secret_marker(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| matches!(b, b'-' | b'_' | b'A'))
 }
 
 fn find_private_key_header(line: &str) -> Option<String> {

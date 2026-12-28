@@ -4,6 +4,15 @@ Conflict-free release fragments live in [`release_notes/`](./release_notes/READM
 
 <!-- interlinked:fragments -->
 
+## v21.2.0 (2026-12-29)
+
+- **Performance (Mega-Repo Performance Engine):** Scaled repository discovery, verification, code-graph mapping, and lifecycle hooks to `80k–200k+`-file monorepos (`torvalds/linux`, `llvm/llvm-project`, `NixOS/nixpkgs`, and `storytold` scale):
+  - **Git-Index Fast-Path & Zero-Stat Discovery:** `git ls-files -z` index discovery skips `.gitignore`d build artifacts and tracked symlinks without `stat` storms; `detect` uses `DirEntry::file_type()` and single-open bounded UTF-8 probes (`read_utf8_bounded_single_open`) to eliminate redundant `stat` and `CreateFileW` syscalls.
+  - **USL-Bounded Parallel Scanning & Zero-Alloc Prefilters:** Lock-free `std::thread::scope` parallel file scanning paired with zero-allocation `GlobMatcher` and literal-anchored `NfaRegex` prefilters.
+  - **In-Memory `verify` & $O(|\text{diff}|)$ Enforced Stop Gate:** Pre-read fitness rule eligibility gating, thread-safe memoized per-directory case-exact Markdown link validation in `verify`, and Git-dirty (`git status --porcelain=v1 -z -uall`) diff-scoped `stop_gate = "enforce"` verification (`< 35 ms` on `120k–175k`-file LLVM/Nixpkgs checkouts).
+  - **Streaming `< 100 MiB` Parallel `map` & $O(V+E)$ Graph Core:** Parallel streaming `map` symbol extraction with $O(1)$ C/C++ `#include` and Go package suffix indexes plus $O(V+E)$ bucket-queue $k$-core degeneracy ordering.
+  - **Auto-Vectorized Release Profile:** Upgraded `[profile.release]` to `opt-level = 3` and `lto = "fat"` (`codegen-units = 1`, `overflow-checks = true`) unlocking whole-program cross-crate LTO inlining, loop unrolling, and `AVX2`/`SSE2`/`NEON` auto-vectorization.
+
 ## v21.1.0
 
 - **Security:** Hardened dogfood policy, OS sandbox, and bounded `interlinked mcp --http` worker-pool execution, unified secret scanning in `interlinked-core`, and replaced `.agents/hooks.json` with the canonical v1 Antigravity schema (eliminating `--target ..` parent-directory escape).

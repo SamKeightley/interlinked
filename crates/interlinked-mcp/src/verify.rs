@@ -2,11 +2,15 @@
 //! case-exact relative link validation, `retire-when` expiry, `.agents/fitness.json`
 //! Thompson-NFA rules, and pack-scoped security anti-pattern scans).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use interlinked_core::config::RepoConfig;
+use interlinked_core::fs_walk::{
+    list_repo_files, parallel_map_chunks, read_utf8_bounded_single_open,
+};
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::markdown::{extract_placeholders, extract_relative_links, strip_code_fences};
 use interlinked_core::pattern::{GlobMatcher, NfaRegex};
@@ -33,7 +37,7 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 const MAX_SCAN_FILE_BYTES: u64 = 2 * 1024 * 1024;
-const BINARY_PROBE_BYTES: usize = 8192;
+const VERIFY_PARALLEL_CHUNK_SIZE: usize = 32;
 const FITNESS_REL_PATH: &str = ".agents/fitness.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +104,88 @@ struct FitnessSpec {
     import_rules: Vec<ImportRule>,
 }
 
+struct DirListing {
+    exact: HashSet<String>,
+    lower_to_actual: HashMap<String, String>,
+}
+
+#[derive(Default)]
+struct DirCaseCache {
+    dirs: RwLock<HashMap<PathBuf, Option<Arc<DirListing>>>>,
+}
+
+impl DirCaseCache {
+    fn verify_components<S: AsRef<str>>(&self, repo_root: &Path, components: &[S]) -> LinkStatus {
+        let mut cur_dir = repo_root.to_path_buf();
+        for raw in components {
+            let comp = raw.as_ref();
+            let Some(listing) = self.get_or_read(&cur_dir) else {
+                return LinkStatus::Missing;
+            };
+            if listing.exact.contains(comp) {
+                cur_dir.push(comp);
+            } else if let Some(actual) = listing.lower_to_actual.get(&comp.to_ascii_lowercase()) {
+                return LinkStatus::WrongCase {
+                    expected: comp.to_string(),
+                    actual: actual.clone(),
+                };
+            } else {
+                return LinkStatus::Missing;
+            }
+        }
+        LinkStatus::Valid
+    }
+
+    fn get_or_read(&self, dir: &Path) -> Option<Arc<DirListing>> {
+        {
+            let guard = self
+                .dirs
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(cached) = guard.get(dir) {
+                return cached.clone();
+            }
+        }
+        let loaded = read_dir_listing(dir).map(Arc::new);
+        let mut guard = self
+            .dirs
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.entry(dir.to_path_buf()).or_insert(loaded).clone()
+    }
+}
+
+fn read_dir_listing(dir: &Path) -> Option<DirListing> {
+    let entries = fs::read_dir(dir).ok()?;
+    let mut exact = HashSet::new();
+    let mut lower_to_actual: HashMap<String, String> = HashMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let lower = name.to_ascii_lowercase();
+        lower_to_actual
+            .entry(lower)
+            .and_modify(|existing| {
+                if name < *existing {
+                    *existing = name.clone();
+                }
+            })
+            .or_insert_with(|| name.clone());
+        exact.insert(name);
+    }
+    Some(DirListing {
+        exact,
+        lower_to_actual,
+    })
+}
+
+struct VerifyCtx<'a> {
+    repo_root: &'a Path,
+    dir_cache: &'a DirCaseCache,
+    today_ymd: &'a str,
+    python_active: bool,
+    fitness: Option<&'a FitnessSpec>,
+}
+
 /// Verifies `AGENTS.md` line budget, unresolved placeholders, case-exact relative
 /// Markdown links, `.agents/fitness.json` rules, and pack-scoped security anti-patterns.
 pub fn run_verify(repo_root: &Path, cfg: &RepoConfig) -> VerifyReport {
@@ -124,16 +210,24 @@ pub fn run_verify_filtered(
         .and_then(|f| f.max_agent_lines)
         .map_or(cfg.max_agent_lines, |fm| cfg.max_agent_lines.min(fm));
 
-    let mut scanned_set = BTreeSet::new();
-    let agents_lines = verify_agents_hub(
+    let repo_files = list_repo_files(repo_root, SKIP_DIRS);
+    let dir_cache = DirCaseCache::default();
+    let python_active = cfg
+        .packs
+        .iter()
+        .any(|p| p.trim().eq_ignore_ascii_case("python"));
+
+    let ctx = VerifyCtx {
         repo_root,
-        max_agent_lines,
+        dir_cache: &dir_cache,
         today_ymd,
-        &mut scanned_set,
-        &mut errors,
-        &mut warnings,
-    );
-    verify_index_doc(repo_root, &mut scanned_set, &mut errors);
+        python_active,
+        fitness: fitness.as_ref(),
+    };
+
+    let (agents_lines, has_agents_hub) =
+        verify_agents_hub(&ctx, max_agent_lines, &mut errors, &mut warnings);
+    let has_index_doc = verify_index_doc(&ctx, &mut errors);
 
     let filter_set: Option<BTreeSet<String>> = changed_files.map(|list| {
         list.iter()
@@ -142,32 +236,37 @@ pub fn run_verify_filtered(
             .collect()
     });
 
-    let python_active = cfg
-        .packs
-        .iter()
-        .any(|p| p.trim().eq_ignore_ascii_case("python"));
+    let active_files: Vec<String> = match filter_set {
+        Some(ref allowed) => repo_files
+            .into_iter()
+            .filter(|rel| allowed.contains(rel))
+            .collect(),
+        None => repo_files,
+    };
 
-    let mut files = Vec::new();
-    collect_repo_files(repo_root, repo_root, &mut files);
-    files.sort();
+    let per_file = parallel_map_chunks(&active_files, VERIFY_PARALLEL_CHUNK_SIZE, |rel_posix| {
+        inspect_repo_file(&ctx, rel_posix)
+    });
 
-    for (rel_posix, full_path) in files {
-        if let Some(ref allowed) = filter_set
-            && !allowed.contains(&rel_posix)
-        {
-            continue;
-        }
-        scanned_set.insert(rel_posix.clone());
-        inspect_repo_file(
-            repo_root,
-            &rel_posix,
-            &full_path,
-            today_ymd,
-            python_active,
-            fitness.as_ref(),
-            &mut errors,
-            &mut warnings,
-        );
+    for (mut file_errors, mut file_warnings) in per_file {
+        errors.append(&mut file_errors);
+        warnings.append(&mut file_warnings);
+    }
+
+    let mut scanned_files = active_files.len();
+    if has_agents_hub
+        && active_files
+            .binary_search_by(|s| s.as_str().cmp("AGENTS.md"))
+            .is_err()
+    {
+        scanned_files += 1;
+    }
+    if has_index_doc
+        && active_files
+            .binary_search_by(|s| s.as_str().cmp(".agents/INDEX.md"))
+            .is_err()
+    {
+        scanned_files += 1;
     }
 
     VerifyReport {
@@ -175,7 +274,7 @@ pub fn run_verify_filtered(
         agents_lines,
         errors,
         warnings,
-        scanned_files: scanned_set.len(),
+        scanned_files,
     }
 }
 
@@ -185,24 +284,21 @@ fn normalize_rel_posix(raw: &str) -> String {
 }
 
 fn verify_agents_hub(
-    repo_root: &Path,
+    ctx: &VerifyCtx<'_>,
     max_agent_lines: usize,
-    today_ymd: &str,
-    scanned_set: &mut BTreeSet<String>,
     errors: &mut Vec<String>,
     warnings: &mut Vec<String>,
-) -> usize {
-    let agents_path = repo_root.join("AGENTS.md");
+) -> (usize, bool) {
+    let agents_path = ctx.repo_root.join("AGENTS.md");
     if !agents_path.is_file() {
         errors.push("Root AGENTS.md is missing.".to_string());
-        return 0;
+        return (0, false);
     }
-    scanned_set.insert("AGENTS.md".to_string());
     let content = match fs::read_to_string(&agents_path) {
         Ok(text) => text,
         Err(err) => {
             errors.push(format!("Failed to read AGENTS.md: {err}"));
-            return 0;
+            return (0, true);
         }
     };
 
@@ -217,55 +313,111 @@ fn verify_agents_hub(
         ));
     }
 
-    validate_markdown_doc(repo_root, "AGENTS.md", &content, errors);
-    check_retire_when_tags("AGENTS.md", &content, today_ymd, warnings);
-    agents_lines
+    if let LinkStatus::WrongCase { expected, actual } = ctx
+        .dir_cache
+        .verify_components(ctx.repo_root, &["AGENTS.md"])
+    {
+        errors.push(format!(
+            "Root AGENTS.md has wrong filename casing (expected '{expected}', found '{actual}' on disk)."
+        ));
+    }
+
+    validate_markdown_doc(ctx.repo_root, ctx.dir_cache, "AGENTS.md", &content, errors);
+    check_retire_when_tags("AGENTS.md", &content, ctx.today_ymd, warnings);
+    (agents_lines, true)
 }
 
-fn verify_index_doc(
-    repo_root: &Path,
-    scanned_set: &mut BTreeSet<String>,
-    errors: &mut Vec<String>,
-) {
-    let index_path = repo_root.join(".agents/INDEX.md");
+fn verify_index_doc(ctx: &VerifyCtx<'_>, errors: &mut Vec<String>) -> bool {
+    let index_path = ctx.repo_root.join(".agents/INDEX.md");
     if !index_path.is_file() {
-        return;
+        return false;
     }
-    scanned_set.insert(".agents/INDEX.md".to_string());
+    if let LinkStatus::WrongCase { expected, actual } = ctx
+        .dir_cache
+        .verify_components(ctx.repo_root, &[".agents", "INDEX.md"])
+    {
+        errors.push(format!(
+            ".agents/INDEX.md has wrong filename casing (expected '{expected}', found '{actual}' on disk)."
+        ));
+    }
     if let Ok(content) = fs::read_to_string(&index_path) {
-        validate_markdown_doc(repo_root, ".agents/INDEX.md", &content, errors);
+        validate_markdown_doc(
+            ctx.repo_root,
+            ctx.dir_cache,
+            ".agents/INDEX.md",
+            &content,
+            errors,
+        );
     }
+    true
 }
 
-#[allow(clippy::too_many_arguments)]
-fn inspect_repo_file(
-    repo_root: &Path,
+fn file_needs_content_read(
     rel_posix: &str,
-    full_path: &Path,
-    today_ymd: &str,
     python_active: bool,
     fitness: Option<&FitnessSpec>,
-    errors: &mut Vec<String>,
-    warnings: &mut Vec<String>,
-) {
-    let Some(content) = read_utf8_file_bounded(full_path) else {
-        return;
+) -> bool {
+    if is_checked_markdown_doc(rel_posix) || (python_active && rel_posix.ends_with(".py")) {
+        return true;
+    }
+    fitness.is_some_and(|spec| fitness_applies_to_file(spec, rel_posix))
+}
+
+fn fitness_applies_to_file(spec: &FitnessSpec, rel_posix: &str) -> bool {
+    if spec
+        .max_file_lines
+        .iter()
+        .any(|r| matches_glob_and_not_excluded(rel_posix, &r.glob, &r.excludes))
+    {
+        return true;
+    }
+    if rel_posix != FITNESS_REL_PATH
+        && spec
+            .banned_patterns
+            .iter()
+            .any(|r| matches_glob_and_not_excluded(rel_posix, &r.glob, &r.excludes))
+    {
+        return true;
+    }
+    spec.import_rules
+        .iter()
+        .any(|r| matches_glob_and_not_excluded(rel_posix, &r.from_glob, &r.excludes))
+}
+
+fn inspect_repo_file(ctx: &VerifyCtx<'_>, rel_posix: &str) -> (Vec<String>, Vec<String>) {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    if !file_needs_content_read(rel_posix, ctx.python_active, ctx.fitness) {
+        return (errors, warnings);
+    }
+
+    let full_path = ctx.repo_root.join(rel_posix);
+    let Some(content) = read_utf8_bounded_single_open(&full_path, MAX_SCAN_FILE_BYTES) else {
+        return (errors, warnings);
     };
 
     if is_checked_markdown_doc(rel_posix) {
-        validate_markdown_doc(repo_root, rel_posix, &content, errors);
+        validate_markdown_doc(
+            ctx.repo_root,
+            ctx.dir_cache,
+            rel_posix,
+            &content,
+            &mut errors,
+        );
         if rel_posix.starts_with(".agents/rules/") {
-            check_retire_when_tags(rel_posix, &content, today_ymd, warnings);
+            check_retire_when_tags(rel_posix, &content, ctx.today_ymd, &mut warnings);
         }
     }
 
-    if python_active && rel_posix.ends_with(".py") {
-        scan_python_antipatterns(rel_posix, &content, errors);
+    if ctx.python_active && rel_posix.ends_with(".py") {
+        scan_python_antipatterns(rel_posix, &content, &mut errors);
     }
 
-    if let Some(spec) = fitness {
-        enforce_fitness_on_file(spec, rel_posix, &content, errors);
+    if let Some(spec) = ctx.fitness {
+        enforce_fitness_on_file(spec, rel_posix, &content, &mut errors);
     }
+
+    (errors, warnings)
 }
 
 fn is_checked_markdown_doc(rel_posix: &str) -> bool {
@@ -277,25 +429,13 @@ fn is_checked_markdown_doc(rel_posix: &str) -> bool {
         || rel_posix.starts_with("docs/")
 }
 
-fn read_utf8_file_bounded(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_SCAN_FILE_BYTES {
-        return None;
-    }
-    let raw = fs::read(path).ok()?;
-    let probe_end = raw.len().min(BINARY_PROBE_BYTES);
-    if raw.get(..probe_end).is_some_and(|s| s.contains(&0)) {
-        return None;
-    }
-    std::str::from_utf8(&raw).ok().map(str::to_string)
-}
-
 // ---------------------------------------------------------------------------
 // Markdown placeholders, case-exact relative links & `[retire-when: YYYY-MM-DD]`
 // ---------------------------------------------------------------------------
 
 fn validate_markdown_doc(
     repo_root: &Path,
+    dir_cache: &DirCaseCache,
     doc_rel_posix: &str,
     markdown: &str,
     errors: &mut Vec<String>,
@@ -318,12 +458,13 @@ fn validate_markdown_doc(
         if !seen_targets.insert(target.clone()) {
             continue;
         }
-        let mut status = check_case_exact_relative_path(repo_root, doc_parent, &target);
+        let mut status = check_case_exact_relative_path(repo_root, dir_cache, doc_parent, &target);
         if matches!(status, LinkStatus::Missing)
             && in_rules_dir
             && let Some(rule_file) = single_rule_filename(&target)
         {
-            let fallback = check_case_exact_relative_path(repo_root, ".agents/rules", rule_file);
+            let fallback =
+                check_case_exact_relative_path(repo_root, dir_cache, ".agents/rules", rule_file);
             if !matches!(fallback, LinkStatus::Missing) {
                 status = fallback;
             }
@@ -373,6 +514,7 @@ enum LinkStatus {
 
 fn check_case_exact_relative_path(
     repo_root: &Path,
+    dir_cache: &DirCaseCache,
     base_rel_dir: &str,
     rel_target: &str,
 ) -> LinkStatus {
@@ -401,41 +543,7 @@ fn check_case_exact_relative_path(
         }
     }
 
-    verify_components_case_exact(repo_root, &components)
-}
-
-fn verify_components_case_exact(repo_root: &Path, components: &[String]) -> LinkStatus {
-    let mut cur_dir = repo_root.to_path_buf();
-    for comp in components {
-        let Ok(entries) = fs::read_dir(&cur_dir) else {
-            return LinkStatus::Missing;
-        };
-        let mut exact_match = false;
-        let mut ci_match: Option<String> = None;
-
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name == *comp {
-                exact_match = true;
-                break;
-            }
-            if ci_match.is_none() && name.eq_ignore_ascii_case(comp) {
-                ci_match = Some(name);
-            }
-        }
-
-        if exact_match {
-            cur_dir.push(comp);
-        } else if let Some(actual) = ci_match {
-            return LinkStatus::WrongCase {
-                expected: comp.clone(),
-                actual,
-            };
-        } else {
-            return LinkStatus::Missing;
-        }
-    }
-    LinkStatus::Valid
+    dir_cache.verify_components(repo_root, &components)
 }
 
 fn check_retire_when_tags(
@@ -1122,33 +1230,8 @@ fn is_cfg_test_or_test_attr(inner: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Directory collector & pack-scoped Python anti-pattern scan
+// Pack-scoped Python anti-pattern scan
 // ---------------------------------------------------------------------------
-
-fn collect_repo_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        if ft.is_dir() {
-            if !SKIP_DIRS.contains(&name.as_str()) {
-                collect_repo_files(root, &path, out);
-            }
-        } else if ft.is_file()
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            out.push((rel.to_string_lossy().replace('\\', "/"), path));
-        }
-    }
-}
 
 fn scan_python_antipatterns(rel_posix: &str, content: &str, errors: &mut Vec<String>) {
     for (idx, line) in content.lines().enumerate() {
@@ -1176,7 +1259,9 @@ fn scan_python_antipatterns(rel_posix: &str, content: &str, errors: &mut Vec<Str
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -1396,11 +1481,8 @@ mod tests {
             .to_path_buf();
         let cfg = RepoConfig::load_or_default(&workspace_root).unwrap();
 
-        let mut all_files = Vec::new();
-        collect_repo_files(&workspace_root, &workspace_root, &mut all_files);
-        let scoped: Vec<String> = all_files
+        let scoped: Vec<String> = list_repo_files(&workspace_root, SKIP_DIRS)
             .into_iter()
-            .map(|(rel, _)| rel)
             .filter(|rel| {
                 rel.starts_with("crates/interlinked-mcp/")
                     || rel.starts_with(".agents/")
@@ -1418,6 +1500,188 @@ mod tests {
             rep.warnings.is_empty(),
             "dogfood verify warnings: {:?}",
             rep.warnings
+        );
+    }
+
+    #[test]
+    fn scale_benchmark_3000_files_skips_excluded_tests_and_catches_case_broken_links() {
+        let dir = TempDir::new("mega-scale-3k");
+        fs::create_dir_all(dir.path().join(".agents")).unwrap();
+        fs::create_dir_all(dir.path().join("docs")).unwrap();
+        fs::create_dir_all(dir.path().join("templates")).unwrap();
+        fs::write(dir.path().join("templates/skipped_target.md"), "# Tpl\n").unwrap();
+
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            "# Mega Scale Repo\n\
+             See [Doc 0](./docs/doc_000.md) and [Template](./templates/skipped_target.md).\n",
+        )
+        .unwrap();
+
+        let fitness_json = r#"{
+          "maxAgentLines": 100,
+          "maxFileLines": [{"glob": "**/*.rs", "excludeGlobs": ["**/tests/**"], "maxLines": 200}],
+          "bannedPatterns": [
+            {"name": "no-secret", "glob": "**/*.rs", "excludeGlobs": ["**/tests/**"], "pattern": "HARDCODED_SECRET_[0-9]+"}
+          ],
+          "importRules": [
+            {"fromGlob": "src/**/*.rs", "excludeGlobs": ["**/tests/**"], "forbidImportPatterns": ["\\bforbidden_layer\\b"]}
+          ]
+        }"#;
+        fs::write(dir.path().join(".agents/fitness.json"), fitness_json).unwrap();
+
+        // 2,400 excluded files under tests/ (containing banned token to prove 0-read skip)
+        for shard in 0..24 {
+            let shard_dir = dir.path().join(format!("tests/shard_{shard:02}"));
+            fs::create_dir_all(&shard_dir).unwrap();
+            for idx in 0..100 {
+                fs::write(
+                    shard_dir.join(format!("test_{idx:03}.rs")),
+                    "pub const S: &str = \"HARDCODED_SECRET_999\";\n",
+                )
+                .unwrap();
+            }
+        }
+
+        // 400 production files under src/
+        for module in 0..8 {
+            let mod_dir = dir.path().join(format!("src/mod_{module:02}"));
+            fs::create_dir_all(&mod_dir).unwrap();
+            for idx in 0..50 {
+                fs::write(
+                    mod_dir.join(format!("unit_{idx:02}.rs")),
+                    "pub fn compute(x: u32) -> u32 {\n    x.saturating_add(1)\n}\n",
+                )
+                .unwrap();
+            }
+        }
+
+        // 200 Markdown docs under docs/ (199 valid links + 1 case-broken link)
+        for idx in 0..199 {
+            let next = (idx + 1) % 199;
+            fs::write(
+                dir.path().join(format!("docs/doc_{idx:03}.md")),
+                format!(
+                    "# Doc {idx}\nSee [Next](./doc_{next:03}.md) and [Code](../src/mod_00/unit_00.rs).\n"
+                ),
+            )
+            .unwrap();
+        }
+        fs::write(
+            dir.path().join("docs/doc_199.md"),
+            "# Doc 199\nBroken case [WrongDoc](./DOC_000.md) and [WrongSrc](../src/mod_00/UNIT_00.rs).\n",
+        )
+        .unwrap();
+
+        let started = Instant::now();
+        let report = run_verify(dir.path(), &RepoConfig::default());
+        let elapsed = started.elapsed();
+
+        assert!(!report.ok);
+        assert!(
+            report.scanned_files >= 3000,
+            "expected >= 3000 scanned files, got {}",
+            report.scanned_files
+        );
+        assert_eq!(
+            report.errors.len(),
+            2,
+            "expected exactly 2 wrong-case link errors (0 from excluded tests/), got: {:?}",
+            report.errors
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("expected 'DOC_000.md', found 'doc_000.md' on disk"))
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("expected 'UNIT_00.rs', found 'unit_00.rs' on disk"))
+        );
+        assert!(
+            elapsed.as_millis() < 2000,
+            "run_verify on 3,000 files took {} ms (budget < 2000 ms)",
+            elapsed.as_millis()
+        );
+    }
+
+    #[test]
+    fn dir_case_cache_enforces_real_disk_casing_against_git_index_drift_and_hub_files() {
+        let dir = TempDir::new("dir-case-cache-git-drift");
+        fs::create_dir_all(dir.path().join(".agents")).unwrap();
+        fs::create_dir_all(dir.path().join("docs")).unwrap();
+
+        // Wrong-cased `.agents/index.md` hub on disk + tracked docs
+        fs::write(dir.path().join(".agents/index.md"), "# Index\n").unwrap();
+        fs::write(dir.path().join("docs/guide.md"), "# Guide\n").unwrap();
+        fs::write(dir.path().join("docs/deleted.md"), "# Deleted\n").unwrap();
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            "# Hub\n\
+             See [Index](./.agents/INDEX.md), [Stale](./docs/guide.md), [Fresh](./docs/Guide.md), and [Gone](./docs/deleted.md).\n",
+        )
+        .unwrap();
+
+        let git_ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["init", "-q"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if git_ok {
+            let _ = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args([
+                    "-c",
+                    "core.autocrlf=false",
+                    "add",
+                    "AGENTS.md",
+                    "docs/guide.md",
+                    "docs/deleted.md",
+                ])
+                .status();
+        }
+
+        // Mutate disk without updating `.git/index`: case-only rename + unstaged delete
+        let tmp_guide = dir.path().join("docs/guide_tmp.md");
+        fs::rename(dir.path().join("docs/guide.md"), &tmp_guide).unwrap();
+        fs::rename(&tmp_guide, dir.path().join("docs/Guide.md")).unwrap();
+        fs::remove_file(dir.path().join("docs/deleted.md")).unwrap();
+
+        let report = run_verify(dir.path(), &RepoConfig::default());
+        assert!(!report.ok);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("expected 'INDEX.md', found 'index.md' on disk")),
+            "expected wrong-case hub error, got: {:?}",
+            report.errors
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("expected 'guide.md', found 'Guide.md' on disk")),
+            "expected on-disk case-rename detection, got: {:?}",
+            report.errors
+        );
+        assert!(
+            !report.errors.iter().any(|e| e.contains("./docs/Guide.md")),
+            "accurate './docs/Guide.md' link must pass, got: {:?}",
+            report.errors
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("Broken relative link './docs/deleted.md'")),
+            "unstaged deleted link target must fail, got: {:?}",
+            report.errors
         );
     }
 }

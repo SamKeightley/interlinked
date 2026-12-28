@@ -51,42 +51,48 @@ fn walk(root: &Path, dir: &Path, depth: usize, scan: &mut RepoScan) {
         return;
     };
     for entry in entries.flatten() {
+        if scan.files.len() >= 4000 {
+            return;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if path.is_dir() {
+        if ft.is_dir() {
             if SKIP_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s)) {
                 continue;
             }
             scan.dirs.insert(name.to_ascii_lowercase());
             walk(root, &path, depth + 1, scan);
-            continue;
-        }
-        if !path.is_file() {
-            continue;
-        }
-        let rel = path
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or(name.clone());
-        let lower_name = name.to_ascii_lowercase();
-        if !scan.mentions_scientific
-            && is_scientific_probe_file(&lower_name)
-            && let Ok(meta) = fs::metadata(&path)
-            && meta.len() <= 128 * 1024
-            && let Ok(text) = fs::read_to_string(&path)
-            && mentions_scientific_token(&text)
-        {
-            scan.mentions_scientific = true;
-        }
-        scan.names.insert(lower_name);
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            scan.exts.insert(format!(".{}", ext.to_ascii_lowercase()));
-        }
-        scan.files.push(rel);
-        if scan.files.len() >= 4000 {
-            return;
+        } else if ft.is_file() {
+            record_scanned_file(root, &path, name, scan);
         }
     }
+}
+
+fn record_scanned_file(root: &Path, path: &Path, name: String, scan: &mut RepoScan) {
+    let lower_name = name.to_ascii_lowercase();
+    let rel = path
+        .strip_prefix(root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or(name);
+    if !scan.mentions_scientific
+        && is_scientific_probe_file(&lower_name)
+        && let Some(text) =
+            interlinked_core::fs_walk::read_utf8_bounded_single_open(path, 128 * 1024)
+        && mentions_scientific_token(&text)
+    {
+        scan.mentions_scientific = true;
+    }
+    scan.names.insert(lower_name);
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        scan.exts.insert(format!(".{}", ext.to_ascii_lowercase()));
+    }
+    scan.files.push(rel);
 }
 
 fn is_scientific_probe_file(lower_name: &str) -> bool {
@@ -173,7 +179,7 @@ pub(crate) fn detect_packs_from_scan(
                         hit = true;
                         break;
                     }
-                } else if root.join(pat).exists() || scan.names.contains(&pat.to_ascii_lowercase())
+                } else if scan.names.contains(&pat.to_ascii_lowercase()) || root.join(pat).exists()
                 {
                     hit = true;
                     break;
@@ -422,5 +428,37 @@ mod tests {
             detect_domains(&manifest, &urdf_scan, &[])
                 .contains(&"control-and-robotics".to_string())
         );
+    }
+
+    #[test]
+    fn scan_repo_uses_dir_entry_types_and_single_open_probe()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "interlinked_detect_scan_{}_{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("src"))?;
+        fs::create_dir_all(root.join("node_modules/pkg"))?;
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n")?;
+        fs::write(
+            root.join("pyproject.toml"),
+            "[project]\ndependencies = [\"scipy>=1.14\"]\n",
+        )?;
+        fs::write(root.join("src/lib.rs"), "pub fn demo() {}\n")?;
+        fs::write(root.join("node_modules/pkg/ignored.py"), "import pint\n")?;
+
+        let scan = scan_repo(&root);
+        let _ = fs::remove_dir_all(&root);
+
+        assert!(scan.mentions_scientific);
+        assert!(scan.names.contains("cargo.toml"));
+        assert!(scan.names.contains("pyproject.toml"));
+        assert!(scan.exts.contains(".rs"));
+        assert!(!scan.files.iter().any(|f| f.contains("node_modules")));
+        Ok(())
     }
 }

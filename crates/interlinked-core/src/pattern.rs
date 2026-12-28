@@ -25,14 +25,27 @@ enum GlobSegment {
 }
 
 #[derive(Debug, Clone)]
+enum GlobFastPath {
+    /// Matches any non-empty path (`**` or `**/*`).
+    AnyPath,
+    /// Matches any path containing an exact segment (`**/tests/**`).
+    ContainsSegment(String),
+    /// Matches `<prefix>/**/*<suffix>` or `**/*<suffix>` (`crates/**/*.rs`, `**/*.py`).
+    PrefixDoubleStarSuffix { prefix: String, suffix: String },
+    /// General compiled segment DP fallback.
+    General(Vec<GlobSegment>),
+}
+
+#[derive(Debug, Clone)]
 struct GlobBranch {
-    segments: Vec<GlobSegment>,
+    fast: GlobFastPath,
 }
 
 /// Compiled POSIX path glob matcher supporting `**`, `*`, `?`, and top-level `{a,b,c}` alternation.
 #[derive(Debug, Clone)]
 pub struct GlobMatcher {
     branches: Vec<GlobBranch>,
+    has_general: bool,
 }
 
 impl GlobMatcher {
@@ -46,29 +59,59 @@ impl GlobMatcher {
         let normalized = trimmed.replace('\\', "/");
         let expanded = expand_top_level_braces(&normalized)?;
         let mut branches = Vec::with_capacity(expanded.len());
+        let mut has_general = false;
         for raw_branch in expanded {
-            branches.push(compile_glob_branch(&raw_branch)?);
+            let b = compile_glob_branch(&raw_branch)?;
+            if matches!(b.fast, GlobFastPath::General(_)) {
+                has_general = true;
+            }
+            branches.push(b);
         }
-        Ok(Self { branches })
+        Ok(Self {
+            branches,
+            has_general,
+        })
     }
 
     #[must_use]
     pub fn is_match(&self, posix_rel_path: &str) -> bool {
-        let cow: std::borrow::Cow<'_, str> = if posix_rel_path.contains('\\') {
-            std::borrow::Cow::Owned(posix_rel_path.replace('\\', "/"))
-        } else {
-            std::borrow::Cow::Borrowed(posix_rel_path)
-        };
+        let cow: std::borrow::Cow<'_, str> =
+            if posix_rel_path.contains('\\') || posix_rel_path.contains("//") {
+                std::borrow::Cow::Owned(collapse_slashes_posix(posix_rel_path))
+            } else {
+                std::borrow::Cow::Borrowed(posix_rel_path)
+            };
         let clean = strip_leading_dot_slashes(&cow).trim_matches('/');
         if clean.is_empty() {
             return false;
+        }
+        if !self.has_general {
+            return self.branches.iter().any(|b| b.matches_fast_only(clean));
         }
         let segs: Vec<&str> = clean.split('/').filter(|s| !s.is_empty()).collect();
         if segs.is_empty() {
             return false;
         }
-        self.branches.iter().any(|b| b.matches(&segs))
+        self.branches.iter().any(|b| b.matches(clean, &segs))
     }
+}
+
+fn collapse_slashes_posix(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_slash = false;
+    for ch in raw.chars() {
+        let mapped = if ch == '\\' { '/' } else { ch };
+        if mapped == '/' {
+            if !prev_slash {
+                out.push('/');
+            }
+            prev_slash = true;
+        } else {
+            out.push(mapped);
+            prev_slash = false;
+        }
+    }
+    out
 }
 
 fn strip_leading_dot_slashes(mut s: &str) -> &str {
@@ -190,16 +233,130 @@ fn compile_glob_branch(branch: &str) -> Result<GlobBranch, CoreError> {
             segments.push(GlobSegment::Single(toks));
         }
     }
-    Ok(GlobBranch { segments })
+    Ok(GlobBranch {
+        fast: classify_glob_fast_path(segments),
+    })
+}
+
+fn classify_glob_fast_path(segments: Vec<GlobSegment>) -> GlobFastPath {
+    match segments.as_slice() {
+        [GlobSegment::DoubleStar] => return GlobFastPath::AnyPath,
+        [GlobSegment::DoubleStar, GlobSegment::Single(toks)]
+            if matches!(toks.as_slice(), [SegToken::Star]) =>
+        {
+            return GlobFastPath::AnyPath;
+        }
+        [
+            GlobSegment::DoubleStar,
+            GlobSegment::Single(toks),
+            GlobSegment::DoubleStar,
+        ] => {
+            if let Some(lit) = literal_only_tokens(toks) {
+                return GlobFastPath::ContainsSegment(lit);
+            }
+        }
+        [GlobSegment::DoubleStar, GlobSegment::Single(toks)] => {
+            if let Some(suffix) = star_prefix_literal_suffix(toks) {
+                return GlobFastPath::PrefixDoubleStarSuffix {
+                    prefix: String::new(),
+                    suffix,
+                };
+            }
+        }
+        _ => {}
+    }
+
+    if let Some((GlobSegment::Single(last_toks), head)) = segments.split_last()
+        && let Some((GlobSegment::DoubleStar, prefix_segs)) = head.split_last()
+        && !prefix_segs.is_empty()
+        && let Some(suffix) = star_prefix_literal_suffix(last_toks)
+        && let Some(prefix_joined) = literal_prefix_segments(prefix_segs)
+    {
+        return GlobFastPath::PrefixDoubleStarSuffix {
+            prefix: format!("{prefix_joined}/"),
+            suffix,
+        };
+    }
+
+    GlobFastPath::General(segments)
+}
+
+fn literal_only_tokens(toks: &[SegToken]) -> Option<String> {
+    let mut out = String::with_capacity(toks.len());
+    for tok in toks {
+        match tok {
+            SegToken::Literal(c) => out.push(*c),
+            SegToken::Star | SegToken::AnyChar => return None,
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn star_prefix_literal_suffix(toks: &[SegToken]) -> Option<String> {
+    let (SegToken::Star, tail) = toks.split_first()? else {
+        return None;
+    };
+    if tail.is_empty() {
+        return Some(String::new());
+    }
+    literal_only_tokens(tail)
+}
+
+fn literal_prefix_segments(segs: &[GlobSegment]) -> Option<String> {
+    let mut parts = Vec::with_capacity(segs.len());
+    for seg in segs {
+        let GlobSegment::Single(toks) = seg else {
+            return None;
+        };
+        parts.push(literal_only_tokens(toks)?);
+    }
+    Some(parts.join("/"))
 }
 
 impl GlobBranch {
-    fn matches(&self, path_segs: &[&str]) -> bool {
-        let n = path_segs.len();
-        let mut dp = vec![false; n + 1];
-        dp[0] = true;
+    fn matches_fast_only(&self, clean: &str) -> bool {
+        match &self.fast {
+            GlobFastPath::AnyPath => !clean.is_empty(),
+            GlobFastPath::ContainsSegment(target) => clean
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .any(|s| s == target),
+            GlobFastPath::PrefixDoubleStarSuffix { prefix, suffix } => {
+                let tail = if prefix.is_empty() {
+                    clean
+                } else {
+                    let Some(rest) = clean.strip_prefix(prefix.as_str()) else {
+                        return false;
+                    };
+                    if rest.is_empty() {
+                        return false;
+                    }
+                    rest
+                };
+                tail.rsplit('/')
+                    .next()
+                    .is_some_and(|last| !last.is_empty() && last.ends_with(suffix.as_str()))
+            }
+            GlobFastPath::General(_) => false,
+        }
+    }
 
-        for seg_pat in &self.segments {
+    fn matches(&self, clean: &str, path_segs: &[&str]) -> bool {
+        match &self.fast {
+            GlobFastPath::AnyPath
+            | GlobFastPath::ContainsSegment(_)
+            | GlobFastPath::PrefixDoubleStarSuffix { .. } => self.matches_fast_only(clean),
+            GlobFastPath::General(segments) => matches_general_dp(segments, path_segs),
+        }
+    }
+}
+
+fn matches_general_dp(segments: &[GlobSegment], path_segs: &[&str]) -> bool {
+    let n = path_segs.len();
+    if n <= 31 {
+        let mut dp = [false; 32];
+        dp[0] = true;
+        for seg_pat in segments {
             match seg_pat {
                 GlobSegment::DoubleStar => {
                     for j in 1..=n {
@@ -209,7 +366,7 @@ impl GlobBranch {
                     }
                 }
                 GlobSegment::Single(toks) => {
-                    let mut next_dp = vec![false; n + 1];
+                    let mut next_dp = [false; 32];
                     for j in 0..n {
                         if dp[j] && match_single_segment(toks, path_segs[j]) {
                             next_dp[j + 1] = true;
@@ -219,8 +376,32 @@ impl GlobBranch {
                 }
             }
         }
-        dp[n]
+        return dp[n];
     }
+
+    let mut dp = vec![false; n + 1];
+    dp[0] = true;
+    for seg_pat in segments {
+        match seg_pat {
+            GlobSegment::DoubleStar => {
+                for j in 1..=n {
+                    if dp[j - 1] {
+                        dp[j] = true;
+                    }
+                }
+            }
+            GlobSegment::Single(toks) => {
+                let mut next_dp = vec![false; n + 1];
+                for j in 0..n {
+                    if dp[j] && match_single_segment(toks, path_segs[j]) {
+                        next_dp[j + 1] = true;
+                    }
+                }
+                dp = next_dp;
+            }
+        }
+    }
+    dp[n]
 }
 
 fn match_single_segment(toks: &[SegToken], seg: &str) -> bool {
@@ -330,12 +511,58 @@ enum RegexAst {
     },
 }
 
+#[derive(Debug, Clone)]
+enum NfaPrefilter {
+    None,
+    Exact(String),
+    AsciiCi(Vec<u8>),
+    AnyExact(Vec<String>),
+}
+
+impl NfaPrefilter {
+    fn may_match(&self, haystack: &str) -> bool {
+        match self {
+            Self::None => true,
+            Self::Exact(lit) => haystack.contains(lit.as_str()),
+            Self::AsciiCi(lower_needle) => contains_ascii_ci(haystack.as_bytes(), lower_needle),
+            Self::AnyExact(lits) => lits.iter().any(|l| haystack.contains(l.as_str())),
+        }
+    }
+}
+
+fn contains_ascii_ci(haystack: &[u8], lower_needle: &[u8]) -> bool {
+    let nlen = lower_needle.len();
+    if nlen == 0 {
+        return true;
+    }
+    if haystack.len() < nlen {
+        return false;
+    }
+    let first_lo = lower_needle[0];
+    let first_hi = first_lo.to_ascii_uppercase();
+    let max_start = haystack.len() - nlen;
+    let mut i = 0usize;
+    while i <= max_start {
+        let b = haystack[i];
+        if (b == first_lo || b == first_hi)
+            && haystack[i + 1..i + nlen]
+                .iter()
+                .zip(&lower_needle[1..])
+                .all(|(&hb, &nb)| hb.to_ascii_lowercase() == nb)
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Linear-time non-backtracking Thompson NFA regular expression engine ($O(|P| \cdot |H|)$).
 #[derive(Debug, Clone)]
 pub struct NfaRegex {
     states: Vec<NfaState>,
     start: usize,
-    required_literal: Option<String>,
+    prefilter: NfaPrefilter,
 }
 
 impl NfaRegex {
@@ -354,21 +581,19 @@ impl NfaRegex {
             )));
         }
 
-        let required_literal = extract_required_literal(&ast).filter(|s| !s.is_empty());
+        let prefilter = build_prefilter(&ast);
         let mut states = vec![NfaState::Match];
         let start = compile_ast(&ast, 0, &mut states)?;
         Ok(Self {
             states,
             start,
-            required_literal,
+            prefilter,
         })
     }
 
     #[must_use]
     pub fn is_match(&self, haystack: &str) -> bool {
-        if let Some(ref lit) = self.required_literal
-            && !haystack.contains(lit.as_str())
-        {
+        if !self.prefilter.may_match(haystack) {
             return false;
         }
 
@@ -482,11 +707,72 @@ fn is_word_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
 }
 
+fn build_prefilter(ast: &RegexAst) -> NfaPrefilter {
+    if let Some(exact) = extract_required_literal(ast).filter(|s| !s.is_empty()) {
+        return NfaPrefilter::Exact(exact);
+    }
+    if let RegexAst::Alt(branches) = ast
+        && branches.len() <= 8
+    {
+        let mut alts = Vec::with_capacity(branches.len());
+        let mut all_have_exact = true;
+        for b in branches {
+            if let Some(lit) = extract_required_literal(b).filter(|s| !s.is_empty()) {
+                alts.push(lit);
+            } else {
+                all_have_exact = false;
+                break;
+            }
+        }
+        if all_have_exact && !alts.is_empty() {
+            return NfaPrefilter::AnyExact(alts);
+        }
+    }
+    if let Some(ci_lit) = extract_required_ascii_ci_literal(ast)
+        && ci_lit.len() >= 2
+    {
+        return NfaPrefilter::AsciiCi(ci_lit);
+    }
+    NfaPrefilter::None
+}
+
 fn extract_required_literal(ast: &RegexAst) -> Option<String> {
     match ast {
         RegexAst::Char(CharPred::Literal { ch, ci: false }) => Some(ch.to_string()),
         RegexAst::Repeat { sub, min, .. } if *min >= 1 => extract_required_literal(sub),
         RegexAst::Concat(items) => extract_concat_literal(items),
+        _ => None,
+    }
+}
+
+fn extract_required_ascii_ci_literal(ast: &RegexAst) -> Option<Vec<u8>> {
+    match ast {
+        RegexAst::Char(CharPred::Literal { ch, .. }) if ch.is_ascii() => {
+            Some(vec![(*ch as u8).to_ascii_lowercase()])
+        }
+        RegexAst::Repeat { sub, min, .. } if *min >= 1 => extract_required_ascii_ci_literal(sub),
+        RegexAst::Concat(items) => {
+            let mut best = Vec::new();
+            let mut cur_run = Vec::new();
+            for item in items {
+                if let RegexAst::Char(CharPred::Literal { ch, .. }) = item
+                    && ch.is_ascii()
+                {
+                    cur_run.push((*ch as u8).to_ascii_lowercase());
+                    if cur_run.len() > best.len() {
+                        best.clone_from(&cur_run);
+                    }
+                } else {
+                    cur_run.clear();
+                    if let Some(sub_ci) = extract_required_ascii_ci_literal(item)
+                        && sub_ci.len() > best.len()
+                    {
+                        best = sub_ci;
+                    }
+                }
+            }
+            (!best.is_empty()).then_some(best)
+        }
         _ => None,
     }
 }
@@ -1103,6 +1389,12 @@ mod tests {
         assert!(mid_ds.is_match("a/b"));
         assert!(mid_ds.is_match("a/x/y/z/b"));
         assert!(!mid_ds.is_match("a/x/c"));
+
+        // Redundant internal slashes collapse identically across fast-paths and general DP
+        assert!(rs_glob.is_match("crates//interlinked-core///src//pattern.rs"));
+        let nested_glob = GlobMatcher::compile("a/b/**/*.rs").unwrap();
+        assert!(nested_glob.is_match("a//b/x.rs"));
+        assert!(nested_glob.is_match("./a//b//sub//x.rs"));
     }
 
     #[test]
