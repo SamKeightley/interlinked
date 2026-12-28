@@ -3,7 +3,7 @@
   "version": "20.0.0",
   "name": "interlinked",
   "tagline": "Within cells interlinked \u2014 a universal engineering baseline for coding agents.",
-  "description": "v20.0.0 zero-dependency 7-crate Rust binary (interlinked) on PATH plus a hub-and-catalog repository layout (AGENTS.md + .agents/ rules and skills). Native hooks, 12 JIT micro-cards, compile-gates, OS sandbox HAL, MCP + distill, and L0-L4 autonomy telemetry. Python fallback interlinked.py provides 30 CLI commands, TUI, localhost ui, and 18-tool MCP. Optional --vendor-fallback for airgap. 34 core items, 10 thin shims, 14 stacks, 28 domains, 14 presets, pack.schema.json, and a 3-arm evals/ harness.",
+  "description": "v20.0.0 zero-dependency 7-crate Rust binary (interlinked) on PATH plus a hub-and-catalog repository layout (AGENTS.md + .agents/ rules and skills). Native hooks, 12 JIT micro-cards, compile-gates, OS sandbox HAL, MCP + distill, and L0-L4 autonomy telemetry. Python fallback interlinked.py provides 30 CLI commands, TUI, localhost ui, and 18-tool MCP. Optional --vendor-fallback for airgap. 34 core items, 10 thin shims, 17 stacks, 29 domains, 16 presets, pack.schema.json, and a 3-arm evals/ harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "upstreamRepo": "https://github.com/SamKeightley/interlinked",
   "upstreamManifestUrl": "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json",
@@ -791,6 +791,29 @@
         "systems-and-hardware",
         "numerical-and-dsp",
         "units-and-spatial",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "high-assurance-fintech": {
+      "description": "Ledgers, payments, tenancy, and exact money with crypto, storage, and i18n invariants.",
+      "domains": [
+        "crypto-and-protocols",
+        "data-and-storage",
+        "data-migrations",
+        "i18n-time-and-text",
+        "formal-methods",
+        "privacy-and-compliance",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "wasm-plugin-runtime": {
+      "description": "Wasm/WASI plugin hosts with parser, SDK, and systems boundaries.",
+      "domains": [
+        "parsers-compilers-and-provers",
+        "library-and-sdk-craft",
+        "systems-and-hardware",
         "testing-architecture",
         "architecture-health"
       ]
