@@ -1,0 +1,35 @@
+{
+  "id": "wasm-wasi",
+  "name": "WebAssembly & WASI Component Model",
+  "description": "WIT evolution, checked guest pointers, fuel/epoch DoS budgets, and least-privilege WASI hosts.",
+  "detectFiles": [
+    "*.wit",
+    "wasmtime",
+    "wasm32-wasip1",
+    "wasm32-wasip2"
+  ],
+  "globs": [
+    "**/*.wit",
+    "**/*.wat",
+    "**/*.wasm"
+  ],
+  "recommendedCommands": {
+    "singleTest": "cargo test <test_name> -- --nocapture",
+    "fullTest": "cargo test --all-targets",
+    "lint": "wasm-tools validate <module.wasm>"
+  },
+  "files": [
+    {
+      "source": "templates/stacks/wasm-wasi/rules/wasm-wasi.md",
+      "target": ".agents/rules/wasm-wasi.md"
+    },
+    {
+      "source": "templates/stacks/wasm-wasi/skills/wasm-wasi-assurance/SKILL.md",
+      "target": ".agents/skills/wasm-wasi-assurance/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`wasm-wasi.md`](./rules/wasm-wasi.md) — Checked guest pointers, fuel/epoch budgets, least-privilege WASI worlds, and additive WIT evolution.",
+    "- Stack Skill: [`wasm-wasi-assurance`](./skills/wasm-wasi-assurance/SKILL.md) — Validate guest memory bounds, execution budgets, and WASI capability grants."
+  ]
+}

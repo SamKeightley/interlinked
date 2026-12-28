@@ -2,7 +2,7 @@
 
 Stack packs extend the stack-agnostic core with language-, framework-, or platform-specific deterministic assurance gates, kill-lists, and fuzz/PBT standards.
 
-## Included Packs (14 Packs)
+## Included Packs (15 Packs)
 
 | Pack ID | Language / Compute Stack | Auto-Detect Markers | Manifest |
 | :--- | :--- | :--- | :--- |
@@ -20,6 +20,8 @@ Stack packs extend the stack-agnostic core with language-, framework-, or platfo
 | `swift-apple` | Swift / Apple Platforms | `Package.swift`, `*.xcodeproj`, `*.xcworkspace` | [`swift-apple/pack.json`](./swift-apple/pack.json) |
 | `dart-flutter` | Dart / Flutter | `pubspec.yaml` | [`dart-flutter/pack.json`](./dart-flutter/pack.json) |
 | `elixir-beam` | Elixir / BEAM (OTP) | `mix.exs` | [`elixir-beam/pack.json`](./elixir-beam/pack.json) |
+
+| `wasm-wasi` | WebAssembly / WASI | `*.wit`, Wasm targets | [`wasm-wasi/pack.json`](./wasm-wasi/pack.json) (`wasm-wasi-assurance`) |
 
 ## How a Pack Is Structured
 

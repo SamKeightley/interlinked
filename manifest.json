@@ -465,6 +465,17 @@
       "detectFiles": [
         "mix.exs"
       ]
+    },
+    {
+      "id": "wasm-wasi",
+      "name": "WebAssembly & WASI Component Model",
+      "manifest": "templates/stacks/wasm-wasi/pack.json",
+      "detectFiles": [
+        "*.wit",
+        "wasmtime",
+        "wasm32-wasip1",
+        "wasm32-wasip2"
+      ]
     }
   ],
   "packsDirectory": "templates/stacks",
