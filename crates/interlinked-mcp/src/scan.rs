@@ -23,6 +23,14 @@ const SKIP_DIRS: &[&str] = &[
     "__pycache__",
     "dist",
     "build",
+    "rustdoc",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".astro",
+    ".turbo",
+    ".wrangler",
+    "coverage",
 ];
 
 const TEXT_EXTENSIONS: &[&str] = &[

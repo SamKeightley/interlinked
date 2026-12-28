@@ -54,8 +54,12 @@ impl GlobMatcher {
 
     #[must_use]
     pub fn is_match(&self, posix_rel_path: &str) -> bool {
-        let norm = posix_rel_path.replace('\\', "/");
-        let clean = strip_leading_dot_slashes(&norm).trim_matches('/');
+        let cow: std::borrow::Cow<'_, str> = if posix_rel_path.contains('\\') {
+            std::borrow::Cow::Owned(posix_rel_path.replace('\\', "/"))
+        } else {
+            std::borrow::Cow::Borrowed(posix_rel_path)
+        };
+        let clean = strip_leading_dot_slashes(&cow).trim_matches('/');
         if clean.is_empty() {
             return false;
         }
@@ -220,6 +224,9 @@ impl GlobBranch {
 }
 
 fn match_single_segment(toks: &[SegToken], seg: &str) -> bool {
+    if matches!(toks, [SegToken::Star]) {
+        return true;
+    }
     let chars: Vec<char> = seg.chars().collect();
     let (mut pi, mut ti) = (0usize, 0usize);
     let mut star_pi: Option<usize> = None;
@@ -328,6 +335,7 @@ enum RegexAst {
 pub struct NfaRegex {
     states: Vec<NfaState>,
     start: usize,
+    required_literal: Option<String>,
 }
 
 impl NfaRegex {
@@ -346,16 +354,28 @@ impl NfaRegex {
             )));
         }
 
+        let required_literal = extract_required_literal(&ast).filter(|s| !s.is_empty());
         let mut states = vec![NfaState::Match];
         let start = compile_ast(&ast, 0, &mut states)?;
-        Ok(Self { states, start })
+        Ok(Self {
+            states,
+            start,
+            required_literal,
+        })
     }
 
     #[must_use]
     pub fn is_match(&self, haystack: &str) -> bool {
+        if let Some(ref lit) = self.required_literal
+            && !haystack.contains(lit.as_str())
+        {
+            return false;
+        }
+
         let n_states = self.states.len();
         let mut current = Vec::with_capacity(n_states);
         let mut next = Vec::with_capacity(n_states);
+        let mut stack = Vec::with_capacity(n_states);
         let mut visited_gen = vec![0u32; n_states];
         let mut gen_id = 1u32;
 
@@ -364,6 +384,7 @@ impl NfaRegex {
             0,
             haystack,
             &mut current,
+            &mut stack,
             &mut visited_gen,
             gen_id,
         ) {
@@ -387,6 +408,7 @@ impl NfaRegex {
                         next_pos,
                         haystack,
                         &mut next,
+                        &mut stack,
                         &mut visited_gen,
                         gen_id,
                     )
@@ -400,6 +422,7 @@ impl NfaRegex {
                 next_pos,
                 haystack,
                 &mut next,
+                &mut stack,
                 &mut visited_gen,
                 gen_id,
             ) {
@@ -412,16 +435,19 @@ impl NfaRegex {
         false
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn add_state(
         &self,
         initial: usize,
         pos: usize,
         haystack: &str,
         list: &mut Vec<usize>,
+        stack: &mut Vec<usize>,
         visited_gen: &mut [u32],
         gen_id: u32,
     ) -> bool {
-        let mut stack = vec![initial];
+        stack.clear();
+        stack.push(initial);
         while let Some(sid) = stack.pop() {
             let Some(slot) = visited_gen.get_mut(sid) else {
                 continue;
@@ -454,6 +480,36 @@ impl NfaRegex {
 
 fn is_word_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+fn extract_required_literal(ast: &RegexAst) -> Option<String> {
+    match ast {
+        RegexAst::Char(CharPred::Literal { ch, ci: false }) => Some(ch.to_string()),
+        RegexAst::Repeat { sub, min, .. } if *min >= 1 => extract_required_literal(sub),
+        RegexAst::Concat(items) => extract_concat_literal(items),
+        _ => None,
+    }
+}
+
+fn extract_concat_literal(items: &[RegexAst]) -> Option<String> {
+    let mut best = String::new();
+    let mut cur_run = String::new();
+    for item in items {
+        if let RegexAst::Char(CharPred::Literal { ch, ci: false }) = item {
+            cur_run.push(*ch);
+            if cur_run.len() > best.len() {
+                best.clone_from(&cur_run);
+            }
+        } else {
+            cur_run.clear();
+            if let Some(sub_lit) = extract_required_literal(item)
+                && sub_lit.len() > best.len()
+            {
+                best = sub_lit;
+            }
+        }
+    }
+    (!best.is_empty()).then_some(best)
 }
 
 fn eval_anchor(kind: AnchorKind, haystack: &str, pos: usize) -> bool {

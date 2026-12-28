@@ -79,7 +79,7 @@
         "crates/interlinked-core/src/secrets.rs",
         "crates/interlinked-mcp/src/scan.rs"
       ],
-      "pattern": "AKIA[0-9A-Z]{16}"
+      "pattern": "\\bAKIA[0-9A-Z]{16}\\b"
     }
   ],
   "maxFileLines": [

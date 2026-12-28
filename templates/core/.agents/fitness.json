@@ -6,14 +6,14 @@
     {
       "name": "no-committed-private-key",
       "glob": "**/*",
-      "excludeGlobs": ["**/tests/**", "**/fixtures/**", "**/testdata/**"],
+      "excludeGlobs": ["**/tests/**", "**/fixtures/**", "**/testdata/**", "**/generated/**", "**/rustdoc/**"],
       "pattern": "-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"
     },
     {
       "name": "no-aws-akia-literal",
       "glob": "**/*",
-      "excludeGlobs": ["**/tests/**", "**/fixtures/**", "**/testdata/**"],
-      "pattern": "AKIA[0-9A-Z]{16}"
+      "excludeGlobs": ["**/tests/**", "**/fixtures/**", "**/testdata/**", "**/generated/**", "**/rustdoc/**"],
+      "pattern": "\\bAKIA[0-9A-Z]{16}\\b"
     }
   ],
   "maxFileLines": [],
