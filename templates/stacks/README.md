@@ -20,11 +20,8 @@ Stack packs extend the stack-agnostic core with language-, framework-, or platfo
 | `swift-apple` | Swift / Apple Platforms | `Package.swift`, `*.xcodeproj`, `*.xcworkspace` | [`swift-apple/pack.json`](./swift-apple/pack.json) |
 | `dart-flutter` | Dart / Flutter | `pubspec.yaml` | [`dart-flutter/pack.json`](./dart-flutter/pack.json) |
 | `elixir-beam` | Elixir / BEAM (OTP) | `mix.exs` | [`elixir-beam/pack.json`](./elixir-beam/pack.json) |
-
 | `wasm-wasi` | WebAssembly / WASI | `*.wit`, Wasm targets | [`wasm-wasi/pack.json`](./wasm-wasi/pack.json) (`wasm-wasi-assurance`) |
-
 | `nix-and-hermetic-builds` | Nix / Bazel hermetic builds | `flake.nix`, `MODULE.bazel` | [`nix-and-hermetic-builds/pack.json`](./nix-and-hermetic-builds/pack.json) (`nix-and-hermetic-builds-assurance`) |
-
 | `functional-typed` | OCaml / Haskell / Gleam / F# / Scala | `dune-project`, `*.cabal`, `gleam.toml` | [`functional-typed/pack.json`](./functional-typed/pack.json) (`functional-typed-assurance`) |
 
 ## How a Pack Is Structured
