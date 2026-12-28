@@ -17,8 +17,8 @@ use crate::detect::{
     detect_domains, detect_packs_from_scan, load_manifest, match_preset, scan_repo,
 };
 use crate::init::{
-    InitOptions, collect_managed_files, install_default_pack_assets, json_str_array,
-    load_user_defaults, resolve_project_name, run_init, write_lockfile,
+    InitOptions, collect_managed_files, json_str_array, load_user_defaults, resolve_project_name,
+    run_init, write_lockfile,
 };
 
 pub(crate) fn run_inspect(repo_root: &Path) -> Result<JsonValue, CoreError> {
@@ -298,6 +298,9 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
     let lock = parse_json(&fs::read_to_string(&lock_path)?)?;
     let packs = extract_lock_str_list(&lock, "packs");
     let domains = extract_lock_str_list(&lock, "domains");
+    let skip_paths: std::collections::BTreeSet<String> = extract_lock_str_list(&lock, "skipPaths")
+        .into_iter()
+        .collect();
     let managed_lock = lock
         .get("managedFiles")
         .and_then(JsonValue::as_object)
@@ -307,17 +310,19 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
     let registry = Registry::open_default();
     let manifest = registry.manifest_json()?;
     let project_name = resolve_project_name(repo_root);
-    let temp_cfg = RepoConfig {
-        packs,
-        domains,
-        ..RepoConfig::load_opt(repo_root)?.unwrap_or_default()
-    };
+    let mut temp_cfg = RepoConfig::load_opt(repo_root)?.unwrap_or_default();
+    temp_cfg.version = VERSION.to_string();
+    temp_cfg.packs = packs;
+    temp_cfg.domains = domains;
     let upstream = collect_managed_files(&registry, &manifest, &project_name, &temp_cfg)?;
 
     let mut counts = UpgradeCounts::default();
     let mut new_managed = BTreeMap::new();
 
     for (rel, (source, content)) in &upstream {
+        if skip_paths.contains(rel) {
+            continue;
+        }
         let dest = canonicalize_confined(repo_root, Path::new(rel))?;
         let up_sha = sha256_hex(normalize_lf(content).as_bytes());
         let prev_sha = managed_lock
@@ -326,7 +331,7 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
             .and_then(JsonValue::as_str)
             .unwrap_or("");
         let recorded =
-            reconcile_managed_file(&dest, content, &up_sha, prev_sha, dry_run, &mut counts)?;
+            reconcile_managed_file(rel, &dest, content, &up_sha, prev_sha, dry_run, &mut counts)?;
         let mut entry = BTreeMap::new();
         entry.insert("source".to_string(), JsonValue::Str(source.clone()));
         entry.insert("sha256".to_string(), JsonValue::Str(recorded));
@@ -334,18 +339,20 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
     }
 
     if !dry_run {
+        migrate_legacy_repo_artifacts(repo_root, &temp_cfg, &managed_lock)?;
         let mut next = lock.as_object().cloned().unwrap_or_default();
         next.insert(
             "interlinkedVersion".to_string(),
             JsonValue::Str(VERSION.to_string()),
         );
+        next.insert("engine".to_string(), JsonValue::Str("native".to_string()));
+        next.remove("embedCli");
         next.entry("posture".to_string())
             .or_insert_with(|| JsonValue::Str("standard".to_string()));
         next.entry("multiAgentDefault".to_string())
             .or_insert(JsonValue::Bool(false));
         next.insert("managedFiles".to_string(), JsonValue::Object(new_managed));
         atomic_write_lf(&lock_path, &JsonValue::Object(next).to_pretty_string())?;
-        let _ = install_default_pack_assets(repo_root, &temp_cfg, false);
     }
 
     let mut root = BTreeMap::new();
@@ -357,6 +364,43 @@ pub(crate) fn run_upgrade(repo_root: &Path, dry_run: bool) -> Result<JsonValue, 
     Ok(JsonValue::Object(root))
 }
 
+fn migrate_legacy_repo_artifacts(
+    repo_root: &Path,
+    cfg: &RepoConfig,
+    managed_lock: &BTreeMap<String, JsonValue>,
+) -> Result<(), CoreError> {
+    let toml_path = canonicalize_confined(
+        repo_root,
+        Path::new(interlinked_core::config::TOML_REL_PATH),
+    )?;
+    if !toml_path.is_file() {
+        cfg.save(repo_root)?;
+    }
+
+    // Remove unmodified legacy `.agents/autonomy.json` once migrated to `.agents/interlinked.toml`
+    let legacy_auto = canonicalize_confined(
+        repo_root,
+        Path::new(interlinked_core::config::LEGACY_AUTONOMY_REL_PATH),
+    )?;
+    if legacy_auto.is_file()
+        && let Some(prev) = managed_lock
+            .get(".agents/autonomy.json")
+            .and_then(|v| v.get("sha256"))
+            .and_then(JsonValue::as_str)
+        && let Ok(raw) = fs::read_to_string(&legacy_auto)
+        && sha256_hex(normalize_lf(&raw).as_bytes()) == prev
+    {
+        let _ = fs::remove_file(&legacy_auto);
+    }
+
+    // Remove retired vendored `.agents/interlinked.py` from pre-v21 installs
+    let legacy_py = canonicalize_confined(repo_root, Path::new(".agents/interlinked.py"))?;
+    if legacy_py.is_file() {
+        let _ = fs::remove_file(&legacy_py);
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct UpgradeCounts {
     updated: i64,
@@ -365,6 +409,7 @@ struct UpgradeCounts {
 }
 
 fn reconcile_managed_file(
+    rel: &str,
     dest: &Path,
     content: &str,
     up_sha: &str,
@@ -385,14 +430,26 @@ fn reconcile_managed_file(
 
     let current = fs::read(dest)?;
     let cur_sha = sha256_hex(&current);
-    let cur_lf = String::from_utf8(current)
-        .ok()
-        .map(|s| sha256_hex(normalize_lf(&s).as_bytes()));
+    let cur_text = String::from_utf8(current).ok();
+    let cur_lf = cur_text
+        .as_deref()
+        .map(|s| sha256_hex(normalize_lf(s).as_bytes()));
 
     if cur_sha == up_sha || cur_lf.as_deref() == Some(up_sha) {
         return Ok(up_sha.to_string());
     }
-    if !prev_sha.is_empty() && (cur_sha == prev_sha || cur_lf.as_deref() == Some(prev_sha)) {
+    let is_legacy_upgradable = match (rel, cur_text.as_deref()) {
+        (".agents/INDEX.md", Some(_)) if prev_sha.is_empty() => true,
+        (".agents/hooks.json", Some(txt))
+            if txt.contains("interlinked.py") || txt.contains("--target ..") =>
+        {
+            true
+        }
+        _ => false,
+    };
+    if is_legacy_upgradable
+        || (!prev_sha.is_empty() && (cur_sha == prev_sha || cur_lf.as_deref() == Some(prev_sha)))
+    {
         if !dry_run {
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent)?;

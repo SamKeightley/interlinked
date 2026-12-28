@@ -403,7 +403,12 @@ fn merge_simple_hooks(
 fn upsert_interlinked_entry(existing: Vec<JsonValue>, replacement: JsonValue) -> Vec<JsonValue> {
     let mut out: Vec<JsonValue> = existing
         .into_iter()
-        .filter(|item| !item.to_compact_string().contains("interlinked hook"))
+        .filter(|item| {
+            let s = item.to_compact_string();
+            !s.contains("interlinked hook")
+                && !s.contains("interlinked.py")
+                && !s.contains("interlinked-managed-hook")
+        })
         .collect();
     out.push(replacement);
     out

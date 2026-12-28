@@ -792,30 +792,6 @@ fn write_template_file(
     atomic_write_lf(&dest, content)
 }
 
-pub(crate) fn install_default_pack_assets(
-    repo_root: &Path,
-    cfg: &RepoConfig,
-    force: bool,
-) -> Result<(), CoreError> {
-    let registry = Registry::open_default();
-    let manifest = registry.manifest_json()?;
-    let defaults = load_user_defaults(&manifest).unwrap_or_default();
-    let shims = defaults
-        .shims
-        .unwrap_or_else(|| DEFAULT_SHIMS.iter().map(|s| (*s).to_string()).collect());
-    let project_name = resolve_project_name(repo_root);
-    let _ = install_pack_assets(
-        &registry,
-        &manifest,
-        repo_root,
-        &project_name,
-        cfg,
-        &shims,
-        force,
-    )?;
-    Ok(())
-}
-
 fn install_pack_assets(
     registry: &Registry,
     manifest: &JsonValue,
@@ -1106,6 +1082,7 @@ pub(crate) fn collect_managed_files(
             }
         }
     }
+    let mut index_extra = String::new();
     for (section, ids) in [("packs", &cfg.packs), ("domains", &cfg.domains)] {
         let Some(entries) = manifest.get(section).and_then(JsonValue::as_array) else {
             continue;
@@ -1118,6 +1095,7 @@ pub(crate) fn collect_managed_files(
                 continue;
             };
             let pack = parse_json(&pack_raw)?;
+            append_pack_index_entries(&pack, &mut index_extra);
             if let Some(files) = pack.get("files").and_then(JsonValue::as_array) {
                 for file in files {
                     let source = file.get("source").and_then(JsonValue::as_str).unwrap_or("");
@@ -1132,6 +1110,25 @@ pub(crate) fn collect_managed_files(
                 }
             }
         }
+    }
+    if !index_extra.is_empty()
+        && let Some((src, idx_body)) = managed.get_mut(".agents/INDEX.md")
+    {
+        let _ = src;
+        let mut updated = normalize_lf(idx_body);
+        for entry_line in index_extra.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if !updated
+                .lines()
+                .any(|existing| existing.trim() == entry_line)
+            {
+                if !updated.ends_with('\n') {
+                    updated.push('\n');
+                }
+                updated.push_str(entry_line);
+                updated.push('\n');
+            }
+        }
+        *idx_body = updated;
     }
     Ok(managed)
 }
