@@ -1,0 +1,33 @@
+{
+  "id": "functional-typed",
+  "name": "Typed Functional Languages",
+  "description": "Total functions, exhaustive matching, tail recursion, and strict accumulator evaluation for OCaml, Haskell, Gleam, F#, and Scala.",
+  "detectFiles": [
+    "dune-project",
+    "*.cabal",
+    "gleam.toml",
+    "*.fsproj"
+  ],
+  "globs": [
+    "**/*.ml",
+    "**/*.mli",
+    "**/*.hs",
+    "**/*.gleam",
+    "**/*.fs",
+    "**/*.scala"
+  ],
+  "files": [
+    {
+      "source": "templates/stacks/functional-typed/rules/functional-typed.md",
+      "target": ".agents/rules/functional-typed.md"
+    },
+    {
+      "source": "templates/stacks/functional-typed/skills/functional-typed-assurance/SKILL.md",
+      "target": ".agents/skills/functional-typed-assurance/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`functional-typed.md`](./rules/functional-typed.md) — Total functions, exhaustive matches, tail recursion, and strict folds.",
+    "- Stack Skill: [`functional-typed-assurance`](./skills/functional-typed-assurance/SKILL.md) — Audit totality, exhaustiveness, tail calls, and space leaks."
+  ]
+}

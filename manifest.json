@@ -487,6 +487,17 @@
         "default.nix",
         "MODULE.bazel"
       ]
+    },
+    {
+      "id": "functional-typed",
+      "name": "Typed Functional Languages",
+      "manifest": "templates/stacks/functional-typed/pack.json",
+      "detectFiles": [
+        "dune-project",
+        "*.cabal",
+        "gleam.toml",
+        "*.fsproj"
+      ]
     }
   ],
   "packsDirectory": "templates/stacks",
