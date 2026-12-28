@@ -31,6 +31,10 @@ pub(crate) fn dispatch(args: &[String]) -> i32 {
         }
         "--version" | "-V" | "version" => cmd_version(rest),
         "init" => cmd_init(rest),
+        "inspect" => cmd_inspect(rest),
+        "apply" => cmd_apply(rest),
+        "upgrade" => cmd_upgrade(rest),
+        "budget" => cmd_budget(rest),
         "setup-global" => cmd_setup_global(rest),
         "sync" => cmd_sync(rest),
         "hook" => cmd_hook(rest),
@@ -64,6 +68,10 @@ USAGE:
 COMMANDS:
   version         Show binary version and OS sandbox backend (--json)
   init            Bootstrap .agents/interlinked.toml and AGENTS.md (--target, --packs, --domains, --level, --sandbox, --compile-gates, --force, --json)
+  inspect         Detect stacks, domains, and preset for a repository (--target, --json)
+  apply           Install or refresh the hub + catalog from detected or explicit packs (--target, --packs, --domains, --preset, --force, --json)
+  upgrade         Refresh unmodified catalog files from the lockfile (--target, --dry-run, --json)
+  budget          Measure always-loaded context token rent (--target, --json)
   setup-global    Register global hooks & MCP once across supported runtimes (--home, --dry-run, --json)
   sync            Sync local kit templates into INTERLINKED_HOME registry (--from, --json)
   hook            Run lifecycle hook (--runtime <rt> --event <ev> [--target <dir>])
@@ -208,11 +216,12 @@ fn cmd_init(args: &[String]) -> i32 {
                 println!("{}", report.to_json().to_pretty_string().trim_end());
             } else {
                 println!(
-                    "Initialized interlinked v{} in {} (level=L{}, packs=[{}], AGENTS.md={})",
+                    "Initialized interlinked v{} in {} (level=L{}, packs=[{}], domains=[{}], AGENTS.md={})",
                     report.config.version,
                     root.display(),
                     report.config.level.as_u8(),
                     report.config.packs.join(", "),
+                    report.config.domains.join(", "),
                     report.agents_status
                 );
                 for g in &report.gates {
@@ -222,6 +231,132 @@ fn cmd_init(args: &[String]) -> i32 {
             0
         }
         Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn parse_target_json_flag(
+    args: &[String],
+    cmd: &str,
+) -> Result<(std::path::PathBuf, bool), String> {
+    let mut target: Option<String> = None;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => target = Some(next_flag_val(args, &mut i, "--target")?.to_string()),
+            "--json" => as_json = true,
+            other => return Err(format!("unknown option '{other}' for {cmd}")),
+        }
+        i += 1;
+    }
+    Ok((resolve_target(target.as_deref()), as_json))
+}
+
+fn cmd_inspect(args: &[String]) -> i32 {
+    let (root, _) = match parse_target_json_flag(args, "inspect") {
+        Ok(v) => v,
+        Err(e) => return fail_usage(&e),
+    };
+    match crate::catalog::run_inspect(&root) {
+        Ok(report) => {
+            println!("{}", report.to_pretty_string().trim_end());
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn cmd_apply(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut packs: Option<Vec<String>> = None;
+    let mut domains: Vec<String> = Vec::new();
+    let mut preset: Option<String> = None;
+    let mut force = false;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--packs" => match next_flag_val(args, &mut i, "--packs") {
+                Ok(v) => packs = Some(parse_csv(v)),
+                Err(e) => return fail_usage(&e),
+            },
+            "--domains" => match next_flag_val(args, &mut i, "--domains") {
+                Ok(v) => domains = parse_csv(v),
+                Err(e) => return fail_usage(&e),
+            },
+            "--preset" => match next_flag_val(args, &mut i, "--preset") {
+                Ok(v) => preset = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--force" => force = true,
+            "--json" => as_json = true,
+            other => return fail_usage(&format!("unknown option '{other}' for apply")),
+        }
+        i += 1;
+    }
+    let root = resolve_target(target.as_deref());
+    match crate::catalog::run_apply(
+        &root,
+        &crate::catalog::ApplyOptions {
+            packs,
+            domains,
+            preset,
+            force,
+        },
+    ) {
+        Ok(report) => {
+            if as_json {
+                println!("{}", report.to_pretty_string().trim_end());
+            } else {
+                println!("Applied catalog in {}", root.display());
+            }
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn cmd_upgrade(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut dry_run = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--dry-run" => dry_run = true,
+            "--json" => {}
+            other => return fail_usage(&format!("unknown option '{other}' for upgrade")),
+        }
+        i += 1;
+    }
+    let root = resolve_target(target.as_deref());
+    match crate::catalog::run_upgrade(&root, dry_run) {
+        Ok(report) => {
+            println!("{}", report.to_pretty_string().trim_end());
+            0
+        }
+        Err(err) => fail_err(&err.to_string()),
+    }
+}
+
+fn cmd_budget(args: &[String]) -> i32 {
+    let (root, _) = match parse_target_json_flag(args, "budget") {
+        Ok(v) => v,
+        Err(e) => return fail_usage(&e),
+    };
+    let report = crate::catalog::run_budget(&root, 6000, 160);
+    println!("{}", report.to_pretty_string().trim_end());
+    if report.get("ok").and_then(JsonValue::as_bool) == Some(true) {
+        0
+    } else {
+        1
     }
 }
 
@@ -1229,6 +1364,33 @@ fn build_cli_schema(filter: Option<&str>) -> Option<JsonValue> {
                 "--force",
                 "--json",
             ],
+        ),
+        (
+            "inspect",
+            "Detect stacks, domains, and preset for a repository.",
+            &["--target", "--json"],
+        ),
+        (
+            "apply",
+            "Install or refresh the hub and catalog.",
+            &[
+                "--target",
+                "--packs",
+                "--domains",
+                "--preset",
+                "--force",
+                "--json",
+            ],
+        ),
+        (
+            "upgrade",
+            "Refresh unmodified catalog files from the lockfile.",
+            &["--target", "--dry-run", "--json"],
+        ),
+        (
+            "budget",
+            "Measure always-loaded context token rent.",
+            &["--target", "--json"],
         ),
         (
             "setup-global",

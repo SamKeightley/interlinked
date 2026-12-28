@@ -172,6 +172,7 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
     };
 
     install_catalog(repo_root, &cfg, opts.force)?;
+    crate::catalog::write_lockfile(repo_root, &cfg.packs, &cfg.domains, None)?;
 
     let gates = if opts.compile_gates {
         compile_gates(repo_root, &cfg, false, opts.force)?

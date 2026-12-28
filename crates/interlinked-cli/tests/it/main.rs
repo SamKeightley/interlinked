@@ -1016,3 +1016,74 @@ fn exec_scrubs_secret_env_vars_in_child_process() {
         out.stdout
     );
 }
+
+#[test]
+fn inspect_apply_budget_upgrade_detect_game_and_refresh_catalog() {
+    let dir = TempDir::new("day2-catalog");
+    let root = dir.path().to_str().unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"arena\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("project.godot"), "config_version=5\n").unwrap();
+    fs::create_dir_all(dir.path().join("shaders")).unwrap();
+    fs::write(
+        dir.path().join("shaders/lit.wgsl"),
+        "@fragment fn main() {}\n",
+    )
+    .unwrap();
+
+    let inspect = run_cli(&["inspect", "--target", root, "--json"]);
+    assert_eq!(inspect.code, 0, "stderr: {}", inspect.stderr);
+    let payload = parse_stdout_json(&inspect);
+    let packs = payload.get("packs").and_then(JsonValue::as_array).unwrap();
+    let domains = payload
+        .get("domains")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert!(packs.iter().any(|p| p.as_str() == Some("rust")));
+    assert!(packs.iter().any(|p| p.as_str() == Some("gpu-shaders")));
+    assert!(
+        domains
+            .iter()
+            .any(|d| d.as_str() == Some("game-engineering"))
+    );
+    assert!(
+        domains
+            .iter()
+            .any(|d| d.as_str() == Some("graphics-rendering"))
+    );
+
+    let apply = run_cli(&["apply", "--target", root, "--json"]);
+    assert_eq!(apply.code, 0, "stderr: {}", apply.stderr);
+    assert!(dir.path().join(".agents/interlinked.lock.json").is_file());
+    assert!(
+        dir.path()
+            .join(".agents/skills/game-loop/SKILL.md")
+            .is_file()
+    );
+    assert!(
+        dir.path()
+            .join(".agents/skills/frame-audit/SKILL.md")
+            .is_file()
+    );
+
+    let budget = run_cli(&["budget", "--target", root, "--json"]);
+    assert_eq!(
+        budget.code, 0,
+        "stdout: {}\nstderr: {}",
+        budget.stdout, budget.stderr
+    );
+    let budget_json = parse_stdout_json(&budget);
+    assert_eq!(
+        budget_json
+            .get("thresholds")
+            .and_then(|t| t.get("maxSkillDescChars"))
+            .and_then(JsonValue::as_i64),
+        Some(160)
+    );
+
+    let upgrade = run_cli(&["upgrade", "--target", root, "--dry-run", "--json"]);
+    assert_eq!(upgrade.code, 0, "stderr: {}", upgrade.stderr);
+}

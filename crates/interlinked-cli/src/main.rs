@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! `interlinked` v20 single-binary Rust CLI.
 
+mod catalog;
 mod commands;
 mod detect;
 mod hooks;
