@@ -44,6 +44,7 @@ fn normalize_lf(input: &str) -> String {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=src");
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let repo_root = manifest_dir
         .parent()

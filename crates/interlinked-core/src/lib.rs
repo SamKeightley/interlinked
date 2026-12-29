@@ -21,6 +21,7 @@ pub mod registry;
 pub mod secrets;
 pub mod sha256;
 pub mod source_scan;
+pub mod telemetry_safe;
 pub mod util;
 
 use std::fmt;

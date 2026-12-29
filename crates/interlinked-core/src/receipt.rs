@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::CoreError;
 use crate::json::{JsonValue, parse_json};
+use crate::telemetry_safe::TelemetrySafeStr;
 use crate::util::{atomic_write_lf, ensure_git_exclude, utc_now_iso};
 
 pub const RECEIPT_REL_PATH: &str = ".agents/.receipt.json";
@@ -80,7 +81,31 @@ impl Receipt {
         increment_capped_map(&mut self.rule_hits, rule);
     }
 
+    /// Type-branded event recorder guaranteeing compile-time PII & secret scrubbing (`Track B.12`).
+    pub fn record_event_safe(
+        &mut self,
+        runtime: &str,
+        event: &str,
+        decision: &str,
+        detail: &TelemetrySafeStr,
+        jit_cards: &[String],
+    ) {
+        self.record_event_inner(runtime, event, decision, detail.as_str(), jit_cards);
+    }
+
     pub fn record_event(
+        &mut self,
+        runtime: &str,
+        event: &str,
+        decision: &str,
+        detail: &str,
+        jit_cards: &[String],
+    ) {
+        let safe = TelemetrySafeStr::scrub_and_hash(detail);
+        self.record_event_inner(runtime, event, decision, safe.as_str(), jit_cards);
+    }
+
+    fn record_event_inner(
         &mut self,
         runtime: &str,
         event: &str,
