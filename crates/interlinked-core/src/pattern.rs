@@ -11,6 +11,22 @@ const MAX_NFA_STATES: usize = 16_384;
 // 1. GlobMatcher
 // ============================================================================
 
+/// `true` on host OSes whose default filesystem is case-insensitive (Windows NTFS, macOS APFS/HFS+).
+pub const HOST_FS_CASE_INSENSITIVE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// Pure-std case-folding (ASCII fast-path + Unicode `char::to_lowercase`) preserving glob metacharacters.
+#[must_use]
+pub fn fold_fs_case(input: &str, case_insensitive: bool) -> String {
+    if !case_insensitive {
+        return input.to_string();
+    }
+    if input.is_ascii() {
+        input.to_ascii_lowercase()
+    } else {
+        input.chars().flat_map(char::to_lowercase).collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 enum SegToken {
     Star,
@@ -46,17 +62,27 @@ struct GlobBranch {
 pub struct GlobMatcher {
     branches: Vec<GlobBranch>,
     has_general: bool,
+    case_insensitive: bool,
 }
 
 impl GlobMatcher {
     pub fn compile(pattern: &str) -> Result<Self, CoreError> {
+        Self::compile_for_fs(pattern, false)
+    }
+
+    pub fn compile_host_fs(pattern: &str) -> Result<Self, CoreError> {
+        Self::compile_for_fs(pattern, HOST_FS_CASE_INSENSITIVE)
+    }
+
+    pub fn compile_for_fs(pattern: &str, case_insensitive: bool) -> Result<Self, CoreError> {
         let trimmed = pattern.trim();
         if trimmed.is_empty() {
             return Err(CoreError::MalformedConfig(
                 "glob pattern must not be empty".to_string(),
             ));
         }
-        let normalized = trimmed.replace('\\', "/");
+        let slash_norm = trimmed.replace('\\', "/");
+        let normalized = fold_fs_case(&slash_norm, case_insensitive);
         let expanded = expand_top_level_braces(&normalized)?;
         let mut branches = Vec::with_capacity(expanded.len());
         let mut has_general = false;
@@ -70,6 +96,7 @@ impl GlobMatcher {
         Ok(Self {
             branches,
             has_general,
+            case_insensitive,
         })
     }
 
@@ -81,10 +108,20 @@ impl GlobMatcher {
             } else {
                 std::borrow::Cow::Borrowed(posix_rel_path)
             };
-        let clean = strip_leading_dot_slashes(&cow).trim_matches('/');
-        if clean.is_empty() {
+        let raw_clean = strip_leading_dot_slashes(&cow).trim_matches('/');
+        if raw_clean.is_empty() {
             return false;
         }
+        let folded_cow: std::borrow::Cow<'_, str> = if self.case_insensitive
+            && !raw_clean
+                .bytes()
+                .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+        {
+            std::borrow::Cow::Owned(fold_fs_case(raw_clean, true))
+        } else {
+            std::borrow::Cow::Borrowed(raw_clean)
+        };
+        let clean = folded_cow.as_ref();
         if !self.has_general {
             return self.branches.iter().any(|b| b.matches_fast_only(clean));
         }
@@ -1413,6 +1450,43 @@ mod tests {
         for bad in ["", "src/**/*.{ts,js", "src/**/*.ts}", "src/**/*{}"] {
             assert!(GlobMatcher::compile(bad).is_err(), "expected err for {bad}");
         }
+    }
+
+    #[test]
+    fn glob_matcher_compile_for_fs_enforces_case_folding_and_posix_modes() {
+        // PrefixDoubleStarSuffix fast-path
+        let ci_prefix = GlobMatcher::compile_for_fs("Src/Auth/**/*.RS", true).unwrap();
+        let cs_prefix = GlobMatcher::compile_for_fs("Src/Auth/**/*.RS", false).unwrap();
+        assert!(ci_prefix.is_match("src/auth/login.rs"));
+        assert!(ci_prefix.is_match(r"SRC\AUTH\Sub\Login.rs"));
+        assert!(!cs_prefix.is_match("src/auth/login.rs"));
+        assert!(cs_prefix.is_match("Src/Auth/sub/login.RS"));
+
+        // ContainsSegment fast-path
+        let ci_seg = GlobMatcher::compile_for_fs("**/Tests/**", true).unwrap();
+        let cs_seg = GlobMatcher::compile_for_fs("**/Tests/**", false).unwrap();
+        assert!(ci_seg.is_match("crates/core/tests/unit.rs"));
+        assert!(ci_seg.is_match("CRATES/CORE/TESTS/UNIT.RS"));
+        assert!(!cs_seg.is_match("crates/core/tests/unit.rs"));
+        assert!(cs_seg.is_match("crates/core/Tests/unit.rs"));
+
+        // General DP + brace alternation + single-char wildcard + Unicode folding
+        let pat = "Secrets/{Prod,Stage}/Key-?.{PEM,KEY}";
+        let ci_gen = GlobMatcher::compile_for_fs(pat, true).unwrap();
+        let cs_gen = GlobMatcher::compile(pat).unwrap();
+        assert!(ci_gen.is_match("secrets/prod/key-a.pem"));
+        assert!(ci_gen.is_match("SECRETS/STAGE/KEY-1.key"));
+        assert!(!cs_gen.is_match("secrets/prod/key-a.pem"));
+        assert!(cs_gen.is_match("Secrets/Prod/Key-1.PEM"));
+
+        let ci_uni = GlobMatcher::compile_for_fs("Übung/**/*.RS", true).unwrap();
+        assert!(ci_uni.is_match("übung/mod_a/datei.rs"));
+        assert_eq!(fold_fs_case("Übung/Datei.RS", false), "Übung/Datei.RS");
+        assert_eq!(fold_fs_case("Übung/Datei.RS", true), "übung/datei.rs");
+
+        let host_m = GlobMatcher::compile_host_fs("src/auth/**").unwrap();
+        let host_hit = host_m.is_match("SRC/Auth/login.rs");
+        assert_eq!(host_hit, HOST_FS_CASE_INSENSITIVE);
     }
 
     #[test]

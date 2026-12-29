@@ -21,13 +21,31 @@
     "formatCheck": "dotnet format --verify-no-changes",
     "securityGate": "dotnet list package --vulnerable --include-transitive"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "csharp-no-async-void",
+        "glob": "src/**/*.cs",
+        "excludeGlobs": [
+          "**/*Tests.cs",
+          "**/Tests/**"
+        ],
+        "pattern": "\\basync\\s+void\\b"
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/csharp-dotnet/rules/csharp-dotnet.md",
       "target": ".agents/rules/csharp-dotnet.md"
+    },
+    {
+      "source": "templates/stacks/csharp-dotnet/skills/dotnet-async-and-platform-audit/SKILL.md",
+      "target": ".agents/skills/dotnet-async-and-platform-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`csharp-dotnet.md`](./rules/csharp-dotnet.md) — C#/.NET deterministic gates (/warnaserror, dotnet format, Roslyn, vulnerable packages), nullability/async/Span kill-list, and NetArchTest/Stryker.NET standards."
+    "- Stack Rule: [`csharp-dotnet.md`](./rules/csharp-dotnet.md) — C#/.NET deterministic gates (/warnaserror, dotnet format, Roslyn, vulnerable packages), nullability/async/Span kill-list, and NetArchTest/Stryker.NET standards.",
+    "- Stack Skill: [`dotnet-async-and-platform-audit`](./skills/dotnet-async-and-platform-audit/SKILL.md) — Audit .NET async/CancellationToken flow, Span/ArrayPool symmetry, DI lifetimes, and ASP.NET Core or WinUI 3 seams."
   ]
 }

@@ -19,6 +19,17 @@
     "fuzz": "go test -fuzz=<FuzzName> -fuzztime=30s ./<pkg>"
   },
   "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "go-no-default-http-client",
+        "glob": "{cmd,internal,pkg}/**/*.go",
+        "excludeGlobs": [
+          "**/*_test.go",
+          "**/vendor/**"
+        ],
+        "pattern": "\\bhttp\\.DefaultClient\\b"
+      }
+    ],
     "maxFileLines": [
       {
         "name": "go-file-line-cap",
@@ -36,9 +47,14 @@
     {
       "source": "templates/stacks/go/rules/go.md",
       "target": ".agents/rules/go.md"
+    },
+    {
+      "source": "templates/stacks/go/skills/go-race-and-leak-audit/SKILL.md",
+      "target": ".agents/skills/go-race-and-leak-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`go.md`](./rules/go.md) — Go vet/staticcheck/race/govulncheck gates, concurrency & timeout kill-list, fitness functions, and native fuzzing standards."
+    "- Stack Rule: [`go.md`](./rules/go.md) — Go vet/staticcheck/race/govulncheck gates, concurrency & timeout kill-list, fitness functions, and native fuzzing standards.",
+    "- Stack Skill: [`go-race-and-leak-audit`](./skills/go-race-and-leak-audit/SKILL.md) — Audit Go context cancellation, goroutine/channel lifecycles, -race memory safety, and bounded HTTP clients."
   ]
 }

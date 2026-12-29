@@ -10,7 +10,8 @@ description: High-assurance Dart and Flutter standards covering dart/flutter ana
 - **Tests:** Run targeted unit/widget tests (`flutter test <test_file.dart>` / `dart test <test_file.dart>`) during iteration, then the full `flutter test` (or `dart test`) suite.
 
 ## Dart & Flutter Kill-List
-- **Sound null safety (no `!` bangs):** Forbid the `!` null-assertion operator and unguarded `as` downcasts in production paths; use pattern matching, null-aware operators (`?.`, `??`), and local promotion instead.
+- **Sound null safety (no `!` bangs):** Forbid the `!` null-assertion operator and unguarded `as` downcasts in production paths; use pattern matching, null-aware operators (`?.`, `??`), and local promotion under `strict-casts: true`, `strict-inference: true`, and `strict-raw-types: true`.
+- **Exit-free `lib/` seam:** Never call `dart:io` `exit(...)` inside `lib/**` (doing so terminates in-process `dart test` / `flutter test` runners mid-suite); return integer exit codes or typed results from `lib/` and restrict `exit(code)` strictly to thin `bin/*.dart` CLI wrappers.
 - **Pure `Widget.build()` & state isolation:** Never trigger side effects (network calls, database writes, controller creation, or heavy computation) inside `Widget.build()`; isolate business logic and state in dedicated controllers/notifiers/repositories.
 - **Strict resource disposal:** Every `StreamSubscription`, `AnimationController`, `TextEditingController`, `ScrollController`, `FocusNode`, and `Timer` created in a `State` or controller MUST be canceled/disposed in `dispose()`; guard post-`await` `BuildContext` usage with `context.mounted`.
 - **UI isolate frame budget (16ms / 8ms):** Never run heavy JSON parsing, crypto, image decoding, or large synchronous loops on the root UI isolate; offload compute work via `Isolate.run` (or Flutter's `compute`).

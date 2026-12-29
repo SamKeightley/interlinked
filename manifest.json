@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "21.2.0",
+  "version": "21.3.0",
   "name": "interlinked",
-  "tagline": "Within cells interlinked \u2014 a universal engineering baseline for coding agents.",
-  "description": "v21.2.0 100% pure-Rust zero-dependency 7-crate single binary (interlinked) on PATH plus a hub-and-catalog repository layout (AGENTS.md + .agents/ rules and skills). Native hooks across 8 agent CLIs, 13 JIT micro-cards, compile-gates, OS sandbox HAL, IPOG covering-array generator, stdio + Streamable HTTP MCP server (interlinked mcp --http) for Google Gemini Custom MCP Connectors and cloud agents (14 tools + interlinked://* resources + workflow prompts), and L0-L4 autonomy telemetry. 33 core items, 10 thin shims, 17 stacks, 31 domains, 18 presets, pack.schema.json, and a pure-Rust 3-arm interlinked eval harness.",
+  "tagline": "Within cells interlinked — a universal engineering baseline for coding agents.",
+  "description": "v21.3.0 100% pure-Rust zero-dependency 7-crate single binary (interlinked) on PATH plus a hub-and-catalog repository layout (AGENTS.md + .agents/ rules and skills). Native hooks across 8 agent CLIs, 13 JIT micro-cards, compile-gates, OS sandbox HAL, IPOG covering-array generator, stdio + Streamable HTTP MCP server (interlinked mcp --http) for Google Gemini Custom MCP Connectors and cloud agents (14 tools + interlinked://* resources + workflow prompts), and L0-L4 autonomy telemetry. 34 core items, 10 thin shims, 18 stacks, 37 domains, 23 presets, pack.schema.json, and a pure-Rust 3-arm interlinked eval harness.",
   "placeholderSyntax": "{{UPPER_SNAKE_CASE}}",
   "upstreamRepo": "https://github.com/SamKeightley/interlinked",
   "upstreamManifestUrl": "https://raw.githubusercontent.com/SamKeightley/interlinked/main/manifest.json",
@@ -24,7 +24,7 @@
       "source": "templates/core/.agents/INDEX.md",
       "target": ".agents/INDEX.md",
       "required": true,
-      "purpose": "Expandable on-demand catalog of all installed core rules, skills, language packs, and domain packs\u2014preventing root AGENTS.md bloat."
+      "purpose": "Expandable on-demand catalog of all installed core rules, skills, language packs, and domain packs—preventing root AGENTS.md bloat."
     },
     {
       "id": "agents-fitness",
@@ -151,6 +151,13 @@
       "target": ".agents/skills/git-pr-workflow/SKILL.md",
       "required": true,
       "purpose": "Split multi-concern diffs into atomic Conventional Commits, enforce 200-400 LOC PR sizing/stacking, and open reviewer-first Draft PRs via gh CLI."
+    },
+    {
+      "id": "skill-pr-feedback-and-ci-resolve",
+      "source": "templates/core/.agents/skills/pr-feedback-and-ci-resolve/SKILL.md",
+      "target": ".agents/skills/pr-feedback-and-ci-resolve/SKILL.md",
+      "required": true,
+      "purpose": "Quarantine untrusted CI/PR text, reproduce failing checks locally, triage review threads, push atomic follow-up commits, and update PR bodies losslessly."
     },
     {
       "id": "skill-sync-docs",
@@ -368,14 +375,15 @@
     },
     {
       "id": "gpu-shaders",
-      "name": "GPU Shaders (WGSL / Slang / HLSL / CUDA / GLSL)",
+      "name": "GPU Shaders (WGSL / Slang / HLSL / CUDA / GLSL / Metal)",
       "manifest": "templates/stacks/gpu-shaders/pack.json",
       "detectFiles": [
         "*.wgsl",
         "*.slang",
         "*.hlsl",
         "*.cu",
-        "*.glsl"
+        "*.glsl",
+        "*.metal"
       ]
     },
     {
@@ -490,6 +498,17 @@
         "*.cabal",
         "gleam.toml",
         "*.fsproj"
+      ]
+    },
+    {
+      "id": "blood",
+      "name": "Blood",
+      "manifest": "templates/stacks/blood/pack.json",
+      "detectFiles": [
+        "package.blood",
+        "workspace.blood",
+        "blood-lint.json",
+        "*.blood"
       ]
     }
   ],
@@ -649,6 +668,36 @@
       "id": "control-and-robotics",
       "name": "Control Systems, Robotics & Simplex Runtime Assurance",
       "manifest": "templates/domains/control-and-robotics/pack.json"
+    },
+    {
+      "id": "kernel-and-driver-engineering",
+      "name": "OS Kernels, Drivers, eBPF & Hardware Memory Ordering",
+      "manifest": "templates/domains/kernel-and-driver-engineering/pack.json"
+    },
+    {
+      "id": "compiler-and-toolchain-internals",
+      "name": "Compiler Backends, IR Semantics, ABI Lowering & Binary Toolchains",
+      "manifest": "templates/domains/compiler-and-toolchain-internals/pack.json"
+    },
+    {
+      "id": "media-audio-video",
+      "name": "Audio/Video Engines, NLE Timelines & Procedural Media",
+      "manifest": "templates/domains/media-audio-video/pack.json"
+    },
+    {
+      "id": "document-typography-and-layout",
+      "name": "Typography, Rich-Text Layout, PDF/Fonts & Office Documents",
+      "manifest": "templates/domains/document-typography-and-layout/pack.json"
+    },
+    {
+      "id": "cad-geometry-and-procedural",
+      "name": "Parametric CAD, B-Rep/NURBS, Vector Booleans & Procedural Assets",
+      "manifest": "templates/domains/cad-geometry-and-procedural/pack.json"
+    },
+    {
+      "id": "virtualization-and-sandboxing",
+      "name": "Hypervisors, VirtIO, MicroVMs & OS Sandboxing",
+      "manifest": "templates/domains/virtualization-and-sandboxing/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",
@@ -687,10 +736,22 @@
       ]
     },
     "compiler-toolchain": {
-      "description": "Programming languages, compilers, DSLs, static analyzers, formatters, and formal/SMT provers.",
+      "description": "Programming languages, compilers, IR/ABI backends, DSLs, static analyzers, formatters, and formal/SMT provers.",
       "domains": [
         "parsers-compilers-and-provers",
+        "compiler-and-toolchain-internals",
         "formal-methods",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "kernel-and-drivers": {
+      "description": "OS kernels, kernel modules, device drivers, eBPF verifiers, hypervisors, VirtIO/VMM sandboxes, DMA/MMIO engines, and sacred uapi boundaries.",
+      "domains": [
+        "kernel-and-driver-engineering",
+        "virtualization-and-sandboxing",
+        "systems-and-hardware",
+        "concurrency-and-resilience",
         "testing-architecture",
         "architecture-health"
       ]
@@ -840,6 +901,50 @@
         "systems-and-hardware",
         "units-and-spatial",
         "numerical-and-dsp",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "media-pipeline": {
+      "description": "DAWs, realtime audio/MIDI graphs, NLE video editors, codec pipelines, procedural motion graphics, and EBU R128 mastering.",
+      "domains": [
+        "media-audio-video",
+        "graphics-rendering",
+        "numerical-and-dsp",
+        "i18n-time-and-text",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "document-and-publishing": {
+      "description": "Rich-text editors, Unicode/OpenType shaping engines, PDF/font toolchains, presentations, and spreadsheet calc-DAGs.",
+      "domains": [
+        "document-typography-and-layout",
+        "i18n-time-and-text",
+        "parsers-compilers-and-provers",
+        "ui-engineering",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "cad-and-vector-studio": {
+      "description": "Parametric B-Rep/NURBS CAD kernels, 2D Bezier vector engines, STEP/glTF/USD pipelines, and procedural PBR materials.",
+      "domains": [
+        "cad-geometry-and-procedural",
+        "graphics-rendering",
+        "units-and-spatial",
+        "numerical-and-dsp",
+        "testing-architecture",
+        "architecture-health"
+      ]
+    },
+    "virtualization-and-sandbox": {
+      "description": "Type-1/Type-2 hypervisors, MicroVMs, VirtIO device backends, Stage-2/EPT memory isolation, and container/OS sandboxes.",
+      "domains": [
+        "virtualization-and-sandboxing",
+        "kernel-and-driver-engineering",
+        "systems-and-hardware",
+        "concurrency-and-resilience",
         "testing-architecture",
         "architecture-health"
       ]

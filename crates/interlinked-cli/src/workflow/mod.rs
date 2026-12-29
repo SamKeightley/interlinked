@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use interlinked_core::json::JsonValue;
+use interlinked_core::pattern::{HOST_FS_CASE_INSENSITIVE, fold_fs_case};
 
 pub(crate) use fragment::{FragmentAction, run_fragment_cmd};
 pub(crate) use guard::{GuardOptions, run_guard_cmd};
@@ -111,16 +112,69 @@ pub(crate) fn collect_git_changed_files(target: &Path, base: Option<&str>) -> Ve
     paths.into_iter().collect()
 }
 
+pub(crate) fn normalize_rel_lease_key(raw: &str, case_insensitive: bool) -> String {
+    let slash_norm = raw.trim().replace('\\', "/");
+    let collapsed = if slash_norm.contains("//") {
+        slash_norm
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("/")
+    } else {
+        slash_norm
+    };
+    let stripped = collapsed.trim_start_matches("./").trim_matches('/');
+    fold_fs_case(stripped, case_insensitive)
+}
+
 pub(crate) fn is_agents_governance_path(rel_posix: &str) -> bool {
-    rel_posix == "AGENTS.md"
-        || rel_posix.ends_with("/AGENTS.md")
-        || rel_posix.starts_with(".agents/")
+    is_agents_governance_path_with_fs(rel_posix, HOST_FS_CASE_INSENSITIVE)
+}
+
+pub(crate) fn is_agents_governance_path_with_fs(rel_posix: &str, case_insensitive: bool) -> bool {
+    let key = normalize_rel_lease_key(rel_posix, case_insensitive);
+    let (target_agents, suffix_agents) = if case_insensitive {
+        ("agents.md", "/agents.md")
+    } else {
+        ("AGENTS.md", "/AGENTS.md")
+    };
+    key == target_agents
+        || key.ends_with(suffix_agents)
+        || key.starts_with(".agents/")
+        || key == ".agents"
 }
 
 pub(crate) fn is_governance_companion_path(rel_posix: &str) -> bool {
-    is_agents_governance_path(rel_posix)
-        || matches!(
-            rel_posix,
+    is_governance_companion_path_with_fs(rel_posix, HOST_FS_CASE_INSENSITIVE)
+}
+
+pub(crate) fn is_governance_companion_path_with_fs(
+    rel_posix: &str,
+    case_insensitive: bool,
+) -> bool {
+    if is_agents_governance_path_with_fs(rel_posix, case_insensitive) {
+        return true;
+    }
+    let key = normalize_rel_lease_key(rel_posix, case_insensitive);
+    let matches_doc = if case_insensitive {
+        matches!(
+            key.as_str(),
+            "claude.md"
+                | "gemini.md"
+                | "conventions.md"
+                | ".clinerules"
+                | ".windsurfrules"
+                | ".roorules"
+                | ".continuerules"
+                | ".junie/guidelines.md"
+                | ".github/copilot-instructions.md"
+                | ".gitignore"
+                | ".cursorignore"
+                | ".mcp.json"
+        )
+    } else {
+        matches!(
+            key.as_str(),
             "CLAUDE.md"
                 | "GEMINI.md"
                 | "CONVENTIONS.md"
@@ -134,12 +188,59 @@ pub(crate) fn is_governance_companion_path(rel_posix: &str) -> bool {
                 | ".cursorignore"
                 | ".mcp.json"
         )
-        || rel_posix.starts_with("docs/")
-        || rel_posix.starts_with(".claude/")
-        || rel_posix.starts_with(".cursor/")
-        || rel_posix.starts_with(".gemini/")
-        || rel_posix.starts_with(".codex/")
-        || rel_posix.starts_with(".windsurf/")
+    };
+    matches_doc
+        || matches!(
+            key.as_str(),
+            "docs" | ".claude" | ".cursor" | ".gemini" | ".codex" | ".windsurf"
+        )
+        || key.starts_with("docs/")
+        || key.starts_with(".claude/")
+        || key.starts_with(".cursor/")
+        || key.starts_with(".gemini/")
+        || key.starts_with(".codex/")
+        || key.starts_with(".windsurf/")
+}
+
+pub(crate) fn is_orchestration_coordination_path_with_fs(
+    rel_posix: &str,
+    case_insensitive: bool,
+) -> bool {
+    let key = normalize_rel_lease_key(rel_posix, case_insensitive);
+    matches!(
+        key.as_str(),
+        ".agents/tasks.json"
+            | ".agents/.tasks.lock"
+            | ".agents/.receipt.json"
+            | ".agents/.receipt.lock"
+            | ".agents/handoff.md"
+            | "docs/fragments"
+    ) || key.starts_with("docs/fragments/")
+}
+
+/// Strips `base` from `path` component-by-component, folding case when `case_insensitive`.
+pub(crate) fn strip_path_prefix_fs(
+    path: &Path,
+    base: &Path,
+    case_insensitive: bool,
+) -> Option<String> {
+    if !case_insensitive {
+        return path
+            .strip_prefix(base)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"));
+    }
+    let mut p_comps = path.components();
+    for b_comp in base.components() {
+        let p_comp = p_comps.next()?;
+        let b_str = fold_fs_case(&b_comp.as_os_str().to_string_lossy(), true);
+        let p_str = fold_fs_case(&p_comp.as_os_str().to_string_lossy(), true);
+        if b_str != p_str {
+            return None;
+        }
+    }
+    let rem: PathBuf = p_comps.collect();
+    Some(rem.to_string_lossy().replace('\\', "/"))
 }
 
 pub(crate) fn resolve_within_target(target: &Path, raw_rel: &str) -> Option<PathBuf> {
@@ -158,7 +259,9 @@ pub(crate) fn resolve_within_target(target: &Path, raw_rel: &str) -> Option<Path
             .canonicalize()
             .unwrap_or_else(|_| target.to_path_buf());
         let candidate = rel_path.canonicalize().ok()?;
-        candidate.starts_with(&base).then_some(candidate)
+        strip_path_prefix_fs(&candidate, &base, HOST_FS_CASE_INSENSITIVE)
+            .is_some()
+            .then_some(candidate)
     } else {
         interlinked_core::util::canonicalize_confined(target, rel_path).ok()
     }

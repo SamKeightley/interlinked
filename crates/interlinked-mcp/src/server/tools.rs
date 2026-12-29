@@ -135,7 +135,7 @@ pub(super) fn build_tools_list() -> JsonValue {
         ),
         tool_spec(
             "interlinked_catalog",
-            "Browse and filter the interlinked catalog (17 stack packs, 31 domain packs, 18 presets, core files, and agent shims) with counts, descriptions, and detection metadata.",
+            "Browse and filter the interlinked catalog (18 stack packs, 37 domain packs, 23 presets, core files, and agent shims) with counts, descriptions, and detection metadata.",
             object_schema(
                 &[
                     (

@@ -358,8 +358,8 @@ mod tests {
         assert_eq!(sc_clean.get("ok"), Some(&JsonValue::Bool(true)));
 
         let cat = call_structured(dir.path(), &reg, "interlinked_catalog", "{}");
-        assert_eq!(cat.get("stackCount"), Some(&JsonValue::Int(17)));
-        assert_eq!(cat.get("domainCount"), Some(&JsonValue::Int(31)));
+        assert_eq!(cat.get("stackCount"), Some(&JsonValue::Int(18)));
+        assert_eq!(cat.get("domainCount"), Some(&JsonValue::Int(37)));
     }
 
     #[test]
@@ -368,6 +368,10 @@ mod tests {
         let reg = test_registry();
 
         let aws_key = concat!("AKIA", "0123456789ABCDEF");
+        let gh_pat1 = concat!("ghp_", "1234567890abcdef12345");
+        let gh_pat2 = concat!("github_pat_", "11ABCDEF01234567890123");
+        let oai_key = concat!("sk-proj-", "1234567890abcdef");
+        let ant_key = concat!("sk-ant-", "api03-1234567890");
         let pem_header = concat!("-----BEGIN", " RSA PRIVATE KEY-----");
         let multi_diff = format!(
             "diff --git a/README.md b/README.md\n\
@@ -376,10 +380,10 @@ mod tests {
              @@ -1 +1,8 @@\n\
              +placeholder = {{{{PROJECT_NAME}}}}\n\
              +aws = {aws_key}\n\
-             +gh1 = ghp_1234567890abcdef12345\n\
-             +gh2 = github_pat_11ABCDEF01234567890123\n\
-             +oai = sk-proj-1234567890abcdef\n\
-             +ant = sk-ant-api03-1234567890\n\
+             +gh1 = {gh_pat1}\n\
+             +gh2 = {gh_pat2}\n\
+             +oai = {oai_key}\n\
+             +ant = {ant_key}\n\
              +pem = {pem_header}\n\
              diff --git a/scripts/run.py b/scripts/run.py\n\
              --- a/scripts/run.py\n\

@@ -25,9 +25,13 @@ Eliminate silent guesswork before writing a single line of code—without heavy 
    - **Non-Goals:** What is explicitly *out of scope* for this iteration?
    - **Failure & Edge Modes:** What should happen on invalid input, concurrency conflict, offline/timeout, or partial failure?
    - **Compatibility:** Does this alter any wire format, public API, CLI flag, or stored schema?
+   - **Fact-Lookup vs. Human-Decision Partition:** Resolve factual codebase, manifest, schema, and caller questions directly with repo tools—ask the user *only* genuine product, policy, or trade-off decisions in prerequisite-ordered rounds, pairing every question with a concrete `(Recommended)` default.
+   - **`Unspecified In-Scope` Burn-Down:** Track unresolved in-scope behaviors explicitly during discovery and burn `Unspecified In-Scope` down to `0` (via user decision, labeled `(Recommended)` `[ASSUMPTION]`, or explicit move to `Non-Goals`) before starting implementation.
 3. **Draft a Compact 1-Page Acceptance Spec (<= 35 lines):**
    - **Goal & Non-Goals** (3 bullets max)
    - **Walking-Skeleton Vertical Slice** (smallest runnable end-to-end slice crossing real layers/boundaries to prove wiring before expanding breadth)
+   - **Processize Before Productize** (when domain math, parsing, ranking, or transformation feasibility is unverified, prove the core transform first via a pure function, headless CLI harness, or throwaway spike before full UI/persistence wiring)
+   - **Path-Free Vertical Slices & Expand-Migrate-Contract Exception** (define slices by observable actor outcomes and boundary contracts rather than pre-locking internal file paths—except breaking schema/wire/storage migrations, which must decompose into **Expand** dual-compatible support, **Migrate** backfill/parity check, and **Contract** legacy retirement slices)
    - **Interfaces / Contracts Touched** (API, CLI, schema, or module boundary)
    - **Executable Acceptance Criteria** (3–6 concrete `Given / When / Then` examples covering happy, boundary, and error paths)
    - **Verification Plan** (tests, PBT/mutation/audit checks)

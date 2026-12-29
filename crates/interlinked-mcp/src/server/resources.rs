@@ -29,7 +29,7 @@ pub(super) fn build_resources_list(registry: &Registry) -> JsonValue {
         resource_descriptor(
             "interlinked://manifest",
             "interlinked manifest.json",
-            "Authoritative interlinked catalog manifest of core files, shims, 17 stack packs, 31 domain packs, and 18 presets.",
+            "Authoritative interlinked catalog manifest of core files, shims, 18 stack packs, 37 domain packs, and 23 presets.",
             "application/json",
         ),
         resource_descriptor(

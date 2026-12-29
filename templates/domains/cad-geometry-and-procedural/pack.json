@@ -1,0 +1,19 @@
+{
+  "id": "cad-geometry-and-procedural",
+  "name": "Parametric CAD, B-Rep/NURBS, Vector Booleans & Procedural Assets",
+  "description": "Parametric CAD kernels, B-Rep/NURBS solid modeling, 2D Bezier vector geometry, 3D scene interchange, and procedural PBR material standards: Euler-Poincare manifold operators, Topological Naming (TNP) provenance DAGs, QR/SVD constraint Jacobian rank diagnostics, exact STEP AP242 & glTF/OpenUSD validation, cusp-safe Bezier booleans/offsets, and toroidal Nyquist-clamped PBR material graphs with mip roughness conservation.",
+  "files": [
+    {
+      "source": "templates/domains/cad-geometry-and-procedural/rules/cad-geometry-and-procedural.md",
+      "target": ".agents/rules/cad-geometry-and-procedural.md"
+    },
+    {
+      "source": "templates/domains/cad-geometry-and-procedural/skills/geometry-and-cad-audit/SKILL.md",
+      "target": ".agents/skills/geometry-and-cad-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`cad-geometry-and-procedural.md`](./rules/cad-geometry-and-procedural.md) — Euler-Poincare B-Rep topology & TNP provenance, QR/SVD sketch Jacobian diagnostics, STEP AP242 & glTF/USD exchange, cusp-safe Bezier booleans, & toroidal PBR mip roughness.",
+    "- Skill: [`geometry-and-cad-audit`](./skills/geometry-and-cad-audit/SKILL.md) — Audit B-Rep manifold ops/TNP, sketch solver Jacobians, STEP/glTF/USD exports, 2D Bezier booleans/offsets, and procedural PBR material graphs."
+  ]
+}

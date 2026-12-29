@@ -18,6 +18,7 @@ Design out high-impact security, privacy, and abuse failures *before* implementa
 1. **Crown-Jewel Assets:** List what must be protected (credentials, signing keys, tenant data, PII, funds/quotas, privileged tool capabilities, service availability).
 2. **Actors:** Identify every caller class (unauthenticated, authenticated user, cross-tenant peer, admin, third-party webhook, autonomous agent/LLM).
 3. **Trust-Boundary Dataflow:** Trace each untrusted entry point through validation/auth gates to state mutations and sensitive sinks (`Entry -> AuthN/AuthZ -> Core State -> Sink`).
+4. **3-Plane x 3-Input-Class Separation & Attacker Non-Capabilities:** Partition surfaces across the **3 Execution Planes** (`runtime` vs. `CI/dev` vs. `test`) x **3 Input Classes** (`attacker` untrusted external input vs. `operator` config/admin control plane vs. `developer` source/build inputs) so test/dev-only paths are never conflated with live `runtime x attacker` exposure—and state explicit **Attacker Non-Capabilities** (what the adversary *cannot* observe, forge, or mutate under the threat model).
 
 ## 3. STRIDE, LINDDUN & Attack-Tree Enumeration
 
@@ -45,6 +46,7 @@ Every confirmed threat MUST map to a concrete control—never vague prose:
 1. **Proof-Carrying Design:** Prefer compile-time or boundary enforcement (typestates, unforgeable capability tokens, strict schemas, decidable parsers per `engineering.md`).
 2. **Verification Binding:** Map each mitigation to an automated negative test, property/fuzz invariant, or deterministic check in `.agents/fitness.json` / SAST config.
 3. **Assurance Ledger Entry:** Register each new attack surface, invariant, and any user-approved `Accepted Risk` in `docs/assurance-ledger.md` so post-build `convergent-audit` verifies coverage cleanly.
+4. **Code Anchors, Detection Signals & Manual Review Focus Paths:** Bind brownfield entry points, guards, and sinks to exact `file:symbol` code anchors, specify concrete **Detection / Telemetry Signals** (structured security event, invariant-violation counter, or rejection metric without leaking secrets/PII) for high-impact abuse paths, and finalize with 1–3 prioritized **Manual Review Focus Paths** highlighting the highest-risk `Entry -> Sink` or subtle invariant seams for human review.
 
 ## 6. Hard Exit Verdict
 

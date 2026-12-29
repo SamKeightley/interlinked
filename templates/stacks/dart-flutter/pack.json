@@ -18,13 +18,31 @@
     "formatCheck": "dart format --output=none --set-exit-if-changed .",
     "depGraph": "dart pub deps --style=compact"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "dart-no-exit-in-lib",
+        "glob": "lib/**/*.dart",
+        "excludeGlobs": [
+          "**/test/**",
+          "**/*_test.dart"
+        ],
+        "pattern": "\\bexit\\s*\\("
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/dart-flutter/rules/dart-flutter.md",
       "target": ".agents/rules/dart-flutter.md"
+    },
+    {
+      "source": "templates/stacks/dart-flutter/skills/flutter-frame-and-lifecycle-audit/SKILL.md",
+      "target": ".agents/skills/flutter-frame-and-lifecycle-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`dart-flutter.md`](./rules/dart-flutter.md) — Dart/Flutter analyze/format/test gates, null-safety and UI-isolate kill-list, resource disposal, virtualization, and golden/accessibility tests."
+    "- Stack Rule: [`dart-flutter.md`](./rules/dart-flutter.md) — Dart/Flutter analyze/format/test gates, null-safety and UI-isolate kill-list, resource disposal, virtualization, and golden/accessibility tests.",
+    "- Stack Skill: [`flutter-frame-and-lifecycle-audit`](./skills/flutter-frame-and-lifecycle-audit/SKILL.md) — Audit Dart strict typing, exit-free lib/ CLI seams, symmetric dispose() lifecycles, and 120Hz frame bounds."
   ]
 }

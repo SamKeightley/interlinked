@@ -1,0 +1,19 @@
+{
+  "id": "virtualization-and-sandboxing",
+  "name": "Hypervisors, VirtIO, MicroVMs & OS Sandboxing",
+  "description": "Type-1/Type-2 hypervisors, MicroVMs (KVM/WHPX/Hypervisor.framework), VirtIO backends, and OS container/process sandboxing standards: hostile guest-RAM single-fetch & MMIO-disjoint GPA translation, cyclic-bounded VirtIO rings with explicit SMP barriers, Stage-2/EPT/NPT TLB shootdown ordering & IOMMU VFIO isolation, and escape-proof Linux/Windows/macOS sandboxes.",
+  "files": [
+    {
+      "source": "templates/domains/virtualization-and-sandboxing/rules/virtualization-and-sandboxing.md",
+      "target": ".agents/rules/virtualization-and-sandboxing.md"
+    },
+    {
+      "source": "templates/domains/virtualization-and-sandboxing/skills/sandbox-and-vmm-audit/SKILL.md",
+      "target": ".agents/skills/sandbox-and-vmm-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`virtualization-and-sandboxing.md`](./rules/virtualization-and-sandboxing.md) — Hostile guest-RAM single-fetch, VirtIO ring bounds & barriers, Stage-2/EPT TLB shootdowns & VFIO IOMMU isolation, & container/process sandbox escape prevention.",
+    "- Skill: [`sandbox-and-vmm-audit`](./skills/sandbox-and-vmm-audit/SKILL.md) — Audit VMM/hypervisor guest-RAM handling, VirtIO device backends, Stage-2/EPT page tables, and Linux/Windows/macOS sandboxes for host-escape bugs."
+  ]
+}

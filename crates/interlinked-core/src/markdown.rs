@@ -157,20 +157,43 @@ pub fn parse_frontmatter(md: &str) -> Option<BTreeMap<String, String>> {
             i += 1;
             continue;
         }
+        if ln.starts_with([' ', '\t']) {
+            return None;
+        }
         let (raw_key, raw_rest) = ln.split_once(':')?;
         let key = raw_key.trim();
         if !is_valid_yaml_key(key) {
             return None;
         }
         let raw_val = raw_rest.trim();
-        if matches!(raw_val, "" | ">" | ">-" | ">+" | "|" | "|-" | "|+") {
-            let is_literal = raw_val.starts_with('|');
+        let header_clean = strip_unquoted_yaml_comment(raw_val).trim();
+        if matches!(header_clean, "" | ">" | ">-" | ">+" | "|" | "|-" | "|+") {
+            let is_literal = header_clean.starts_with('|');
             let (block_val, next_i) = collect_yaml_block(&lines, i + 1, end_idx, is_literal);
             map.insert(key.to_string(), block_val);
             i = next_i;
-        } else {
+        } else if raw_val.starts_with('"') || raw_val.starts_with('\'') {
             map.insert(key.to_string(), parse_inline_yaml_scalar(raw_val));
             i += 1;
+        } else {
+            let mut combined = parse_inline_yaml_scalar(raw_val);
+            i += 1;
+            while i < end_idx {
+                let cont = lines.get(i).copied().unwrap_or("");
+                if cont.starts_with([' ', '\t']) {
+                    let seg = parse_inline_yaml_scalar(cont.trim());
+                    if !seg.is_empty() {
+                        if !combined.is_empty() {
+                            combined.push(' ');
+                        }
+                        combined.push_str(&seg);
+                    }
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            map.insert(key.to_string(), combined);
         }
     }
     Some(map)
@@ -224,11 +247,29 @@ fn collect_yaml_block(
 }
 
 fn parse_inline_yaml_scalar(raw_val: &str) -> String {
-    if raw_val.len() >= 2 && raw_val.starts_with('"') && raw_val.ends_with('"') {
-        return unescape_double_quoted(&raw_val[1..raw_val.len() - 1]);
+    if raw_val.starts_with('"') {
+        let mut chars = raw_val.char_indices().skip(1);
+        while let Some((idx, ch)) = chars.next() {
+            if ch == '\\' {
+                let _ = chars.next();
+            } else if ch == '"' {
+                return unescape_double_quoted(&raw_val[1..idx]);
+            }
+        }
     }
-    if raw_val.len() >= 2 && raw_val.starts_with('\'') && raw_val.ends_with('\'') {
-        return raw_val[1..raw_val.len() - 1].replace("''", "'");
+    if raw_val.starts_with('\'') {
+        let bytes = raw_val.as_bytes();
+        let mut idx = 1usize;
+        while idx < bytes.len() {
+            if bytes[idx] == b'\'' {
+                if bytes.get(idx + 1) == Some(&b'\'') {
+                    idx += 2;
+                    continue;
+                }
+                return raw_val[1..idx].replace("''", "'");
+            }
+            idx += 1;
+        }
     }
     let without_comment = strip_unquoted_yaml_comment(raw_val);
     without_comment
@@ -264,7 +305,7 @@ fn unescape_double_quoted(inner: &str) -> String {
 fn strip_unquoted_yaml_comment(val: &str) -> &str {
     let bytes = val.as_bytes();
     for (idx, &b) in bytes.iter().enumerate() {
-        if b == b'#' && idx > 0 && bytes[idx - 1].is_ascii_whitespace() {
+        if b == b'#' && (idx == 0 || bytes[idx - 1].is_ascii_whitespace()) {
             return val[..idx].trim_end();
         }
     }
@@ -280,6 +321,347 @@ fn is_valid_yaml_key(key: &str) -> bool {
         return false;
     }
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Diagnostic for YAML 1.2 frontmatter hazards that crash strict host YAML parsers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontmatterYamlIssue {
+    pub line: usize,
+    pub message: String,
+}
+
+/// Validates leading `---\n...\n---` YAML frontmatter against strict YAML 1.2 scalar rules,
+/// flagging unquoted `: ` / `:\t` / trailing `:` in plain scalars and multiline continuations,
+/// unclosed or early-closed quotes, tab indentation, missing `: ` key separator whitespace,
+/// and leading reserved indicators (`@`, `` ` ``).
+#[must_use]
+pub fn validate_frontmatter_yaml12(md: &str) -> Vec<FrontmatterYamlIssue> {
+    let stripped = md.strip_prefix('\u{feff}').unwrap_or(md);
+    let normalized = normalize_lf(stripped);
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    if lines.first().copied().map(str::trim) != Some("---") {
+        return Vec::new();
+    }
+
+    let mut issues = Vec::new();
+    let Some(end_idx) = lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(idx, ln)| (ln.trim() == "---").then_some(idx))
+    else {
+        issues.push(FrontmatterYamlIssue {
+            line: 1,
+            message: "Unclosed YAML frontmatter block (missing closing '---')".to_string(),
+        });
+        return issues;
+    };
+
+    let mut i = 1usize;
+    while i < end_idx {
+        i = validate_frontmatter_entry(&lines, i, end_idx, &mut issues);
+    }
+    issues
+}
+
+fn validate_frontmatter_entry(
+    lines: &[&str],
+    i: usize,
+    end_idx: usize,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) -> usize {
+    let line_no = i + 1;
+    let ln = lines.get(i).copied().unwrap_or("");
+    if ln.trim().is_empty() || ln.trim_start().starts_with('#') {
+        return i + 1;
+    }
+    if ln.starts_with([' ', '\t']) {
+        let msg = "Unexpected indented line in YAML frontmatter (use '>-' or '|-')";
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: msg.to_string(),
+        });
+        return i + 1;
+    }
+    let Some((raw_key, raw_rest)) = ln.split_once(':') else {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: "Invalid YAML frontmatter entry (missing ':' key separator)".to_string(),
+        });
+        return i + 1;
+    };
+    let key = raw_key.trim();
+    if !is_valid_yaml_key(key) {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: format!("Invalid YAML frontmatter key '{key}'"),
+        });
+        return i + 1;
+    }
+    if !raw_rest.is_empty() && !raw_rest.starts_with([' ', '\t']) {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: format!(
+                "YAML 1.2 requires whitespace after '{key}:' (quote scalar if ':' is literal)"
+            ),
+        });
+        return i + 1;
+    }
+    validate_frontmatter_value(lines, i, end_idx, key, raw_rest.trim(), issues)
+}
+
+fn validate_frontmatter_value(
+    lines: &[&str],
+    i: usize,
+    end_idx: usize,
+    key: &str,
+    raw_val: &str,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) -> usize {
+    let line_no = i + 1;
+    if is_yaml_block_scalar_header(raw_val) {
+        return validate_yaml_block_scalar(lines, i + 1, end_idx, key, issues);
+    }
+    if raw_val.is_empty() || raw_val.starts_with('#') {
+        return validate_indented_continuation(lines, i + 1, end_idx, key, true, issues);
+    }
+    if raw_val.starts_with('"') {
+        check_double_quoted_yaml_scalar(key, raw_val, line_no, issues);
+        return i + 1;
+    }
+    if raw_val.starts_with('\'') {
+        check_single_quoted_yaml_scalar(key, raw_val, line_no, issues);
+        return i + 1;
+    }
+    check_plain_yaml_scalar_line(key, raw_val, line_no, false, issues);
+    validate_indented_continuation(lines, i + 1, end_idx, key, false, issues)
+}
+
+fn validate_yaml_block_scalar(
+    lines: &[&str],
+    mut i: usize,
+    end_idx: usize,
+    key: &str,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) -> usize {
+    let mut base_indent: Option<usize> = None;
+    while i < end_idx {
+        let blk_ln = lines.get(i).copied().unwrap_or("");
+        if blk_ln.starts_with('\t') {
+            issues.push(FrontmatterYamlIssue {
+                line: i + 1,
+                message: format!("YAML 1.2 forbids tab indentation inside block scalar '{key}'"),
+            });
+            i += 1;
+            continue;
+        }
+        if blk_ln.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+        let spaces = blk_ln.bytes().take_while(|&b| b == b' ').count();
+        if spaces == 0 {
+            break;
+        }
+        let min_spaces = *base_indent.get_or_insert(spaces);
+        if spaces < min_spaces && blk_ln.as_bytes().get(spaces) == Some(&b'\t') {
+            issues.push(FrontmatterYamlIssue {
+                line: i + 1,
+                message: format!("YAML 1.2 forbids tab indentation inside block scalar '{key}'"),
+            });
+        }
+        i += 1;
+    }
+    i
+}
+
+fn validate_indented_continuation(
+    lines: &[&str],
+    mut i: usize,
+    end_idx: usize,
+    key: &str,
+    under_empty_key: bool,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) -> usize {
+    while i < end_idx {
+        let cont = lines.get(i).copied().unwrap_or("");
+        if cont.starts_with('\t') {
+            issues.push(FrontmatterYamlIssue {
+                line: i + 1,
+                message: format!("YAML 1.2 forbids tab indentation in frontmatter scalar '{key}'"),
+            });
+        }
+        if cont.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+        if !cont.starts_with([' ', '\t']) {
+            break;
+        }
+        check_indented_yaml_line(key, cont.trim(), i + 1, under_empty_key, issues);
+        i += 1;
+    }
+    i
+}
+
+fn check_indented_yaml_line(
+    key: &str,
+    trimmed: &str,
+    line_no: usize,
+    under_empty_key: bool,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) {
+    let item = if under_empty_key {
+        unwrap_yaml_seq_item(trimmed)
+    } else {
+        trimmed
+    };
+    if item.starts_with('"') {
+        check_double_quoted_yaml_scalar(key, item, line_no, issues);
+    } else if item.starts_with('\'') {
+        check_single_quoted_yaml_scalar(key, item, line_no, issues);
+    } else {
+        check_plain_yaml_scalar_line(key, item, line_no, under_empty_key, issues);
+    }
+}
+
+fn unwrap_yaml_seq_item(trimmed: &str) -> &str {
+    if trimmed == "-" {
+        ""
+    } else if let Some(rest) = trimmed.strip_prefix('-')
+        && rest.starts_with([' ', '\t'])
+    {
+        rest.trim_start()
+    } else {
+        trimmed
+    }
+}
+
+fn is_yaml_block_scalar_header(raw_val: &str) -> bool {
+    let without_comment = strip_unquoted_yaml_comment_strict(raw_val).trim_end();
+    matches!(without_comment, ">" | ">-" | ">+" | "|" | "|-" | "|+")
+}
+
+fn strip_unquoted_yaml_comment_strict(val: &str) -> &str {
+    let bytes = val.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b'#' && (idx == 0 || bytes[idx - 1].is_ascii_whitespace()) {
+            return val[..idx].trim_end();
+        }
+    }
+    val
+}
+
+fn has_unquoted_colon_hazard(plain: &str) -> bool {
+    plain.contains(": ") || plain.contains(":\t") || plain.ends_with(':')
+}
+
+fn check_plain_yaml_scalar_line(
+    key: &str,
+    raw_line_val: &str,
+    line_no: usize,
+    under_empty_key: bool,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) {
+    let plain = strip_unquoted_yaml_comment_strict(raw_line_val).trim();
+    if plain.is_empty() {
+        return;
+    }
+    if plain.starts_with(['@', '`']) {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: format!(
+                "Unquoted YAML 1.2 reserved '@' or '`' at start of '{key}'; wrap in quotes"
+            ),
+        });
+    }
+    if has_unquoted_colon_hazard(plain) {
+        let detail = if under_empty_key {
+            format!("Indented line under '{key}:' has unquoted ': ' or ':'; use '>-' or quotes")
+        } else {
+            format!("Unquoted ': ' or trailing ':' in scalar '{key}'; wrap in \"...\" or use '>-'")
+        };
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: detail,
+        });
+    }
+}
+
+fn check_double_quoted_yaml_scalar(
+    key: &str,
+    raw_val: &str,
+    line_no: usize,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) {
+    let mut chars = raw_val.char_indices().skip(1);
+    let mut closed_at = None;
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\' {
+            let _ = chars.next();
+        } else if ch == '"' {
+            closed_at = Some(idx);
+            break;
+        }
+    }
+    let Some(close_idx) = closed_at else {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: format!("Unclosed double-quoted YAML frontmatter scalar in '{key}'"),
+        });
+        return;
+    };
+    let tail = &raw_val[close_idx + 1..];
+    let valid_tail = tail.trim().is_empty()
+        || (tail.starts_with([' ', '\t']) && tail.trim_start().starts_with('#'));
+    if !valid_tail {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: format!(
+                "Unexpected trailing tokens after closing '\"' in '{key}' (escape inner '\"')"
+            ),
+        });
+    }
+}
+
+fn check_single_quoted_yaml_scalar(
+    key: &str,
+    raw_val: &str,
+    line_no: usize,
+    issues: &mut Vec<FrontmatterYamlIssue>,
+) {
+    let bytes = raw_val.as_bytes();
+    let mut idx = 1usize;
+    let mut closed_at = None;
+    while idx < bytes.len() {
+        if bytes[idx] == b'\'' {
+            if bytes.get(idx + 1) == Some(&b'\'') {
+                idx += 2;
+                continue;
+            }
+            closed_at = Some(idx);
+            break;
+        }
+        idx += 1;
+    }
+    let Some(close_idx) = closed_at else {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: format!("Unclosed single-quoted YAML frontmatter scalar in '{key}'"),
+        });
+        return;
+    };
+    let tail = &raw_val[close_idx + 1..];
+    let valid_tail = tail.trim().is_empty()
+        || (tail.starts_with([' ', '\t']) && tail.trim_start().starts_with('#'));
+    if !valid_tail {
+        issues.push(FrontmatterYamlIssue {
+            line: line_no,
+            message: format!(
+                "Unexpected trailing tokens after closing \"'\" in '{key}' (escape as \"''\")"
+            ),
+        });
+    }
 }
 
 /// Extracts sorted, deduplicated `{{UPPER_SNAKE_CASE}}` token names (leading `[A-Z]`, `[A-Z0-9_]*`)
@@ -635,5 +1017,106 @@ UTF-8 en-dash s–x and h–y and Diátaxis prose before [Wiki](./wiki/Home.md).
                 (8, "./wiki/Home.md".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn validate_frontmatter_yaml12_accepts_urls_identifiers_comments_quotes_and_blocks() {
+        let valid_doc = "\
+\u{feff}---
+# comment: allowed at top level
+name: orient-codebase
+alwaysApply: true
+plain_urls: See https://example.com/#sec and std::io::Error (arXiv:2612.40749) # note: ok
+double_q: \"Tier 2/3: blast radius with \\\"inner: quote\\\"\" # comment: ok
+single_q: 'Tier 2/3: it''s valid' # comment: ok
+folded: >- # folded block: ok
+  Tier 2/3: blast radius
+  Next step: verify
+literal: |-
+  line 1: ok
+    \tindented_literal_tab_content: ok
+seq_items:
+  - \"quoted: item\"
+  - plain_item
+---
+# Body: unquoted colons outside frontmatter are untouched
+";
+        assert!(validate_frontmatter_yaml12(valid_doc).is_empty());
+        let parsed = parse_frontmatter(valid_doc).expect("parse_frontmatter must parse valid_doc");
+        assert_eq!(
+            parsed.get("double_q").map(String::as_str),
+            Some("Tier 2/3: blast radius with \"inner: quote\"")
+        );
+        assert_eq!(
+            parsed.get("single_q").map(String::as_str),
+            Some("Tier 2/3: it's valid")
+        );
+        assert_eq!(
+            parsed.get("folded").map(String::as_str),
+            Some("Tier 2/3: blast radius Next step: verify")
+        );
+        let plain_md = "# No frontmatter: ok\n";
+        assert!(validate_frontmatter_yaml12(plain_md).is_empty());
+    }
+
+    #[test]
+    fn validate_frontmatter_yaml12_flags_unquoted_colons_and_continuations() {
+        let plain_colon = "---\nname: demo\ndescription: Tier 2/3: blast radius\n---\n";
+        let issues = validate_frontmatter_yaml12(plain_colon);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].line, 3);
+
+        let tab_colon = "---\ndescription: Tier 2/3:\tblast\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(tab_colon).len(), 1);
+
+        let trailing_colon = "---\ndescription: Ends with colon:   # comment\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(trailing_colon).len(), 1);
+
+        let nested_map = "---\ndescription:\n  Nested: mapping\n---\n";
+        let nested_issues = validate_frontmatter_yaml12(nested_map);
+        assert_eq!(nested_issues.len(), 1);
+        assert_eq!(nested_issues[0].line, 3);
+
+        let cont_colon = "---\ndescription: First line\n  continuation: colon\n---\n";
+        let cont_issues = validate_frontmatter_yaml12(cont_colon);
+        assert_eq!(cont_issues.len(), 1);
+        assert_eq!(cont_issues[0].line, 3);
+    }
+
+    #[test]
+    fn validate_frontmatter_yaml12_flags_quote_tab_spacing_and_reserved_hazards() {
+        let early_dq = "---\ndescription: \"Early\": unquoted\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(early_dq).len(), 1);
+
+        let unclosed_dq = "---\ndescription: \"Unclosed\\\"\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(unclosed_dq).len(), 1);
+
+        let early_sq = "---\ndescription: 'Early': unquoted\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(early_sq).len(), 1);
+
+        let unclosed_sq = "---\ndescription: 'Unclosed''\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(unclosed_sq).len(), 1);
+
+        let block_tab = "---\ndescription: >-\n\tTab indented\n---\n";
+        let tab_issues = validate_frontmatter_yaml12(block_tab);
+        assert_eq!(tab_issues.len(), 1);
+        assert_eq!(tab_issues[0].line, 3);
+
+        let partial_tab = "---\ndescription: |-\n  two_spaces\n \tone_space_then_tab\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(partial_tab).len(), 1);
+
+        let no_space = "---\ndescription:missing_space\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(no_space).len(), 1);
+
+        let reserved_bt = "---\ndescription: `backtick` start\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(reserved_bt).len(), 1);
+
+        let reserved_at = "---\ndescription: @handle start\n---\n";
+        assert_eq!(validate_frontmatter_yaml12(reserved_at).len(), 1);
+
+        let unclosed_fm = "---\nname: demo\n# missing closing fence\n";
+        let fm_issues = validate_frontmatter_yaml12(unclosed_fm);
+        assert_eq!(fm_issues.len(), 1);
+        assert_eq!(fm_issues[0].line, 1);
     }
 }

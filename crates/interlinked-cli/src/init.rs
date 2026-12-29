@@ -714,6 +714,18 @@ fn infer_commands(packs: &[String]) -> (&'static str, &'static str, &'static str
             "ctest --test-dir build --output-on-failure",
             "cmake --build build",
         ),
+        "blood" => (
+            "blood pkg fetch",
+            "blood test <path_or_symbol> -k <filter>",
+            "blood test",
+            "blood lint",
+        ),
+        "zig" => (
+            "zig build --fetch",
+            "zig test <file.zig> --test-filter <test_name>",
+            "zig build test",
+            "zig fmt --check .",
+        ),
         _ => (TBD_CMD, TBD_CMD, TBD_CMD, TBD_CMD),
     }
 }

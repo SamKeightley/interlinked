@@ -21,13 +21,31 @@
     "migrationLint": "squawk <migrations/*.sql>",
     "planCheck": "psql \"$DATABASE_URL\" -c \"EXPLAIN (ANALYZE, BUFFERS) <query>;\""
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "sql-no-grant-all-privileges",
+        "glob": "**/*.sql",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/fixtures/**"
+        ],
+        "pattern": "\\bGRANT\\s+ALL\\s+PRIVILEGES\\b"
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/sql/rules/sql.md",
       "target": ".agents/rules/sql.md"
+    },
+    {
+      "source": "templates/stacks/sql/skills/sql-plan-and-lock-audit/SKILL.md",
+      "target": ".agents/skills/sql-plan-and-lock-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`sql.md`](./rules/sql.md) — SQL deterministic gates (sqlfluff, squawk, EXPLAIN), query/RLS/lock-safe DDL kill-list, DB-enforced constraints, and SQLite WAL/STRICT standards."
+    "- Stack Rule: [`sql.md`](./rules/sql.md) — SQL deterministic gates (sqlfluff, squawk, EXPLAIN), query/RLS/lock-safe DDL kill-list, DB-enforced constraints, and SQLite WAL/STRICT standards.",
+    "- Stack Skill: [`sql-plan-and-lock-audit`](./skills/sql-plan-and-lock-audit/SKILL.md) — Audit SQL lock-safe DDL, EXPLAIN index/FK coverage, RLS initPlan caching, and transaction-pooler query safety."
   ]
 }

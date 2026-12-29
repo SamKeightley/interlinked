@@ -10,10 +10,15 @@
     {
       "source": "templates/domains/ai-and-agent-systems/skills/eval-and-tool-audit/SKILL.md",
       "target": ".agents/skills/eval-and-tool-audit/SKILL.md"
+    },
+    {
+      "source": "templates/domains/ai-and-agent-systems/skills/distill-skill/SKILL.md",
+      "target": ".agents/skills/distill-skill/SKILL.md"
     }
   ],
   "indexEntries": [
     "- Rule: [`ai-and-agent-systems.md`](./rules/ai-and-agent-systems.md) — Golden eval ratchets, safe tensor loading, quantization drift, resource budgets, Lethal Trifecta defense, & MCP/CLI hygiene.",
-    "- Skill: [`eval-and-tool-audit`](./skills/eval-and-tool-audit/SKILL.md) — Bounded audit of eval ratchets, model weight safety, quantization drift, prompt-injection boundaries, & MCP tool contracts."
+    "- Skill: [`eval-and-tool-audit`](./skills/eval-and-tool-audit/SKILL.md) — Bounded audit of eval ratchets, model weight safety, quantization drift, prompt-injection boundaries, & MCP tool contracts.",
+    "- Skill: [`distill-skill`](./skills/distill-skill/SKILL.md) — Clean-room prior-delta skill distillation with pre-sealed holdouts, failure boundaries, & blind multi-arm validation."
   ]
 }

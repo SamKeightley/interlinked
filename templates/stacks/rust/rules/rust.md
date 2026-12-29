@@ -4,7 +4,8 @@ description: High-assurance Rust standards covering deterministic gates (Clippy,
 
 # Rust Assurance Standards
 
-## Deterministic Gates (Run Before Semantic Audit)
+## Deterministic Gates (Run Immediately After Every Edit — Never Break Userspace)
+- **Immediate Post-Edit & Consumer Contract Gate:** Test **immediately** after every edit (`cargo test -p <crate> <test_name>`) before stacking subsequent changes, and run downstream caller, CLI/wire, and `#[repr(C)]` FFI compatibility tests whenever public or ABI-facing items change so userspace/consumers never regress.
 - **Compiler & Linter:** `cargo clippy --all-targets --all-features -- -D warnings` and `cargo fmt --all -- --check`.
 - **Supply Chain:** `cargo audit` and `cargo deny check` (vulnerabilities, yanked crates, licenses). In offline/read-only sandboxes, run `cargo deny --offline check bans licenses sources`; note that `[bans] allow-wildcard-paths = true` only covers `publish = false` workspace crates (publishable members need explicit `version = "..."`).
 - **Undefined Behavior:** Run `cargo +nightly miri test` on any crate containing `unsafe` or FFI code.
@@ -22,12 +23,13 @@ description: High-assurance Rust standards covering deterministic gates (Clippy,
 - **Exhaustive domain matching:** Prefer exhaustive `match` on internal domain enums—avoid `matches!`, `if let`, or wildcard `_` arms wherever adding a new variant requires an explicit decision.
 - **Whole-struct destructuring:** Destructure every field explicitly (`field: _`, never `..`) in handwritten `PartialEq`, `Hash`, cache keys, conversions, and diffs so adding a field causes a compile error at every site that must account for it.
 - **Required internal trait methods & exhaustive `cfg_select!`:** Prefer required trait methods over silent default `None` implementations on internal traits so new implementors cannot forget overrides; use `cfg_select!` with an explicit `_` fallback arm instead of parallel `#[cfg(...)]` + `#[cfg(not(any(...)))]` blocks.
+- **Strictly additive Cargo `[features]`:** Cargo unifies `[features]` across the entire workspace and dependency graph—every feature flag must be strictly additive (never gate mutually exclusive public signatures, remove enum variants/fields, or invert runtime behavior when unified); verify both `cargo check --no-default-features` and `cargo clippy --all-targets --all-features -- -D warnings`.
 
 ## Ownership, Callbacks & Async Cancellation Safety
 - **Narrow helper capabilities:** Pass only the exact bounds, values, or sub-handles a helper needs rather than threading broad mutable contexts (`&mut Window`, `&mut App`) through leaf logic.
 - **Re-entrancy-safe callbacks & state transitions:** Finish all state transitions and drop `RefCell` borrows or lock guards before invoking user/observer callbacks; avoid `Option::take()` + later restore patterns whenever an early return or re-entrant callback could observe the empty slot.
 - **Async generation/request-ID fencing:** Tag concurrent or replaceable async requests with monotonic generation/request IDs verified after `.await` so stale completions cannot overwrite newer state—explicitly test both *cancel-A-while-B-pending* and *A-finishes-after-B*.
-- **Soundness & release-build parity:** Never put required side effects or invariant-maintaining work inside `debug_assert!`, and do not mark a function `unsafe fn` solely because its body contains an `unsafe` block—mark `unsafe fn` only when callers must uphold extra safety preconditions.
+- **Soundness, strict provenance & proof-friendly loops:** Never put required side effects inside `debug_assert!`, and mark `unsafe fn` only when callers must uphold extra safety preconditions. Preserve pointer provenance via Strict Provenance APIs (`.addr()`, `.with_addr()`, `.map_addr()`) instead of `as usize as *mut T` round-trips, never pass C++ non-trivial-dtor types by value to `#[repr(C)]` FFI, and structure hot loops with dominating range guards (`while pos + 32 <= slice.len()`) or subslices (`&slice[..n]`) so LLVM elides bounds checks *without* `get_unchecked`.
 
 ## Verification, Fitness Functions & Efficiency
 - **Architectural Fitness Functions:** Enforce module/layer boundaries via workspace crate DAGs in `Cargo.toml`, `[workspace.lints]` (`clippy::unwrap_used`, `unsafe_code`), `clippy.toml` `disallowed-types` (e.g., banning `HashMap`/`HashSet` in deterministic crates), and `cargo-deny` crate bans; inspect blast radius with `cargo tree -i <crate>` and iterate via `cargo test -p <crate>` before full workspace runs.

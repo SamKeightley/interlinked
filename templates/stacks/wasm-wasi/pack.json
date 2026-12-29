@@ -18,6 +18,29 @@
     "fullTest": "cargo test --all-targets",
     "lint": "wasm-tools validate <module.wasm>"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "wasi-no-ambient-host-inherit",
+        "glob": "{src,crates,host}/**/*.rs",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/*_test.rs"
+        ],
+        "pattern": "\\b(inherit_network|inherit_env|data_unchecked)\\s*\\("
+      }
+    ],
+    "maxFileLines": [
+      {
+        "name": "wit-interface-line-cap",
+        "glob": "**/*.wit",
+        "excludeGlobs": [
+          "**/tests/**"
+        ],
+        "maxLines": 1000
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/wasm-wasi/rules/wasm-wasi.md",

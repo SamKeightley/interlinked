@@ -31,6 +31,7 @@ Fan-out mechanics for opted-in, disjoint shards. Planning, blast radius, and evi
    - Preview and explicitly merge verified worker worktrees. Never auto-merge blindly.
    - Reconcile all `[ASSUMPTION:<task-id>]` tags across shards: if any upstream `<task-id>` assumption is falsified at fan-in, quarantine and re-verify every dependent shard before merging.
    - Run `interlinked orchestrate verify --target .` (lease escapes, task evidence, `verify --changed`, `guard`, `cochange`, `pr-check`).
+   - **Zero Cross-Agent Buck-Passing:** Worker prose summaries carry zero testimonial warrant ($\text{Deference}(B \to \text{AI}) = \varnothing$)—never accept `"worker verified X"` without reproducible post-edit runner receipts verified at fan-in via `interlinked orchestrate verify --target . --strict`.
 
 4. **Review handoff:** After fan-in, run `review-change` on the integrated diff. Route blocking defects to the owning shard (escalate after 2 cycles).
 

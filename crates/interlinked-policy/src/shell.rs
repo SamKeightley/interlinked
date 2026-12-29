@@ -675,10 +675,9 @@ pub fn normalize_command_family(segment: &str) -> String {
         "python" => normalize_python_family(rest),
         "find" => normalize_find_family(rest),
         "gh" => normalize_gh_family(rest),
-        "npm" | "pnpm" | "yarn" | "bun" | "go" | "zig" | "dotnet" | "mix" | "flutter" | "dart"
-        | "swift" | "uv" | "poetry" | "ruff" | "interlinked" | "rustup" | "docker" | "kubectl" => {
-            normalize_subcommand_family(&exe, rest)
-        }
+        "npm" | "pnpm" | "yarn" | "bun" | "go" | "zig" | "blood" | "dotnet" | "mix" | "flutter"
+        | "dart" | "swift" | "uv" | "poetry" | "ruff" | "interlinked" | "rustup" | "docker"
+        | "kubectl" => normalize_subcommand_family(&exe, rest),
         _ => exe,
     }
 }

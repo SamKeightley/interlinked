@@ -78,6 +78,6 @@ Linear guess-and-patch costs `O(n)` turns and risks cascading regressions. Each 
 ---
 
 > [!IMPORTANT]
-> **Laws Reinforce Each Other:** Curry-Howard (Law 3) and Decidable Subsets (Law 4) shrink the reachable error space so Ashby-matched Oracles (Law 2) and Metamorphic checks (Law 5) cover more with less effort; Shannon/MDL (Law 1) graduates recurring lessons out of prose into Kalman-closed gates (Law 7), keeping the whole harness fast, minimal, and convergent.
+> **Laws Reinforce Each Other:** Curry-Howard (Law 3) and Decidable Subsets (Law 4) shrink the reachable error space so Ashby-matched Oracles (Law 2) and Metamorphic checks (Law 5) cover more with less effort; Shannon/MDL (Law 1) graduates recurring lessons out of prose into Kalman-closed gates (Law 7), keeping the whole harness fast, minimal, and convergent. For the 16 formal complexity, information-theoretic, weak-memory (`LKMM`/Arm), IR `poison`/provenance, second-class view/effect (`Blood`), and sacred userspace ABI permanence theorems, see [`docs/frontier-theories.md`](../docs/frontier-theories.md).
 
 ← [Engineering Wiki Home](./Home.md) · Next: [01. Context Engineering & Hub-and-Spoke →](./01-context-engineering-and-hub-and-spoke.md)

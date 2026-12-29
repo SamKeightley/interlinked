@@ -22,11 +22,12 @@ Use with `unsafe-review`.
 - [ ] FFI pointers remain valid for the full async or callback lifetime, not just the call.
 - [ ] `NonNull`, `MaybeUninit`, and `ManuallyDrop` uses initialize before read and drop exactly once.
 - [ ] Transmute and pointer casts preserve size, alignment, and validity invariants.
+- [ ] Pointer-to-integer operations preserve provenance via Strict Provenance (`.addr()` / `.with_addr()` / `.map_addr()`) rather than lossy `as usize as *mut T` casts.
 
 ## ABI and layout
 
-- [ ] Shared FFI/GPU/DMA structs use `#[repr(C)]` or the documented ABI.
-- [ ] `size_of` / `align_of` / `offset_of` asserts exist for every shared layout.
+- [ ] Shared FFI/GPU/DMA structs use `#[repr(C)]` or the documented ABI, and never pass C++ non-trivial copy/destructor types by value (`RecordArgABI` hidden-reference trap).
+- [ ] `size_of` / `align_of` / `offset_of` asserts exist for every shared layout, and custom linker sections pair `#[used]` with platform retention (`SHF_GNU_RETAIN` / `KEEP`) under `--gc-sections`.
 - [ ] Padding and enum discriminants match the foreign declaration.
 
 ## Panic, unwind, and concurrency

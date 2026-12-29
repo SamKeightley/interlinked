@@ -20,6 +20,7 @@ Choose the single root harness gap for every non-trivial bug fix:
 - `Novel-Landmine`: Non-discoverable environment, OS, or API trap → Step 2/3.
 
 **Non-Discoverable Filter:** Would a fresh agent find this in 2 seconds from manifests, types, or the file tree? If yes, do not record prose.
+**Parametric Prior-Delta Filter (`Overturn / Deepen / Add`):** Would a bare model without this line already behave identically? Omit zero-delta generic truisms; keep prose *only* when it **(1) Overturns** a wrong default model prior, **(2) Deepens** a vague prior into concrete repo thresholds/commands/invariants, or **(3) Adds** a non-discoverable repo or environment trap.
 
 ## Step 2: Graduate Repeat Rules (Tooling > Prose)
 
@@ -43,6 +44,7 @@ If prose is still needed, put one crisp bullet (1–2 lines) in the most local p
 3. Repo-wide recurring landmine: root `AGENTS.md` under **Known Landmines & Non-Obvious Rules**.
 
 Include why or the trigger, and point to a real file instead of pasting snippets.
+- **Observable Move (`Trigger -> Action + Failure Boundary`) over attitude adjectives:** Never write vague attitude directives (*"be careful"*, *"thoroughly check"*, *"think critically"*); encode an observable conditional move specifying the exact `Trigger`, concrete `Action` (command, invariant, or code pattern), and explicit `Failure Boundary` where execution must stop or escalate.
 
 ## Step 4: Finish the Lesson
 

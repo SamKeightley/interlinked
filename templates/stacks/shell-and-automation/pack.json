@@ -27,13 +27,31 @@
     "testShell": "bats test/",
     "testPowerShell": "Invoke-Pester -CI"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "ci-no-write-all-permissions",
+        "glob": ".github/workflows/*.{yml,yaml}",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/fixtures/**"
+        ],
+        "pattern": "permissions:\\s*write-all"
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/shell-and-automation/rules/shell-and-automation.md",
       "target": ".agents/rules/shell-and-automation.md"
+    },
+    {
+      "source": "templates/stacks/shell-and-automation/skills/shell-and-ci-audit/SKILL.md",
+      "target": ".agents/skills/shell-and-ci-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`shell-and-automation.md`](./rules/shell-and-automation.md) — Shell, PowerShell, Make/Just, and GitHub Actions gates (`shellcheck`, `shfmt`, `PSScriptAnalyzer`, `actionlint`) and injection/quoting/strict-mode kill-list."
+    "- Stack Rule: [`shell-and-automation.md`](./rules/shell-and-automation.md) — Shell, PowerShell, Make/Just, and GitHub Actions gates (`shellcheck`, `shfmt`, `PSScriptAnalyzer`, `actionlint`) and injection/quoting/strict-mode kill-list.",
+    "- Stack Skill: [`shell-and-ci-audit`](./skills/shell-and-ci-audit/SKILL.md) — Audit POSIX/PowerShell quoting, strict error traps, UTF-8 pipes, and GitHub Actions SHA-pinning/fork safety."
   ]
 }

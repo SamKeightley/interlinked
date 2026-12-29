@@ -9,7 +9,10 @@ use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::markdown::{extract_placeholders, extract_relative_links, strip_code_fences};
 use interlinked_core::util::normalize_lf;
 
-use super::pack::{validate_pack, validate_rule_frontmatter, validate_skill_frontmatter};
+use super::pack::{
+    check_frontmatter_yaml12_strict, validate_pack, validate_rule_frontmatter,
+    validate_skill_frontmatter,
+};
 use super::{
     KitValidationReport, collect_all_files, collect_md_files, collect_named_files,
     normalize_lexical_path, rel_posix,
@@ -334,6 +337,10 @@ fn validate_agents_line_budgets(kit_root: &Path, errors: &mut Vec<String>) {
 fn validate_all_frontmatters(kit_root: &Path, errors: &mut Vec<String>) -> (usize, usize) {
     let mut skill_files = Vec::new();
     collect_named_files(&kit_root.join("templates"), "SKILL.md", &mut skill_files);
+    let maintain_skill = kit_root.join(".agents/skills/maintain-catalog/SKILL.md");
+    if maintain_skill.is_file() {
+        skill_files.push(maintain_skill);
+    }
     skill_files.sort();
     for sf in &skill_files {
         let rel = rel_posix(kit_root, sf);
@@ -356,7 +363,44 @@ fn validate_all_frontmatters(kit_root: &Path, errors: &mut Vec<String>) -> (usiz
             Err(err) => errors.push(format!("Failed to read {rel}: {err}")),
         }
     }
-    (skill_files.len(), rule_files.len())
+
+    let shim_frontmatters = validate_shim_frontmatters(kit_root, errors);
+    (skill_files.len(), rule_files.len() + shim_frontmatters)
+}
+
+fn validate_shim_frontmatters(kit_root: &Path, errors: &mut Vec<String>) -> usize {
+    let shims_dir = kit_root.join("templates/shims");
+    if !shims_dir.is_dir() {
+        return 0;
+    }
+    let mut shim_files = Vec::new();
+    collect_all_files(&shims_dir, &mut shim_files);
+    shim_files.sort();
+
+    let mut checked = 0usize;
+    for sf in &shim_files {
+        if !is_shim_markdown_or_mdc(sf) {
+            continue;
+        }
+        let rel = rel_posix(kit_root, sf);
+        match fs::read_to_string(sf) {
+            Ok(txt) => {
+                let stripped = txt.strip_prefix('\u{feff}').unwrap_or(&txt);
+                if stripped.starts_with("---\n") || stripped.starts_with("---\r\n") {
+                    let _ = check_frontmatter_yaml12_strict(&rel, &txt, errors);
+                    checked += 1;
+                }
+            }
+            Err(err) => errors.push(format!("Failed to read {rel}: {err}")),
+        }
+    }
+    checked
+}
+
+fn is_shim_markdown_or_mdc(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("mdc"))
 }
 
 fn validate_placeholder_parity(kit_root: &Path, manifest: &JsonValue, errors: &mut Vec<String>) {

@@ -1,0 +1,19 @@
+{
+  "id": "media-audio-video",
+  "name": "Audio/Video Engines, NLE Timelines & Procedural Media",
+  "description": "Realtime audio DSP/DAG engines, NLE timelines, codec muxing, and procedural media standards: pure frame-indexed determinism & hero-frame-first layout, integer Flicks/Rational64 x PPQ clocks, lock-free audio threads with topological PDC, IDR GOP seeking & crash-safe fMP4/RF64 muxing, scene-referred premultiplied linear color/alpha, .otio stem conservation, EBU R128 loudness, and word-timed RTL/CJK captions.",
+  "files": [
+    {
+      "source": "templates/domains/media-audio-video/rules/media-audio-video.md",
+      "target": ".agents/rules/media-audio-video.md"
+    },
+    {
+      "source": "templates/domains/media-audio-video/skills/media-pipeline-audit/SKILL.md",
+      "target": ".agents/skills/media-pipeline-audit/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`media-audio-video.md`](./rules/media-audio-video.md) — Frame-indexed procedural media, Flicks/Rational64 x PPQ clocks, lock-free audio & topological PDC, IDR GOP seeking & fMP4/RF64 muxing, premultiplied linear color/alpha, .otio stems, & EBU R128 loudness.",
+    "- Skill: [`media-pipeline-audit`](./skills/media-pipeline-audit/SKILL.md) — Audit realtime audio DAGs, rational timeline clocks, codec GOP seeking, linear premultiplied compositing, .otio stems, and EBU R128 loudness."
+  ]
+}

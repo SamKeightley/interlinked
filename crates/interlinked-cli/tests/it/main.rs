@@ -58,6 +58,13 @@ fn run_cli_with_stdin(args: &[&str], stdin_data: Option<&str>, envs: &[(&str, &s
     } else {
         cmd.stdin(Stdio::null());
     }
+    if !envs.iter().any(|(k, _)| *k == "INTERLINKED_HOME") {
+        let hermetic_home = std::env::temp_dir().join(format!(
+            "interlinked-cli-it-hermetic-home-{}",
+            std::process::id()
+        ));
+        cmd.env("INTERLINKED_HOME", hermetic_home);
+    }
     for &(k, v) in envs {
         cmd.env(k, v);
     }
@@ -2038,7 +2045,7 @@ fn assert_workflow_run_and_guard(dir_path: &Path, root: &str) {
     fs::write(dir_path.join(".env.example"), "PORT=8080\n").unwrap();
     fs::write(
         dir_path.join("src/secret.rs"),
-        "const KEY: &str = \"sk-ant-1234567890abcdef123456\";\n",
+        concat!("const KEY: &str = \"sk-ant-", "1234567890abcdef123456\";\n"),
     )
     .unwrap();
 
@@ -2392,9 +2399,10 @@ fn compiled_binary_mcp_streamable_http_gemini_connector_roundtrip() {
     assert!(r1.contains("\"2025-06-18\""), "resp1={r1}");
 
     // 2. Stateless `interlinked_check_diff` oracle over HTTP
-    let r2 = send_http(
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"interlinked_check_diff","arguments":{"path":"tests/auth.test.ts","content":"it.skip('bypasses auth', () => {});\nconst k = 'sk-ant-1234567890abcdef123456';\n"}}}"#,
-    );
+    let r2 = send_http(concat!(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"interlinked_check_diff","arguments":{"path":"tests/auth.test.ts","content":"it.skip('bypasses auth', () => {});\nconst k = 'sk-ant-"#,
+        r#"1234567890abcdef123456';\n"}}}"#,
+    ));
     assert!(r2.starts_with("HTTP/1.1 200"), "resp2={r2}");
     assert!(r2.contains("floor-guard-ratchet"), "resp2={r2}");
 

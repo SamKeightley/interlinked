@@ -70,3 +70,11 @@ Applies to any language frontend, binary/media codec, query planner, linter, for
 - **Fail-Closed Soundness:** Any type checker, policy engine, overflow guard, or SMT prover must reject unhandled or unprovable constructs explicitly—never silently return `true`/`Ok`.
 - **Algebraic Verification Laws:** Prove lossless round-trip on codecs (`decode(encode(x)) == x`), idempotency on formatters (`fmt(fmt(x)) == fmt(x)`), differential equivalence across backends/oracles, and bit-exact 3-stage fixpoints (`stage2 == stage3`) on self-hosting compilers.
 - **Deterministic Artifacts & Zero-ICE Fuzzing:** Zero hash-seed, pointer-address, or timestamp leakage in emitted output; fuzz every untrusted parser/decoder so hostile input yields structured spanned diagnostics—never a panic or OOM.
+
+---
+
+## 5. OS Kernels, Drivers, Weak-Memory Hardware & Compiler Toolchains (`kernel-and-driver-engineering` + `compiler-and-toolchain-internals`)
+
+- **Immediate Userspace Non-Regression ("Never Break Userspace"):** Every code edit runs affected unit, reverse-caller, and userspace/ABI/CLI compatibility tests *immediately* before stacking further mutations—preserving eternal `uapi` and binary ABI contracts (`~KNOWN_FLAGS -> -EINVAL`, zero-checked padding) while keeping internal private APIs plastic.
+- **3-Party Weak-Memory & DMA Discipline:** Ban plain concurrent C/Rust accesses (`READ_ONCE`/`WRITE_ONCE`), distinguish Armv8/v9 `DMB` (order) vs. `DSB` (physical completion) vs. `ISB` (pipeline flush), enforce full `smp_mb()` (`DMB ISH`) on `Store -> Load` wakeup rings (`io_uring` `SQPOLL`), avoid `XZR` destinations on LSE acquire atomics, and isolate `DMA_FROM_DEVICE` buffers to `ARCH_DMA_MINALIGN` cachelines.
+- **IR `poison`/Provenance, Target `psABI` & Section Retention:** Respect LLVM's `Immediate UB > poison > undef > freeze` lattice (`Alive2`), preserve pointer provenance (`@llvm.memcpy`, `bN`, Strict Provenance, `std::bit_cast`), lower target C-ABIs explicitly per triple (`SysV AMD64`, `AAPCS64` `x8` `sret`/HFA, `Win64`), run the 5-step `CTR_EL0` PoU I/D-cache sequence on Arm64 JITs, and protect linker-GC'd tables and BTI ELF properties via `SHF_GNU_RETAIN` + `KEEP()` and `-Wl,-z,force-bti`.

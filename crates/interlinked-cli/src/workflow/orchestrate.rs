@@ -7,12 +7,14 @@ use std::path::Path;
 use interlinked_core::CoreError;
 use interlinked_core::config::RepoConfig;
 use interlinked_core::json::JsonValue;
-use interlinked_core::pattern::GlobMatcher;
+use interlinked_core::pattern::{GlobMatcher, HOST_FS_CASE_INSENSITIVE, fold_fs_case};
 use interlinked_core::util::atomic_write_lf;
 use interlinked_mcp::tasks::{TASKS_REL_PATH, TaskItem, load_tasks};
 
 use super::{
-    collect_git_changed_files, emit_workflow_err, is_git_worktree, is_governance_companion_path,
+    collect_git_changed_files, emit_workflow_err, is_git_worktree,
+    is_governance_companion_path_with_fs, is_orchestration_coordination_path_with_fs,
+    normalize_rel_lease_key,
 };
 
 pub(crate) enum OrchestrateAction {
@@ -229,21 +231,33 @@ fn seed_orchestration_tasks(
 }
 
 fn collect_partition_units(target: &Path, explicit_files: &[String]) -> Vec<String> {
+    collect_partition_units_with_fs(target, explicit_files, HOST_FS_CASE_INSENSITIVE)
+}
+
+fn collect_partition_units_with_fs(
+    target: &Path,
+    explicit_files: &[String],
+    case_insensitive: bool,
+) -> Vec<String> {
     if !explicit_files.is_empty() {
-        let mut buckets = BTreeSet::new();
+        let mut by_key: BTreeMap<String, String> = BTreeMap::new();
         for raw in explicit_files {
-            let clean = raw.trim().trim_start_matches("./").replace('\\', "/");
-            if clean.is_empty() || is_governance_companion_path(&clean) {
+            let clean = raw.trim().replace('\\', "/");
+            let trimmed = clean.trim_start_matches("./").trim_matches('/');
+            if trimmed.is_empty() || is_governance_companion_path_with_fs(trimmed, case_insensitive)
+            {
                 continue;
             }
-            if target.join(&clean).is_dir() {
-                buckets.insert(format!("{}/**", clean.trim_end_matches('/')));
+            let unit = if target.join(trimmed).is_dir() {
+                format!("{trimmed}/**")
             } else {
-                buckets.insert(clean);
-            }
+                trimmed.to_string()
+            };
+            let key = fold_fs_case(&unit, case_insensitive);
+            by_key.entry(key).or_insert(unit);
         }
-        if !buckets.is_empty() {
-            return buckets.into_iter().collect();
+        if !by_key.is_empty() {
+            return by_key.into_values().collect();
         }
     }
 
@@ -262,7 +276,8 @@ fn discover_top_level_units(target: &Path) -> Vec<String> {
         if is_skipped_partition_dir(&p, &name) {
             continue;
         }
-        if matches!(name.as_str(), "crates" | "packages" | "apps" | "services")
+        let folded = fold_fs_case(&name, HOST_FS_CASE_INSENSITIVE);
+        if matches!(folded.as_str(), "crates" | "packages" | "apps" | "services")
             && collect_workspace_member_units(&p, &name, &mut top_dirs)
         {
             continue;
@@ -279,10 +294,11 @@ fn discover_top_level_units(target: &Path) -> Vec<String> {
 }
 
 fn is_skipped_partition_dir(path: &Path, name: &str) -> bool {
+    let folded = fold_fs_case(name, HOST_FS_CASE_INSENSITIVE);
     !path.is_dir()
-        || name.starts_with('.')
+        || folded.starts_with('.')
         || matches!(
-            name,
+            folded.as_str(),
             "target" | "node_modules" | "dist" | "build" | "docs" | "vendor" | "__pycache__"
         )
 }
@@ -305,12 +321,19 @@ fn collect_workspace_member_units(parent: &Path, prefix: &str, out: &mut Vec<Str
 }
 
 fn partition_into_disjoint_shards(units: &[String], workers: usize) -> Vec<Vec<String>> {
+    partition_into_disjoint_shards_with_fs(units, workers, HOST_FS_CASE_INSENSITIVE)
+}
+
+fn partition_into_disjoint_shards_with_fs(
+    units: &[String],
+    workers: usize,
+    case_insensitive: bool,
+) -> Vec<Vec<String>> {
     let mut bucket_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for u in units {
-        bucket_map
-            .entry(module_prefix_key(u))
-            .or_default()
-            .push(u.clone());
+        let prefix = module_prefix_key(u, case_insensitive);
+        let key = fold_fs_case(&prefix, case_insensitive);
+        bucket_map.entry(key).or_default().push(u.clone());
     }
     let groups: Vec<Vec<String>> = bucket_map.into_values().collect();
     let shard_count = workers.min(groups.len()).max(1);
@@ -324,15 +347,15 @@ fn partition_into_disjoint_shards(units: &[String], workers: usize) -> Vec<Vec<S
     shards
 }
 
-fn module_prefix_key(path_or_glob: &str) -> String {
+fn module_prefix_key(path_or_glob: &str, case_insensitive: bool) -> String {
     let clean = path_or_glob.trim_end_matches("/**").trim_end_matches('/');
     let parts: Vec<&str> = clean.split('/').collect();
-    if parts.len() >= 2
-        && matches!(
-            parts[0],
-            "crates" | "packages" | "apps" | "services" | "libs" | "modules"
-        )
-    {
+    let first_folded = fold_fs_case(parts.first().copied().unwrap_or(""), case_insensitive);
+    let is_ws_container = matches!(
+        first_folded.as_str(),
+        "crates" | "packages" | "apps" | "services" | "libs" | "modules"
+    );
+    if parts.len() >= 2 && is_ws_container {
         format!("{}/{}", parts[0], parts[1])
     } else {
         parts.first().copied().unwrap_or(clean).to_string()
@@ -490,65 +513,128 @@ fn orchestrate_verify(target: &Path, strict: bool, base: Option<&str>, as_json: 
     )
 }
 
+struct LeaseEscapeAcc {
+    case_insensitive: bool,
+    escapes: Vec<String>,
+    seen_escape_keys: BTreeSet<String>,
+    seen_wave_globs: BTreeMap<String, String>,
+}
+
+impl LeaseEscapeAcc {
+    fn new(case_insensitive: bool) -> Self {
+        Self {
+            case_insensitive,
+            escapes: Vec::new(),
+            seen_escape_keys: BTreeSet::new(),
+            seen_wave_globs: BTreeMap::new(),
+        }
+    }
+
+    fn push_escape(&mut self, msg: String) {
+        let key = fold_fs_case(&msg, self.case_insensitive);
+        if self.seen_escape_keys.insert(key) {
+            self.escapes.push(msg);
+        }
+    }
+
+    fn compile_task_globs(
+        &mut self,
+        tid: &str,
+        files: &[String],
+        is_active_or_wave: bool,
+    ) -> Vec<GlobMatcher> {
+        let mut compiled = Vec::with_capacity(files.len());
+        for g in files {
+            if is_active_or_wave {
+                let norm_glob = normalize_rel_lease_key(g, self.case_insensitive);
+                if let Some(prev_tid) = self.seen_wave_globs.insert(norm_glob, tid.to_string())
+                    && prev_tid != tid
+                {
+                    let msg = format!("{g} (duplicate lease across {prev_tid} and {tid})");
+                    self.push_escape(msg);
+                }
+            }
+            match GlobMatcher::compile_for_fs(g, self.case_insensitive) {
+                Ok(m) => compiled.push(m),
+                Err(_) => {
+                    let msg = format!("{g} (malformed lease glob in {tid})");
+                    self.push_escape(msg);
+                }
+            }
+        }
+        compiled
+    }
+}
+
+fn collect_worker_leases_for_verify(
+    tasks: &[TaskItem],
+    acc: &mut LeaseEscapeAcc,
+) -> Vec<(bool, Vec<GlobMatcher>)> {
+    let has_orchestrated_wave = tasks.iter().any(|t| t.id.starts_with("O-W"));
+    let mut worker_leases = Vec::new();
+    for t in tasks {
+        if !matches!(t.status.as_str(), "in_progress" | "done")
+            || t.files.is_empty()
+            || (has_orchestrated_wave && !t.id.starts_with("O-W"))
+        {
+            continue;
+        }
+        let is_active_or_wave = has_orchestrated_wave || t.status == "in_progress";
+        let compiled = acc.compile_task_globs(&t.id, &t.files, is_active_or_wave);
+        worker_leases.push((is_active_or_wave, compiled));
+    }
+    worker_leases
+}
+
 fn detect_git_lease_escapes(target: &Path, base: Option<&str>, tasks: &[TaskItem]) -> Vec<String> {
     if !is_git_worktree(target) {
         return Vec::new();
     }
-    let has_orchestrated_wave = tasks.iter().any(|t| t.id.starts_with("O-W"));
-    let worker_leases: Vec<(String, bool, Vec<GlobMatcher>)> = tasks
+    let has_leased_task = tasks
         .iter()
-        .filter(|t| {
-            matches!(t.status.as_str(), "in_progress" | "done")
-                && !t.files.is_empty()
-                && (!has_orchestrated_wave || t.id.starts_with("O-W"))
-        })
-        .filter_map(|t| {
-            let compiled: Vec<GlobMatcher> = t
-                .files
-                .iter()
-                .filter_map(|g| GlobMatcher::compile(g).ok())
-                .collect();
-            let is_active_or_wave = has_orchestrated_wave || t.status == "in_progress";
-            (!compiled.is_empty()).then_some((t.id.clone(), is_active_or_wave, compiled))
-        })
-        .collect();
-
-    if worker_leases.is_empty() {
+        .any(|t| matches!(t.status.as_str(), "in_progress" | "done") && !t.files.is_empty());
+    if !has_leased_task {
         return Vec::new();
     }
-
     let changed = collect_git_changed_files(target, base);
-    let mut escapes = Vec::new();
+    evaluate_lease_escapes_with_fs(&changed, tasks, HOST_FS_CASE_INSENSITIVE)
+}
 
+pub(crate) fn evaluate_lease_escapes_with_fs(
+    changed: &[String],
+    tasks: &[TaskItem],
+    case_insensitive: bool,
+) -> Vec<String> {
+    let mut acc = LeaseEscapeAcc::new(case_insensitive);
+    let worker_leases = collect_worker_leases_for_verify(tasks, &mut acc);
+    if worker_leases.is_empty() {
+        return acc.escapes;
+    }
+
+    let mut seen_changed = BTreeSet::new();
     for rel in changed {
-        if is_orchestration_coordination_file(&rel) {
+        let changed_key = normalize_rel_lease_key(rel, case_insensitive);
+        if changed_key.is_empty() || !seen_changed.insert(changed_key) {
+            continue;
+        }
+        if is_orchestration_coordination_path_with_fs(rel, case_insensitive) {
             continue;
         }
         let matching_any = worker_leases
             .iter()
-            .filter(|(_, _, globs)| globs.iter().any(|m| m.is_match(&rel)))
+            .filter(|(_, globs)| globs.iter().any(|m| m.is_match(rel)))
             .count();
         let matching_disjoint = worker_leases
             .iter()
-            .filter(|(_, check_disjoint, globs)| {
-                *check_disjoint && globs.iter().any(|m| m.is_match(&rel))
+            .filter(|(check_disjoint, globs)| {
+                *check_disjoint && globs.iter().any(|m| m.is_match(rel))
             })
             .count();
         if matching_any == 0 || matching_disjoint > 1 {
-            escapes.push(rel);
+            acc.push_escape(rel.clone());
         }
     }
-    escapes
-}
-
-fn is_orchestration_coordination_file(rel: &str) -> bool {
-    matches!(
-        rel,
-        ".agents/tasks.json"
-            | ".agents/.receipt.json"
-            | ".agents/.receipt.lock"
-            | ".agents/handoff.md"
-    ) || rel.starts_with("docs/fragments/")
+    acc.escapes
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -611,4 +697,139 @@ fn emit_orchestrate_verify_report(
         }
     }
     if ok { 0 } else { 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_wave_task(id: &str, status: &str, files: &[&str]) -> TaskItem {
+        TaskItem {
+            id: id.to_string(),
+            title: format!("Task {id}"),
+            status: status.to_string(),
+            owner: Some("worker".to_string()),
+            owner_pid: None,
+            files: files.iter().map(|s| (*s).to_string()).collect(),
+            depends_on: Vec::new(),
+            evidence: Some("cargo test -> PASS".to_string()),
+            stale_lease: false,
+        }
+    }
+
+    #[test]
+    fn evaluate_lease_escapes_handles_case_folding_vs_strict_posix() {
+        let tasks = vec![make_wave_task("O-W1", "done", &["src/auth/**"])];
+        let changed = vec![
+            "Src/Auth/login.rs".to_string(),
+            ".AGENTS/tasks.json".to_string(),
+            ".agents/.tasks.lock".to_string(),
+            "Docs/Fragments/001.md".to_string(),
+        ];
+
+        let ci_res = evaluate_lease_escapes_with_fs(&changed, &tasks, true);
+        assert!(ci_res.is_empty());
+        assert_eq!(
+            evaluate_lease_escapes_with_fs(&changed, &tasks, false),
+            vec![
+                "Src/Auth/login.rs".to_string(),
+                ".AGENTS/tasks.json".to_string(),
+                "Docs/Fragments/001.md".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn evaluate_lease_escapes_flags_case_aliased_overlaps_and_malformed_globs() {
+        let dup_tasks = vec![
+            make_wave_task("O-W1", "done", &["src/auth/**"]),
+            make_wave_task("O-W2", "done", &["SRC/Auth/**"]),
+        ];
+        let changed = vec!["src/auth/login.rs".to_string()];
+
+        let ci_escapes = evaluate_lease_escapes_with_fs(&changed, &dup_tasks, true);
+        assert_eq!(ci_escapes.len(), 2);
+        assert!(ci_escapes[0].contains("duplicate lease across O-W1 and O-W2"));
+        assert_eq!(ci_escapes[1], "src/auth/login.rs");
+
+        // On strict POSIX (`case_insensitive = false`), `src/auth` and `SRC/Auth` are disjoint
+        let cs_escapes = evaluate_lease_escapes_with_fs(&changed, &dup_tasks, false);
+        assert!(cs_escapes.is_empty());
+
+        // Overlapping prefix vs child glob (`Secrets/**` vs `secrets/prod/**`)
+        let overlap_tasks = vec![
+            make_wave_task("O-W1", "in_progress", &["Secrets/**"]),
+            make_wave_task("O-W2", "in_progress", &["secrets/prod/**"]),
+        ];
+        let secret_touch = vec!["secrets/prod/key.txt".to_string()];
+        assert_eq!(
+            evaluate_lease_escapes_with_fs(&secret_touch, &overlap_tasks, true),
+            vec!["secrets/prod/key.txt".to_string()]
+        );
+
+        // Malformed lease glob fails closed instead of silently dropping
+        let bad_glob_tasks = vec![make_wave_task("O-W1", "done", &["src/{unclosed"])];
+        let bad_escapes = evaluate_lease_escapes_with_fs(&changed, &bad_glob_tasks, true);
+        assert_eq!(bad_escapes.len(), 2);
+        assert!(bad_escapes[0].contains("malformed lease glob in O-W1"));
+        assert_eq!(bad_escapes[1], "src/auth/login.rs");
+    }
+
+    #[test]
+    fn partition_units_and_shards_fold_governance_and_directory_casing() {
+        let root = Path::new("/nonexistent-interlinked-orchestrate-test");
+        let explicit = vec![
+            "agents.md".to_string(),
+            ".AGENTS/hooks.json".to_string(),
+            "CLAUDE.md".to_string(),
+            "claude.md".to_string(),
+            "src/a.rs".to_string(),
+            "SRC/a.rs".to_string(),
+            "SRC/b.rs".to_string(),
+            "crates/core/lib.rs".to_string(),
+            "Crates/Core/mod.rs".to_string(),
+        ];
+
+        let ci_units = collect_partition_units_with_fs(root, &explicit, true);
+        assert_eq!(
+            ci_units,
+            vec![
+                "crates/core/lib.rs".to_string(),
+                "Crates/Core/mod.rs".to_string(),
+                "src/a.rs".to_string(),
+                "SRC/b.rs".to_string(),
+            ]
+        );
+        let ci_shards = partition_into_disjoint_shards_with_fs(&ci_units, 4, true);
+        assert_eq!(ci_shards.len(), 2);
+        assert_eq!(
+            ci_shards[0],
+            vec![
+                "crates/core/lib.rs".to_string(),
+                "Crates/Core/mod.rs".to_string(),
+            ]
+        );
+        assert_eq!(
+            ci_shards[1],
+            vec!["src/a.rs".to_string(), "SRC/b.rs".to_string()]
+        );
+
+        let cs_units = collect_partition_units_with_fs(root, &explicit, false);
+        assert!(cs_units.contains(&"agents.md".to_string()));
+        assert!(cs_units.contains(&"claude.md".to_string()));
+        assert!(cs_units.contains(&"SRC/a.rs".to_string()));
+        let cs_shards = partition_into_disjoint_shards_with_fs(&ci_units, 4, false);
+        assert_eq!(cs_shards.len(), 4);
+    }
+
+    #[test]
+    fn strip_path_prefix_fs_handles_mixed_directory_casing() {
+        let p = Path::new("Work/MyRepo/Src/Auth/login.rs");
+        let base = Path::new("work/myrepo");
+        assert_eq!(
+            super::super::strip_path_prefix_fs(p, base, true),
+            Some("Src/Auth/login.rs".to_string())
+        );
+        assert_eq!(super::super::strip_path_prefix_fs(p, base, false), None);
+    }
 }

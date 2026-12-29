@@ -28,12 +28,18 @@ Skip defect-escape graduation (`compound-and-prune`) and periodic entropy deleti
    - Flag generic advice with no repo-specific signal, and strip volatile metrics (file counts, LOC totals) from root and sharded `AGENTS.md`.
    - Flag prose already enforced by linters, formatters, or typecheckers, and recurring prose that should graduate into `.agents/fitness.json` or `interlinked guard --target .`.
    - Flag expired `[retire-when: ...]` items (`interlinked check --target .` reports `[EXPIRED]`) and contradictions across `AGENTS.md`, `.agents/rules/`, `docs/decisions/TOMBSTONES.md`, and sharded `AGENTS.md` (Declared-over-Observed).
+   - Flag **Parametric Redundancy** (zero-delta generic LLM truisms or attitude adjectives that neither overturn a model prior, deepen a threshold/command, nor add a non-discoverable invariant) and **leaked machine-local absolute paths** (`Users/`, `home/`, or drive-letter paths) inside portable `SKILL.md`, `references/`, and `.agents/rules/` files.
 
 5. **Ephemeral hygiene:**
    - Check whether `.agents/handoff.md` is gitignored and whether a stale handoff from a finished task should be deleted.
 
 6. **Upstream freshness:**
    - Compare `.agents/interlinked.lock.json` against `upstreamManifestUrl` or run `interlinked check-update --target .` (skip if offline). Recommend a Mode 3 non-destructive upgrade (`upgrade --dry-run`) when drift is real.
+
+7. **4-Layer Instruction Trace (`Source -> Synced Copy -> Loaded Prompt Window -> Decision`) & Truncation-Unmasking Check:**
+   - Trace load-bearing rules end-to-end across `Source -> Synced Copy -> Loaded Prompt Window -> Decision` to verify rules survive shim sync and host description/file clipping in crowded catalogs.
+   - Check **Truncation Unmasking**: confirm pruning lines near a host character or line ceiling does not shift previously clipped lower text into the active prompt window where conflicting directives become unmasked.
+   - Before deleting an unfamiliar guardrail as redundant, counter-test its historical failure trigger (`git log -S`, `docs/decisions/TOMBSTONES.md`, or eval fixtures) so empirical regression defenses are never pruned as generic prose.
 
 ## Output
 

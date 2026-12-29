@@ -21,13 +21,31 @@
     "tsan": "swift test --sanitize=thread",
     "asan": "swift test --sanitize=address"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "swift-no-force-try-or-cast",
+        "glob": "Sources/**/*.swift",
+        "excludeGlobs": [
+          "**/Tests/**",
+          "**/*Tests.swift"
+        ],
+        "pattern": "\\b(try!|as!)\\s*"
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/swift-apple/rules/swift-apple.md",
       "target": ".agents/rules/swift-apple.md"
+    },
+    {
+      "source": "templates/stacks/swift-apple/skills/swift-concurrency-and-arc-audit/SKILL.md",
+      "target": ".agents/skills/swift-concurrency-and-arc-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`swift-apple.md`](./rules/swift-apple.md) — Swift 6 strict concurrency, warnings-as-errors, TSan/ASan gates, zero force-unwrap/ARC/Keychain kill-list, and atomic I/O standards."
+    "- Stack Rule: [`swift-apple.md`](./rules/swift-apple.md) — Swift 6 strict concurrency, warnings-as-errors, TSan/ASan gates, zero force-unwrap/ARC/Keychain kill-list, and atomic I/O standards.",
+    "- Stack Skill: [`swift-concurrency-and-arc-audit`](./skills/swift-concurrency-and-arc-audit/SKILL.md) — Audit Swift 6 actor isolation, Span/Sendable ownership, task cancellation, leaks memgraphs, and signing parity."
   ]
 }

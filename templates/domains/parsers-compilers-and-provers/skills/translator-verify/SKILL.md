@@ -9,6 +9,7 @@ Prove soundness, algebraic laws, deterministic output, and crash-free error hand
 
 ## Ground Rules
 
+- **Immediate Post-Edit Userspace Gate:** Run affected parser/compiler/codec tests and downstream compiled-program execution tests **immediately** after every edit before stacking further changes—never break valid userspace inputs, wire formats, or diagnostic contracts.
 - **Soundness First:** A false-positive verification pass, silent miscompilation, or silent data corruption in a codec is a **Blocker**.
 - **Honest Stage/Backend Reporting:** Explicitly state which stages, backends, or format profiles were tested—never extrapolate one backend's results to another.
 

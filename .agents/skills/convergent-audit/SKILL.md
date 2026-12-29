@@ -42,6 +42,7 @@ Model every **Candidate Finding** as an **O'Hearn Incorrectness Logic under-appr
 2. **Concrete Reachability Witness:** Explicit input and call/dataflow trace from untrusted `Source` (satisfying $P$) to fault/`Sink` ($Q$).
 3. **Impact & Class:** Concrete failure mode + CWE/invariant violated.
 4. **Severity:** `Blocker` (exploitable RCE/Auth bypass/data loss/crash), `High`, `Medium`, or `Low`.
+5. **Attack-Chain Composition Pass:** Combine lower-severity (`Low` / `Medium`) primitives that share **mutable state, principal/session authority, or a timing/race window** into multi-step exploit chains (`[P_1] C_1 [Q_1]` composed with `[Q_1] C_2 [\text{err}: Q_2]`), elevating severity whenever chained primitives cross a `High` or `Blocker` boundary.
 
 ## Phase 4: Symmetric Adversarial Retraction Pass (Hoare Disproof, `cs.LO`)
 
@@ -54,6 +55,7 @@ Before reporting any candidate to the user, run a **fresh-context retraction pas
 
 1. Fix confirmed `Blocker` / `High` findings (with user approval for Tier 3 changes), adding a **regression test, PBT invariant, or deterministic lint rule** for each fix so it can never recur.
 2. Run one final **Convergence Check** over only the fix diff + deterministic gate to confirm **0 new confirmed Blocker/High/Medium findings** were introduced.
+   - **Moved / Refactored Symbol Tracking:** Never clear a finding merely because its original `file:line` vanished or shifted—track renamed, extracted, inlined, or relocated symbols across files (`git diff -M -C`, LSP references, and body-pattern search) to confirm the vulnerable `Source -> Sink` path was genuinely remediated rather than moved out of view.
 3. Update `docs/assurance-ledger.md` with verified commit SHA, newly verified surfaces, and any user-approved `Accepted Risk` entries.
 4. Issue an explicit **Assurance Verdict**:
    - **`PASS — Release-Ready`**: Deterministic gate green, 100% in-scope surfaces adjudicated, 0 open Blocker/High, convergence delta = 0, residual risks signed off.

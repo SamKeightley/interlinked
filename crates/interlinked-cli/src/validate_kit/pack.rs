@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use interlinked_core::json::{JsonValue, parse_json};
-use interlinked_core::markdown::parse_frontmatter;
+use interlinked_core::markdown::{parse_frontmatter, validate_frontmatter_yaml12};
 use interlinked_core::pattern::{GlobMatcher, NfaRegex};
 
 use super::PackValidationReport;
@@ -634,7 +634,20 @@ fn validate_pack_file_contents(
     }
 }
 
+pub(crate) fn check_frontmatter_yaml12_strict(
+    src_label: &str,
+    content: &str,
+    errors: &mut Vec<String>,
+) -> bool {
+    let issues = validate_frontmatter_yaml12(content);
+    for issue in &issues {
+        errors.push(format!("{src_label}:{}: {}", issue.line, issue.message));
+    }
+    issues.is_empty()
+}
+
 pub(crate) fn validate_rule_frontmatter(src_label: &str, content: &str, errors: &mut Vec<String>) {
+    let _ = check_frontmatter_yaml12_strict(src_label, content, errors);
     let Some(fm) = parse_frontmatter(content) else {
         errors.push(format!(
             "Missing or invalid YAML frontmatter in {src_label}"
@@ -656,6 +669,7 @@ pub(crate) fn validate_skill_frontmatter(
     parent_folder: &str,
     errors: &mut Vec<String>,
 ) {
+    let _ = check_frontmatter_yaml12_strict(src_label, content, errors);
     let Some(fm) = parse_frontmatter(content) else {
         errors.push(format!(
             "Missing or invalid YAML frontmatter in {src_label}"
@@ -698,5 +712,35 @@ pub(crate) fn validate_skill_frontmatter(
                 "SKILL.md description must not contain '<' or '>' in {src_label}"
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_and_skill_frontmatter_enforce_strict_yaml12_scalars() {
+        let mut errs = Vec::new();
+        let bad_rule = "---\ndescription: Tier 2/3: unquoted colon\n---\n# Rule\n";
+        validate_rule_frontmatter("rules/bad.md", bad_rule, &mut errs);
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("rules/bad.md:2:"));
+
+        errs.clear();
+        let ok_rule = "---\ndescription: \"Tier 2/3: quoted colon\"\n---\n# Rule\n";
+        validate_rule_frontmatter("rules/ok.md", ok_rule, &mut errs);
+        assert!(errs.is_empty());
+
+        let dir = "demo-skill";
+        let bad_skill = "---\nname: demo-skill\ndescription: Step 1: plan. Skip trivial.\n---\n";
+        validate_skill_frontmatter("SKILL.md", bad_skill, dir, dir, &mut errs);
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("SKILL.md:3:"));
+
+        errs.clear();
+        let ok_skill = "---\nname: demo-skill\ndescription: \"Step 1: plan. Skip trivial.\"\n---\n";
+        validate_skill_frontmatter("SKILL.md", ok_skill, dir, dir, &mut errs);
+        assert!(errs.is_empty());
     }
 }

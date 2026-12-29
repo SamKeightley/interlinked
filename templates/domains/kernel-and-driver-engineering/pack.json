@@ -1,0 +1,23 @@
+{
+  "id": "kernel-and-driver-engineering",
+  "name": "OS Kernels, Drivers, eBPF & Hardware Memory Ordering",
+  "description": "High-assurance OS kernel, device driver, hypervisor, eBPF, DMA, and weak-memory hardware standards: sleepability/IRQ lock hierarchies, Sparse __user/__iomem/__rcu/__bitwise separation, LKMM/RCU & Armv8/v9 barriers, DMA cacheline isolation, LIFO ERR_PTR unwinds, eBPF verifier bounds, and sacred uapi ABI permanence.",
+  "files": [
+    {
+      "source": "templates/domains/kernel-and-driver-engineering/rules/kernel-and-driver-engineering.md",
+      "target": ".agents/rules/kernel-and-driver-engineering.md"
+    },
+    {
+      "source": "templates/domains/kernel-and-driver-engineering/skills/kernel-and-driver-audit/SKILL.md",
+      "target": ".agents/skills/kernel-and-driver-audit/SKILL.md"
+    },
+    {
+      "source": "templates/domains/kernel-and-driver-engineering/skills/kernel-and-driver-audit/references/lkmm-arm-and-driver-checklist.md",
+      "target": ".agents/skills/kernel-and-driver-audit/references/lkmm-arm-and-driver-checklist.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`kernel-and-driver-engineering.md`](./rules/kernel-and-driver-engineering.md) — IRQ/sleepability context rules, Sparse address spaces, LKMM/RCU & Armv8/v9 barriers, DMA cacheline isolation, ERR_PTR LIFO unwinds, eBPF verifier bounds, & sacred uapi permanence.",
+    "- Skill: [`kernel-and-driver-audit`](./skills/kernel-and-driver-audit/SKILL.md) — Audit kernel, driver, DMA, RCU/LKMM, Arm barrier, eBPF, and uapi changes for concurrency, hardware ordering, and ABI permanence."
+  ]
+}

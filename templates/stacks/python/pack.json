@@ -19,6 +19,18 @@
     "securityGate": "ruff check --select S . && pip-audit"
   },
   "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "python-no-unsafe-exec-or-pickle",
+        "glob": "{src,app}/**/*.py",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/test_*.py",
+          "**/*_test.py"
+        ],
+        "pattern": "\\b(pickle\\.loads|eval|exec)\\s*\\("
+      }
+    ],
     "maxFileLines": [
       {
         "name": "python-module-line-cap",
@@ -37,9 +49,14 @@
     {
       "source": "templates/stacks/python/rules/python.md",
       "target": ".agents/rules/python.md"
+    },
+    {
+      "source": "templates/stacks/python/skills/python-boundary-and-type-audit/SKILL.md",
+      "target": ".agents/skills/python-boundary-and-type-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`python.md`](./rules/python.md) — Python Ruff/Pyright/pip-audit gates, unsafe deserialization/shell kill-list, fitness functions, and Hypothesis PBT standards."
+    "- Stack Rule: [`python.md`](./rules/python.md) — Python Ruff/Pyright/pip-audit gates, unsafe deserialization/shell kill-list, fitness functions, and Hypothesis PBT standards.",
+    "- Stack Skill: [`python-boundary-and-type-audit`](./skills/python-boundary-and-type-audit/SKILL.md) — Audit Python boundary schemas, uv/PEP 735 locks, asyncio event-loop non-blocking, and safe deserialization."
   ]
 }

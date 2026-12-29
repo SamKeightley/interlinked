@@ -363,8 +363,13 @@ pub(super) fn is_c_cpp_path(path: &str) -> bool {
     })
 }
 
+pub(super) fn is_blood_path(path: &str) -> bool {
+    path_ext(path).is_some_and(|e| e.eq_ignore_ascii_case("blood"))
+}
+
 pub(super) fn is_supported_source_path(path: &str) -> bool {
     is_rust_path(path)
+        || is_blood_path(path)
         || is_python_path(path)
         || is_ts_js_path(path)
         || is_go_path(path)
@@ -384,9 +389,10 @@ pub(super) fn extract_file_symbols(
     }
 
     let is_py = is_python_path(rel_path);
-    let is_ts = !is_py && is_ts_js_path(rel_path);
-    let is_go = !is_py && !is_ts && is_go_path(rel_path);
-    let is_c = !is_py && !is_ts && !is_go && is_c_cpp_path(rel_path);
+    let is_blood = !is_py && is_blood_path(rel_path);
+    let is_ts = !is_py && !is_blood && is_ts_js_path(rel_path);
+    let is_go = !is_py && !is_blood && !is_ts && is_go_path(rel_path);
+    let is_c = !is_py && !is_blood && !is_ts && !is_go && is_c_cpp_path(rel_path);
 
     let mut display = Vec::new();
     let mut seen = BTreeSet::new();
@@ -394,6 +400,8 @@ pub(super) fn extract_file_symbols(
         let trimmed = line.trim();
         let sym = if is_py {
             extract_python_symbol(trimmed)
+        } else if is_blood {
+            extract_blood_symbol(trimmed)
         } else if is_ts {
             extract_ts_js_symbol(trimmed)
         } else if is_go {
@@ -733,6 +741,38 @@ fn extract_c_cpp_symbol(trimmed: &str) -> Option<String> {
             .first()
             .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
     valid.then(|| candidate.to_string())
+}
+
+fn extract_blood_symbol(trimmed: &str) -> Option<String> {
+    if trimmed.starts_with("//") || trimmed.starts_with('@') {
+        return None;
+    }
+    let mut rest = trimmed;
+    while let Some(after) = rest
+        .strip_prefix("pub ")
+        .or_else(|| rest.strip_prefix("priv "))
+        .or_else(|| rest.strip_prefix("linear "))
+        .or_else(|| rest.strip_prefix("shareable "))
+        .or_else(|| rest.strip_prefix("extern "))
+    {
+        rest = after.trim_start();
+    }
+    for kw in [
+        "fn ", "struct ", "enum ", "trait ", "service ", "layer ", "bundle ", "type ", "const ",
+    ] {
+        if let Some(after_kw) = rest.strip_prefix(kw) {
+            let after_kw = after_kw.trim_start();
+            if kw == "fn "
+                && let Some((recv, method)) = after_kw.split_once('.')
+                && take_ident(recv).is_some_and(|id| id == recv)
+                && let Some(m) = take_ident(method)
+            {
+                return Some(m);
+            }
+            return take_ident(after_kw);
+        }
+    }
+    None
 }
 
 fn take_ident(s: &str) -> Option<String> {

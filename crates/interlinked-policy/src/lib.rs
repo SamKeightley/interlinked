@@ -562,6 +562,12 @@ fn is_l1_family(family: &str) -> bool {
             | "go test"
             | "go vet"
             | "zig test"
+            | "blood test"
+            | "blood check"
+            | "blood lint"
+            | "blood guide"
+            | "blood map"
+            | "blood show"
             | "ctest"
             | "dotnet test"
             | "swift test"
@@ -577,6 +583,9 @@ fn is_l2_extra_family(family: &str) -> bool {
             | "cargo fetch"
             | "go build"
             | "zig build"
+            | "blood build"
+            | "blood bench"
+            | "blood profile"
             | "dotnet build"
             | "cmake"
             | "make"
@@ -1003,6 +1012,14 @@ mod tests {
         assert_eq!(normalize_command_family("npm test"), "npm test");
         assert_eq!(normalize_command_family("pnpm test"), "pnpm test");
         assert_eq!(normalize_command_family("go test ./..."), "go test");
+        assert_eq!(
+            normalize_command_family("BLOOD_TOOLCHAIN=local blood test src/vault.blood -k lock"),
+            "blood test"
+        );
+        assert_eq!(
+            normalize_command_family("blood check --frozen"),
+            "blood check"
+        );
         assert_eq!(normalize_command_family("ls -la"), "ls");
         assert_eq!(normalize_command_family("cat README.md"), "cat");
         assert_eq!(normalize_command_family("rg pattern src/"), "rg");
@@ -1223,6 +1240,11 @@ mod tests {
             evaluate_command(&l1, "git status && cargo clippy && interlinked doctor").decision,
             Decision::Allow
         );
+        assert_eq!(
+            evaluate_command(&l1, "blood test && blood check && blood lint").decision,
+            Decision::Allow
+        );
+        assert_eq!(evaluate_command(&l1, "blood build").decision, Decision::Ask);
         assert_eq!(evaluate_command(&l1, "cargo build").decision, Decision::Ask);
         assert_eq!(
             evaluate_command(&l1, "git commit -m \"feat: ok\"").decision,

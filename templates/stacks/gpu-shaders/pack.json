@@ -7,7 +7,8 @@
     "*.slang",
     "*.hlsl",
     "*.cu",
-    "*.glsl"
+    "*.glsl",
+    "*.metal"
   ],
   "globs": [
     "**/*.wgsl",
@@ -15,6 +16,7 @@
     "**/*.hlsl",
     "**/*.cu",
     "**/*.glsl",
+    "**/*.metal",
     "**/*.comp",
     "**/*.frag",
     "**/*.vert"
@@ -28,7 +30,20 @@
     "compileHlsl": "dxc -T cs_6_6 -E main -WX <shader.hlsl>",
     "compileSlang": "slangc -warnings-as-errors all -target spirv <shader.slang> -o <out.spv>",
     "compileCuda": "nvcc --ptxas-options=-v -Xcompiler -Wall,-Werror <kernel.cu>",
+    "compileMetal": "xcrun -sdk macosx metal -c -Wall -Wextra -Werror <shader.metal> -o <out.air>",
     "lint": "glslangValidator -V <shader.glsl> && spirv-val <shader.spv>"
+  },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "shader-no-unbounded-while-true",
+        "glob": "**/*.{wgsl,slang,hlsl,glsl,metal}",
+        "excludeGlobs": [
+          "**/tests/**"
+        ],
+        "pattern": "while\\s*\\(\\s*true\\s*\\)"
+      }
+    ]
   },
   "files": [
     {

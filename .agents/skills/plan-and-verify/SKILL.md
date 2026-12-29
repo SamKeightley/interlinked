@@ -29,8 +29,8 @@ Tier 2/3 spine: plan, implement, verify, and report evidence. Fan out only throu
    - Halt only for: unplanned irreversible or destructive scope, missing secret or access, or the 2-hypothesis stop (finish independent steps first).
    - Make focused edits mirroring Canonical Examples. No drive-by refactors.
 
-4. **Verify:**
-   - Iterate Single Test, then Affected / Package Test, then the full applicable suite after final edits.
+4. **Verify (Immediately After Every Edit — Never Break Userspace):**
+   - Test **immediately** after each logical code edit before stacking subsequent edits: run Single Test, then Affected / Package & Userspace/Consumer Contract tests (CLI/API/ABI/wire compatibility), then the full applicable suite after final edits.
    - If two hypotheses fail, switch to `systematic-debug`.
 
 5. **Review:**

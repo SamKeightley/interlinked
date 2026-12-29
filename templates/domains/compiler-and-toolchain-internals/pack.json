@@ -1,0 +1,23 @@
+{
+  "id": "compiler-and-toolchain-internals",
+  "name": "Compiler Backends, IR Semantics, ABI Lowering & Binary Toolchains",
+  "description": "High-assurance compiler middle-end/backend, JIT, FFI, and binary-toolchain standards: LLVM poison/undef/freeze lattice, pointer provenance & TBAA effective types, cross-OS target C-ABI coercion, canonicalization-vs-lowering pass pipelines (LLVM/MLIR/GCC), extended inline asm constraints, Arm64 PoU I/D-cache sync, LTO/linker SHF_GNU_RETAIN & BTI property integrity, DWARF CFI unwinds, and Alive2/UB-gated reduction.",
+  "files": [
+    {
+      "source": "templates/domains/compiler-and-toolchain-internals/rules/compiler-and-toolchain-internals.md",
+      "target": ".agents/rules/compiler-and-toolchain-internals.md"
+    },
+    {
+      "source": "templates/domains/compiler-and-toolchain-internals/skills/compiler-and-abi-audit/SKILL.md",
+      "target": ".agents/skills/compiler-and-abi-audit/SKILL.md"
+    },
+    {
+      "source": "templates/domains/compiler-and-toolchain-internals/skills/compiler-and-abi-audit/references/abi-ir-and-toolchain-matrix.md",
+      "target": ".agents/skills/compiler-and-abi-audit/references/abi-ir-and-toolchain-matrix.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`compiler-and-toolchain-internals.md`](./rules/compiler-and-toolchain-internals.md) — IR poison/freeze & provenance, target C-ABI lowering, canonicalization-vs-lowering passes, inline asm & JIT I/D-cache sync, LTO/SHF_GNU_RETAIN, & DWARF CFI.",
+    "- Skill: [`compiler-and-abi-audit`](./skills/compiler-and-abi-audit/SKILL.md) — Audit compiler IR transforms, target C-ABI lowering, inline asm constraints, JIT cache maintenance, LTO/linker retention, and CFI unwinds."
+  ]
+}

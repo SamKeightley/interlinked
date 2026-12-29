@@ -20,13 +20,31 @@
     "securityGate": "mix deps.audit && mix sobelow --config",
     "depGraph": "mix xref graph --label compile-connected"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "elixir-no-dynamic-string-to-atom",
+        "glob": "lib/**/*.ex",
+        "excludeGlobs": [
+          "**/test/**",
+          "**/*.exs"
+        ],
+        "pattern": "\\bString\\.to_atom\\s*\\("
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/elixir-beam/rules/elixir-beam.md",
       "target": ".agents/rules/elixir-beam.md"
+    },
+    {
+      "source": "templates/stacks/elixir-beam/skills/otp-supervision-and-mailbox-audit/SKILL.md",
+      "target": ".agents/skills/otp-supervision-and-mailbox-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`elixir-beam.md`](./rules/elixir-beam.md) — Elixir/BEAM gates (`mix test`, `mix format`, `credo --strict`, `dialyzer`, `deps.audit`/`sobelow`), atom/OTP/mailbox/Ecto kill-list, and StreamData PBT."
+    "- Stack Rule: [`elixir-beam.md`](./rules/elixir-beam.md) — Elixir/BEAM gates (`mix test`, `mix format`, `credo --strict`, `dialyzer`, `deps.audit`/`sobelow`), atom/OTP/mailbox/Ecto kill-list, and StreamData PBT.",
+    "- Stack Skill: [`otp-supervision-and-mailbox-audit`](./skills/otp-supervision-and-mailbox-audit/SKILL.md) — Audit OTP supervision topologies, non-blocking GenServer init, bounded mailboxes, atom safety, and Ecto boundaries."
   ]
 }

@@ -19,6 +19,18 @@
     "fullTest": "nix flake check",
     "lint": "nixfmt --check ."
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "nix-no-impure-current-time-or-system",
+        "glob": "**/*.nix",
+        "excludeGlobs": [
+          "**/tests/**"
+        ],
+        "pattern": "\\bbuiltins\\.(currentTime|currentSystem)\\b"
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/nix-and-hermetic-builds/rules/nix-and-hermetic-builds.md",
@@ -27,10 +39,15 @@
     {
       "source": "templates/stacks/nix-and-hermetic-builds/skills/nix-and-hermetic-builds-assurance/SKILL.md",
       "target": ".agents/skills/nix-and-hermetic-builds-assurance/SKILL.md"
+    },
+    {
+      "source": "templates/stacks/nix-and-hermetic-builds/skills/hermetic-build-audit/SKILL.md",
+      "target": ".agents/skills/hermetic-build-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`nix-and-hermetic-builds.md`](./rules/nix-and-hermetic-builds.md) — Locked inputs, pure derivations, native vs target inputs, and CI/dev-shell parity.",
-    "- Stack Skill: [`nix-and-hermetic-builds-assurance`](./skills/nix-and-hermetic-builds-assurance/SKILL.md) — Audit flake locks, derivation purity, and hermetic CI parity."
+    "- Stack Rule: [`nix-and-hermetic-builds.md`](./rules/nix-and-hermetic-builds.md) — Locked inputs, pure derivations, strictDeps cross-inputs, disallowedReferences closure guards, zero IFD, and CI/dev-shell parity.",
+    "- Stack Skill: [`nix-and-hermetic-builds-assurance`](./skills/nix-and-hermetic-builds-assurance/SKILL.md) — Audit flake locks, derivation purity, and hermetic CI parity.",
+    "- Stack Skill: [`hermetic-build-audit`](./skills/hermetic-build-audit/SKILL.md) — Audit Nix/Bazel strictDeps cross-inputs, closure bloat, IFD/fileset purity, and lazy final: prev: overlay recursion."
   ]
 }

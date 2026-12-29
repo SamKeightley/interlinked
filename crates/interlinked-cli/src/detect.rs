@@ -26,6 +26,7 @@ const SKIP_DIRS: &[&str] = &[
     ".venv",
     "venv",
     "__pycache__",
+    ".blood",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -128,8 +129,16 @@ fn mentions_scientific_token(text: &str) -> bool {
 }
 
 fn glob_match(name: &str, pat: &str) -> bool {
-    if let Some(suffix) = pat.strip_prefix("*.") {
-        return name.ends_with(&format!(".{suffix}")) || name.ends_with(suffix);
+    if let Some(suffix) = pat.strip_prefix("*.")
+        && !suffix.contains(['/', '*', '?'])
+    {
+        let dot_ext = format!(".{}", suffix.to_ascii_lowercase());
+        return name.to_ascii_lowercase().ends_with(&dot_ext);
+    }
+    if pat.contains(['*', '?', '{'])
+        && let Ok(matcher) = interlinked_core::pattern::GlobMatcher::compile_for_fs(pat, true)
+    {
+        return matcher.is_match(name);
     }
     name.eq_ignore_ascii_case(pat)
 }
@@ -233,11 +242,12 @@ fn detect_graphics_and_game_domains(
     valid: &BTreeSet<String>,
     domains: &mut Vec<String>,
 ) {
-    if scan
-        .exts
-        .iter()
-        .any(|e| matches!(e.as_str(), ".wgsl" | ".glsl" | ".slang" | ".hlsl"))
-    {
+    if scan.exts.iter().any(|e| {
+        matches!(
+            e.as_str(),
+            ".wgsl" | ".glsl" | ".slang" | ".hlsl" | ".metal"
+        )
+    }) {
         push_domain(domains, valid, "graphics-rendering");
         push_domain(domains, valid, "systems-and-hardware");
     }
@@ -345,6 +355,78 @@ fn detect_specialized_domains(
     {
         push_domain(domains, valid, "control-and-robotics");
     }
+    if scan
+        .names
+        .iter()
+        .any(|n| matches!(n.as_str(), "kbuild" | "kconfig" | "vmlinux.h") || n.ends_with(".bpf.c"))
+    {
+        push_domain(domains, valid, "kernel-and-driver-engineering");
+    }
+    if scan
+        .exts
+        .iter()
+        .any(|e| matches!(e.as_str(), ".td" | ".mlir" | ".ll"))
+    {
+        push_domain(domains, valid, "compiler-and-toolchain-internals");
+        push_domain(domains, valid, "parsers-compilers-and-provers");
+    }
+    detect_creative_and_vmm_domains(scan, valid, domains);
+}
+
+fn detect_creative_and_vmm_domains(
+    scan: &RepoScan,
+    valid: &BTreeSet<String>,
+    domains: &mut Vec<String>,
+) {
+    if scan
+        .exts
+        .iter()
+        .any(|e| matches!(e.as_str(), ".otio" | ".fcpxml" | ".vst3" | ".clap"))
+        || scan.names.iter().any(|n| {
+            matches!(
+                n.as_str(),
+                "remotion.config.ts" | "remotion.config.js" | "remotion.config.mjs"
+            )
+        })
+    {
+        push_domain(domains, valid, "media-audio-video");
+    }
+    if scan.exts.iter().any(|e| {
+        matches!(
+            e.as_str(),
+            ".typ" | ".docx" | ".pptx" | ".xlsx" | ".idml" | ".ufo" | ".glyphs"
+        )
+    }) {
+        push_domain(domains, valid, "document-typography-and-layout");
+    }
+    if scan.exts.iter().any(|e| {
+        matches!(
+            e.as_str(),
+            ".step"
+                | ".stp"
+                | ".iges"
+                | ".igs"
+                | ".brep"
+                | ".scad"
+                | ".usd"
+                | ".usda"
+                | ".usdc"
+                | ".3mf"
+        )
+    }) {
+        push_domain(domains, valid, "cad-geometry-and-procedural");
+    }
+    if scan
+        .dirs
+        .iter()
+        .any(|d| matches!(d.as_str(), "kvm" | "virtio" | "vmm" | "hypervisor"))
+        || scan
+            .names
+            .iter()
+            .any(|n| n == "seccomp.json" || n.ends_with(".seccomp"))
+    {
+        push_domain(domains, valid, "virtualization-and-sandboxing");
+    }
 }
 
 pub(crate) fn match_preset(manifest: &JsonValue, domains: &[String]) -> Option<String> {
@@ -428,6 +510,83 @@ mod tests {
             detect_domains(&manifest, &urdf_scan, &[])
                 .contains(&"control-and-robotics".to_string())
         );
+    }
+
+    #[test]
+    fn detects_packs_creative_vmm_workflows_and_rejects_dotless_suffixes() {
+        let full_manifest =
+            Registry::with_live_root(std::path::PathBuf::from("__nonexistent_test_registry__"))
+                .manifest_json()
+                .unwrap();
+        let mut blood_scan = RepoScan::default();
+        blood_scan.names.insert("package.blood".to_string());
+        blood_scan.exts.insert(".blood".to_string());
+        blood_scan.files.push("package.blood".to_string());
+        blood_scan.files.push("src/main.blood".to_string());
+        let blood_packs = detect_packs_from_scan(Path::new("."), &full_manifest, &blood_scan);
+        assert!(blood_packs.contains(&"blood".to_string()));
+
+        let mut kern_scan = RepoScan::default();
+        kern_scan.names.insert("kbuild".to_string());
+        kern_scan.names.insert("xdp_filter.bpf.c".to_string());
+        kern_scan.files.push("drivers/net/Kbuild".to_string());
+        let kern_domains = detect_domains(&full_manifest, &kern_scan, &[]);
+        assert!(kern_domains.contains(&"kernel-and-driver-engineering".to_string()));
+
+        let mut llvm_scan = RepoScan::default();
+        llvm_scan.exts.insert(".td".to_string());
+        llvm_scan.exts.insert(".mlir".to_string());
+        llvm_scan.files.push("dialect/Ops.td".to_string());
+        let llvm_domains = detect_domains(&full_manifest, &llvm_scan, &[]);
+        assert!(llvm_domains.contains(&"compiler-and-toolchain-internals".to_string()));
+        assert!(llvm_domains.contains(&"parsers-compilers-and-provers".to_string()));
+
+        let mut metal_scan = RepoScan::default();
+        metal_scan.exts.insert(".metal".to_string());
+        metal_scan.names.insert("tonemap.metal".to_string());
+        metal_scan.files.push("shaders/tonemap.metal".to_string());
+        assert!(
+            detect_packs_from_scan(Path::new("."), &full_manifest, &metal_scan)
+                .contains(&"gpu-shaders".to_string())
+        );
+        assert!(
+            detect_domains(&full_manifest, &metal_scan, &[])
+                .contains(&"graphics-rendering".to_string())
+        );
+
+        let mut creative_scan = RepoScan::default();
+        creative_scan.exts.insert(".otio".to_string());
+        creative_scan.exts.insert(".typ".to_string());
+        creative_scan.exts.insert(".step".to_string());
+        creative_scan.dirs.insert("virtio".to_string());
+        creative_scan.files.push("timeline/edit.otio".to_string());
+        let creative_domains = detect_domains(&full_manifest, &creative_scan, &[]);
+        assert!(creative_domains.contains(&"media-audio-video".to_string()));
+        assert!(creative_domains.contains(&"document-typography-and-layout".to_string()));
+        assert!(creative_domains.contains(&"cad-geometry-and-procedural".to_string()));
+        assert!(creative_domains.contains(&"virtualization-and-sandboxing".to_string()));
+
+        let mut wf_scan = RepoScan::default();
+        wf_scan.names.insert("ci.yml".to_string());
+        wf_scan.exts.insert(".yml".to_string());
+        wf_scan.files.push(".github/workflows/ci.yml".to_string());
+        let wf_packs =
+            detect_packs_from_scan(Path::new("__nonexistent_dir__"), &full_manifest, &wf_scan);
+        assert!(wf_packs.contains(&"shell-and-automation".to_string()));
+
+        let mut dotless_scan = RepoScan::default();
+        for n in ["publish", "icu", "psql"] {
+            dotless_scan.names.insert(n.to_string());
+            dotless_scan.files.push(format!("bin/{n}"));
+        }
+        let dotless_packs = detect_packs_from_scan(
+            Path::new("__nonexistent_dir__"),
+            &full_manifest,
+            &dotless_scan,
+        );
+        assert!(!dotless_packs.contains(&"shell-and-automation".to_string()));
+        assert!(!dotless_packs.contains(&"gpu-shaders".to_string()));
+        assert!(!dotless_packs.contains(&"sql".to_string()));
     }
 
     #[test]

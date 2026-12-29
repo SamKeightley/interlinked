@@ -1,0 +1,86 @@
+{
+  "id": "blood",
+  "name": "Blood",
+  "description": "High-assurance Blood conventions: blood test/check/lint/profile deterministic gates, zero-GC mutable value semantics & view borrowing, explicit needs/fails service layers, package.blood capability sandboxing, refinement types & proof-guided SIMD bounds elision, std.Tape property shrinking, and pkg/verify model checking.",
+  "detectFiles": [
+    "package.blood",
+    "workspace.blood",
+    "blood-lint.json",
+    "*.blood"
+  ],
+  "globs": [
+    "**/*.blood",
+    "package.blood",
+    "workspace.blood",
+    "blood-lint.json"
+  ],
+  "recommendedCommands": {
+    "singleTest": "blood test <path_or_symbol> -k <filter>",
+    "affectedTest": "blood test <file.blood>",
+    "fullTest": "blood test && blood check && blood lint",
+    "typecheck": "blood check",
+    "lint": "blood lint",
+    "deadCode": "blood lint --dead",
+    "buildRelease": "blood build",
+    "buildDev": "blood build --dev",
+    "sanitizerTests": "blood test --engine native --asan",
+    "profileProofs": "blood profile --prove <entry>"
+  },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "blood-no-block-comments",
+        "glob": "**/*.blood",
+        "pattern": "/\\*"
+      },
+      {
+        "name": "blood-no-silent-catch-unit",
+        "glob": "**/*.blood",
+        "excludeGlobs": [
+          "**/*_tests.blood",
+          "**/*_spec.blood",
+          "**/tests.blood"
+        ],
+        "pattern": "_\\s*=>\\s*\\(\\s*\\)"
+      }
+    ],
+    "maxFileLines": [
+      {
+        "name": "blood-module-line-cap",
+        "glob": "**/*.blood",
+        "excludeGlobs": [
+          "**/*_tests.blood",
+          "**/*_spec.blood",
+          "**/tests.blood"
+        ],
+        "maxLines": 1500
+      }
+    ]
+  },
+  "files": [
+    {
+      "source": "templates/stacks/blood/rules/blood.md",
+      "target": ".agents/rules/blood.md"
+    },
+    {
+      "source": "templates/stacks/blood/skills/blood-assurance/SKILL.md",
+      "target": ".agents/skills/blood-assurance/SKILL.md"
+    },
+    {
+      "source": "templates/stacks/blood/skills/blood-assurance/references/syntax-types-and-ownership.md",
+      "target": ".agents/skills/blood-assurance/references/syntax-types-and-ownership.md"
+    },
+    {
+      "source": "templates/stacks/blood/skills/blood-assurance/references/effects-verification-and-derives.md",
+      "target": ".agents/skills/blood-assurance/references/effects-verification-and-derives.md"
+    },
+    {
+      "source": "templates/stacks/blood/skills/blood-assurance/references/toolchain-packages-and-diagnostics.md",
+      "target": ".agents/skills/blood-assurance/references/toolchain-packages-and-diagnostics.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Rule: [`blood.md`](./rules/blood.md) — Blood deterministic gates (blood test/check/lint), view/mut/linear ownership, needs/fails/provide effects, capability grants, proof-guided SIMD, and pre-alpha crypto/trap kill-list.",
+    "- Stack Skill: [`blood-assurance`](./skills/blood-assurance/SKILL.md) — Build, migrate, and audit Blood code across ownership views, capability layers, refinements, std.Tape/verify.spec proofs, and @derive metaprogramming."
+  ]
+}

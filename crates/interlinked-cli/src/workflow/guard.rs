@@ -5,13 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use interlinked_core::json::JsonValue;
-use interlinked_core::pattern::GlobMatcher;
+use interlinked_core::pattern::{GlobMatcher, HOST_FS_CASE_INSENSITIVE};
 use interlinked_core::secrets::{is_blocked_secret_filename, scan_secrets};
-use interlinked_mcp::tasks::load_tasks;
+use interlinked_mcp::tasks::{TaskItem, load_tasks};
 
 use super::{
     has_git_head, is_agents_governance_path, is_git_worktree, is_governance_companion_path,
-    resolve_within_target, run_git_stdout, run_git_stdout_bytes, split_nul_paths,
+    is_orchestration_coordination_path_with_fs, normalize_rel_lease_key, resolve_within_target,
+    run_git_stdout, run_git_stdout_bytes, split_nul_paths, strip_path_prefix_fs,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -230,11 +231,20 @@ fn is_forbidden_ai_trailer(line: &str) -> bool {
 }
 
 fn blocked_path_reason(rel_posix: &str) -> Option<String> {
-    let rel = rel_posix.trim_start_matches("./").replace('\\', "/");
-    if rel == ".agents/handoff.md" || rel == ".agents/.receipt.json" {
+    blocked_path_reason_with_fs(rel_posix, HOST_FS_CASE_INSENSITIVE)
+}
+
+fn blocked_path_reason_with_fs(rel_posix: &str, case_insensitive: bool) -> Option<String> {
+    let clean = rel_posix.replace('\\', "/");
+    let rel = clean.trim_start_matches("./");
+    let key = normalize_rel_lease_key(rel_posix, case_insensitive);
+    if matches!(
+        key.as_str(),
+        ".agents/handoff.md" | ".agents/.receipt.json" | ".agents/.receipt.lock"
+    ) {
         return Some(format!("ephemeral file '{rel}' must remain gitignored"));
     }
-    if is_blocked_secret_filename(&rel) {
+    if is_blocked_secret_filename(rel) {
         return Some(format!("sensitive secret or key file '{rel}'"));
     }
     None
@@ -448,14 +458,25 @@ fn check_scan_paths(
         .unwrap_or_else(|_| target.to_path_buf());
     let mut scanned = 0usize;
     for path in files_to_scan {
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        let canon_p = match path.canonicalize() {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let Some(rel) = strip_path_prefix_fs(&canon_p, &canon_target, HOST_FS_CASE_INSENSITIVE)
+        else {
+            let escaped = path.to_string_lossy().replace('\\', "/");
+            violations.push(GuardViolation {
+                kind: "path-outside-target".to_string(),
+                file: escaped.clone(),
+                line: None,
+                message: format!("Resolved scan file escapes target directory: {escaped}"),
+            });
+            continue;
+        };
         scanned += 1;
-        let canon_p = path.canonicalize().unwrap_or_else(|_| path.clone());
-        let rel = canon_p
-            .strip_prefix(&canon_target)
-            .or_else(|_| path.strip_prefix(target))
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
         touched_paths.insert(rel.clone());
 
         if let Some(reason) = blocked_path_reason(&rel) {
@@ -483,6 +504,12 @@ fn check_scan_paths(
     scanned
 }
 
+struct CompiledOwnerLeases {
+    has_own_lease: bool,
+    own_matchers: Vec<GlobMatcher>,
+    peer_leases: Vec<(String, String, Vec<GlobMatcher>)>,
+}
+
 fn check_owner_leases(
     target: &Path,
     owner: &str,
@@ -495,38 +522,32 @@ fn check_owner_leases(
     let Ok(tasks) = load_tasks(target) else {
         return;
     };
-    let mut own_matchers = Vec::new();
-    let mut peer_leases: Vec<(String, String, Vec<GlobMatcher>)> = Vec::new();
+    check_owner_leases_with_fs(
+        owner,
+        touched_paths,
+        &tasks,
+        HOST_FS_CASE_INSENSITIVE,
+        violations,
+    );
+}
 
-    for t in tasks {
-        if t.status != "in_progress" || t.stale_lease || t.files.is_empty() {
-            continue;
-        }
-        let compiled: Vec<GlobMatcher> = t
-            .files
-            .iter()
-            .filter_map(|pat| GlobMatcher::compile(pat).ok())
-            .collect();
-        if compiled.is_empty() {
-            continue;
-        }
-        if t.owner.as_deref() == Some(owner) {
-            own_matchers.extend(compiled);
-        } else {
-            let peer_name = t.owner.unwrap_or_else(|| "other".to_string());
-            peer_leases.push((t.id, peer_name, compiled));
-        }
+fn check_owner_leases_with_fs(
+    owner: &str,
+    touched_paths: &BTreeSet<String>,
+    tasks: &[TaskItem],
+    case_insensitive: bool,
+    violations: &mut Vec<GuardViolation>,
+) {
+    if touched_paths.is_empty() {
+        return;
     }
+    let leases = compile_active_owner_leases(owner, tasks, case_insensitive, violations);
 
     for rel in touched_paths {
-        if matches!(
-            rel.as_str(),
-            ".agents/tasks.json" | ".agents/.receipt.json" | ".agents/handoff.md"
-        ) || rel.starts_with("docs/fragments/")
-        {
+        if is_orchestration_coordination_path_with_fs(rel, case_insensitive) {
             continue;
         }
-        for (tid, peer_owner, matchers) in &peer_leases {
+        for (tid, peer_owner, matchers) in &leases.peer_leases {
             if matchers.iter().any(|m| m.is_match(rel)) {
                 violations.push(GuardViolation {
                     kind: "lease-conflict".to_string(),
@@ -538,7 +559,7 @@ fn check_owner_leases(
                 });
             }
         }
-        if !own_matchers.is_empty() && !own_matchers.iter().any(|m| m.is_match(rel)) {
+        if leases.has_own_lease && !leases.own_matchers.iter().any(|m| m.is_match(rel)) {
             violations.push(GuardViolation {
                 kind: "lease-escape".to_string(),
                 file: rel.clone(),
@@ -551,20 +572,188 @@ fn check_owner_leases(
     }
 }
 
+fn compile_active_owner_leases(
+    owner: &str,
+    tasks: &[TaskItem],
+    case_insensitive: bool,
+    violations: &mut Vec<GuardViolation>,
+) -> CompiledOwnerLeases {
+    let mut has_own_lease = false;
+    let mut own_matchers = Vec::new();
+    let mut peer_leases = Vec::new();
+
+    for t in tasks {
+        if t.status != "in_progress" || t.stale_lease || t.files.is_empty() {
+            continue;
+        }
+        let compiled = compile_guard_lease_globs(&t.id, &t.files, case_insensitive, violations);
+        if t.owner.as_deref() == Some(owner) {
+            has_own_lease = true;
+            own_matchers.extend(compiled);
+        } else if !compiled.is_empty() {
+            let peer_name = t.owner.clone().unwrap_or_else(|| "other".to_string());
+            peer_leases.push((t.id.clone(), peer_name, compiled));
+        }
+    }
+
+    CompiledOwnerLeases {
+        has_own_lease,
+        own_matchers,
+        peer_leases,
+    }
+}
+
+fn compile_guard_lease_globs(
+    tid: &str,
+    files: &[String],
+    case_insensitive: bool,
+    violations: &mut Vec<GuardViolation>,
+) -> Vec<GlobMatcher> {
+    let mut compiled = Vec::with_capacity(files.len());
+    for pat in files {
+        match GlobMatcher::compile_for_fs(pat, case_insensitive) {
+            Ok(m) => compiled.push(m),
+            Err(err) => violations.push(GuardViolation {
+                kind: "malformed-lease-glob".to_string(),
+                file: pat.clone(),
+                line: None,
+                message: format!("Active task lease '{tid}' has malformed glob '{pat}': {err}"),
+            }),
+        }
+    }
+    compiled
+}
+
 fn collect_files_for_guard(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let p = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if p.is_dir() {
+        if ft.is_dir() {
             if matches!(name.as_str(), ".git" | "target" | "node_modules" | ".venv") {
                 continue;
             }
             collect_files_for_guard(&p, out);
-        } else if p.is_file() {
+        } else if ft.is_file() {
             out.push(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active_task(id: &str, owner: &str, files: &[&str]) -> TaskItem {
+        TaskItem {
+            id: id.to_string(),
+            title: format!("Task {id}"),
+            status: "in_progress".to_string(),
+            owner: Some(owner.to_string()),
+            owner_pid: None,
+            files: files.iter().map(|s| (*s).to_string()).collect(),
+            depends_on: Vec::new(),
+            evidence: None,
+            stale_lease: false,
+        }
+    }
+
+    #[test]
+    fn check_owner_leases_prevents_case_aliasing_bypass_and_fails_closed() {
+        let tasks = vec![
+            active_task("O-W1", "worker-1", &["src/auth/**", "secrets/**"]),
+            active_task("O-W2", "worker-2", &["crates/cli/**"]),
+        ];
+
+        let mut touched = BTreeSet::new();
+        touched.insert("SRC/auth/login.rs".to_string());
+        touched.insert("Secrets/prod.cfg".to_string());
+        touched.insert(".AGENTS/.tasks.lock".to_string());
+
+        let mut ci_violations = Vec::new();
+        check_owner_leases_with_fs("worker-2", &touched, &tasks, true, &mut ci_violations);
+        let kinds: Vec<&str> = ci_violations.iter().map(|v| v.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "lease-conflict",
+                "lease-escape",
+                "lease-conflict",
+                "lease-escape",
+            ]
+        );
+
+        // Strict POSIX (`case_insensitive = false`): no peer conflict with `src/auth/**`
+        let mut cs_violations = Vec::new();
+        check_owner_leases_with_fs("worker-2", &touched, &tasks, false, &mut cs_violations);
+        assert!(cs_violations.iter().all(|v| v.kind == "lease-escape"));
+
+        // Owner touching mixed-case path within own lease succeeds on case-insensitive FS
+        let mut own_touched = BTreeSet::new();
+        own_touched.insert("Src/Auth/login.rs".to_string());
+        let mut own_violations = Vec::new();
+        check_owner_leases_with_fs("worker-1", &own_touched, &tasks, true, &mut own_violations);
+        assert!(own_violations.is_empty());
+
+        // Malformed lease glob fails closed
+        let bad_tasks = vec![active_task("O-W1", "worker-1", &["src/{bad"])];
+        check_owner_leases_with_fs(
+            "worker-1",
+            &own_touched,
+            &bad_tasks,
+            true,
+            &mut own_violations,
+        );
+        assert_eq!(own_violations[0].kind, "malformed-lease-glob");
+        assert_eq!(own_violations[1].kind, "lease-escape");
+    }
+
+    #[test]
+    fn blocked_path_reason_folds_ephemeral_agent_files_by_fs_mode() {
+        let ci_handoff = blocked_path_reason_with_fs(".AGENTS/Handoff.md", true);
+        let ci_lock = blocked_path_reason_with_fs(".AGENTS/.receipt.lock", true);
+        let cs_handoff = blocked_path_reason_with_fs(".AGENTS/Handoff.md", false);
+        let cs_lock = blocked_path_reason_with_fs(".agents/.receipt.lock", false);
+        assert!(ci_handoff.is_some());
+        assert!(ci_lock.is_some());
+        assert!(cs_handoff.is_none());
+        assert!(cs_lock.is_some());
+    }
+
+    #[test]
+    fn check_scan_paths_rejects_escaping_paths_fail_closed() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "interlinked_guard_confine_{}_{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(root.join("sub"));
+        let _ = fs::write(root.join("sub/ok.txt"), "clean content\n");
+
+        let mut touched = BTreeSet::new();
+        let mut violations = Vec::new();
+        let scanned = check_scan_paths(
+            &root,
+            &["sub/ok.txt".to_string(), "../outside.txt".to_string()],
+            &mut touched,
+            &mut violations,
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(scanned, 1);
+        assert!(touched.contains("sub/ok.txt"));
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].kind, "path-outside-target");
     }
 }

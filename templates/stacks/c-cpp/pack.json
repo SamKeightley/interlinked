@@ -21,7 +21,7 @@
     "affectedTest": "ctest --test-dir build -R <suite_regex> --output-on-failure",
     "lint": "clang-tidy -p build <file>",
     "sanitizerTests": "ctest --test-dir build-asan --output-on-failure",
-    "hardeningFlags": "-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -Wl,-z,relro,-z,now"
+    "hardeningFlags": "-fstack-protector-strong -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero -fPIE -Wl,-z,relro,-z,now"
   },
   "fitnessDefaults": {
     "bannedPatterns": [
@@ -34,6 +34,16 @@
           "**/vendor/**"
         ],
         "pattern": "\\bgets\\s*\\("
+      },
+      {
+        "name": "c-cpp-no-unbounded-str-fmt",
+        "glob": "{src,include}/**/*.{c,cc,cpp,cxx,h,hpp}",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/third_party/**",
+          "**/vendor/**"
+        ],
+        "pattern": "\\b(gets|sprintf|strcpy|strcat)\\s*\\("
       }
     ]
   },
@@ -41,9 +51,14 @@
     {
       "source": "templates/stacks/c-cpp/rules/c-cpp.md",
       "target": ".agents/rules/c-cpp.md"
+    },
+    {
+      "source": "templates/stacks/c-cpp/skills/c-cpp-memory-and-abi-audit/SKILL.md",
+      "target": ".agents/skills/c-cpp-memory-and-abi-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`c-cpp.md`](./rules/c-cpp.md) — C/C++ strict warnings, clang-tidy, ASan/UBSan/TSan gates, memory-safety kill-list, fitness functions, and fuzzing standards."
+    "- Stack Rule: [`c-cpp.md`](./rules/c-cpp.md) — C/C++ strict warnings, clang-tidy, ASan/UBSan/TSan gates, memory-safety kill-list, fitness functions, and fuzzing standards.",
+    "- Stack Skill: [`c-cpp-memory-and-abi-audit`](./skills/c-cpp-memory-and-abi-audit/SKILL.md) — Audit C/C++ lifetime ownership, ASan/UBSan/TySan/TSan safety, strict aliasing, and ABI/DWARF stability."
   ]
 }

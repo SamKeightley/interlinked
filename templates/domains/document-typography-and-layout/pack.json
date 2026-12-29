@@ -1,0 +1,23 @@
+{
+  "id": "document-typography-and-layout",
+  "name": "Typography, Rich-Text Layout, PDF/Fonts & Office Documents",
+  "description": "Unicode/OpenType text shaping, font/PDF engineering, rich-text document models, and OOXML/ODF/spreadsheet calc-DAG standards: UAX #14/#29/#24/#9 HarfBuzz shaping pipelines, contour winding & PDF ToUnicode/incremental-xref safety, O(log N) Rope/Piece-Table layout trees with invertible undo, and schema- + raster-verified DOCX/PPTX/XLSX mutation.",
+  "files": [
+    {
+      "source": "templates/domains/document-typography-and-layout/rules/document-typography-and-layout.md",
+      "target": ".agents/rules/document-typography-and-layout.md"
+    },
+    {
+      "source": "templates/domains/document-typography-and-layout/skills/document-and-layout-audit/SKILL.md",
+      "target": ".agents/skills/document-and-layout-audit/SKILL.md"
+    },
+    {
+      "source": "templates/domains/document-typography-and-layout/skills/document-and-layout-audit/references/ooxml-pdf-and-shaping-checks.md",
+      "target": ".agents/skills/document-and-layout-audit/references/ooxml-pdf-and-shaping-checks.md"
+    }
+  ],
+  "indexEntries": [
+    "- Rule: [`document-typography-and-layout.md`](./rules/document-typography-and-layout.md) — Unicode/OpenType shaping & BiDi per-line reordering, font/PDF ToUnicode & incremental xref safety, O(log N) Piece-Table/Rope pagination & invertible undo, & OOXML/ODF/calc-DAG + visual raster gates.",
+    "- Skill: [`document-and-layout-audit`](./skills/document-and-layout-audit/SKILL.md) — Audit text shaping/BiDi pipelines, font/PDF generation, rich-text layout/undo trees, and DOCX/PPTX/XLSX mutations."
+  ]
+}

@@ -16,6 +16,20 @@
     "**/*.fs",
     "**/*.scala"
   ],
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "fp-no-unsafe-escape-hatches",
+        "glob": "{src,lib}/**/*.{hs,ml,mli,fs,gleam}",
+        "excludeGlobs": [
+          "**/test*/**",
+          "**/*Test*",
+          "**/*_test.*"
+        ],
+        "pattern": "\\b(unsafePerformIO|unsafeCoerce|Obj\\.magic)\\b"
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/functional-typed/rules/functional-typed.md",

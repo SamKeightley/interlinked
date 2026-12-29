@@ -4,6 +4,14 @@ Conflict-free release fragments live in [`release_notes/`](./release_notes/READM
 
 <!-- interlinked:fragments -->
 
+## v21.3.0 (2026-12-29)
+
+- **Added (First-Principles Catalog Expansion, 18/18 Stack Parity & Epistemic Distillation):** Expanded the catalog to **34 core items, 18 stacks, 37 domains, and 23 presets**:
+  - **New Stack & Domain Packs + 4 Presets:** Added the `blood` stack pack, `kernel-and-driver-engineering`, `compiler-and-toolchain-internals`, `media-audio-video` (`media-pipeline-audit`), `document-typography-and-layout` (`document-and-layout-audit` + OOXML/PDF/shaping reference matrix), `cad-geometry-and-procedural` (`geometry-and-cad-audit`), and `virtualization-and-sandboxing` (`sandbox-and-vmm-audit`), plus the `media-pipeline`, `document-and-publishing`, `cad-and-vector-studio`, and `virtualization-and-sandbox` presets and automatic repository detection in `interlinked inspect` / `init`.
+  - **New Core & Domain Skills + 18/18 Stack Skill & Fitness Parity:** Added core `pr-feedback-and-ci-resolve` (bounded failing-CI log triage, local repro, GraphQL review-thread triage, and lossless `--body-file` PR updates) and `ai-and-agent-systems` `distill-skill` (prior-delta filtering, additive-overlay anti-shadowing, and pre-sealed blind holdout verification), while equipping all 18 stack packs with active `PASS`/`BLOCKED` audit skills and linear-time `NfaRegex` `fitnessDefaults` gates (including `.metal` shader detection).
+  - **Epistemic Contrast, Instrumental AI Testimony & Frontier Dataset/RL Laws:** Formalized Theory 17 in `docs/frontier-theories.md` (unifying Fricker's Fake-Testimony & No-Buck-Passing Invariant, Yang et al.'s Anchored Epistemic Contrast Law, and Baumann's Contrastive Sibling Bounds) alongside distilled feature-extraction, RLVR/GRPO, consumer-side restart-survival verification, and strict YAML 1.2 frontmatter validation gates.
+- **Security & Engine Hardening:** Added strict YAML 1.2 frontmatter scalar validation (`validate_frontmatter_yaml12`) across rules, skills, and frontmatter shims; case-folded file-lease, governance, and target-confinement enforcement (`HOST_FS_CASE_INSENSITIVE`, `GlobMatcher::compile_for_fs`, interior symlink skipping); hermetic registry directory purging on `sync`; and refined mega-repo `map`, `detect`, and `policy` handling.
+
 ## v21.2.0 (2026-12-29)
 
 - **Performance (Mega-Repo Performance Engine):** Scaled repository discovery, verification, code-graph mapping, and lifecycle hooks to `80k–200k+`-file monorepos (`torvalds/linux`, `llvm/llvm-project`, `NixOS/nixpkgs`, and `storytold` scale):

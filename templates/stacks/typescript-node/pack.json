@@ -24,6 +24,18 @@
     "securityGate": "pnpm audit --audit-level=high"
   },
   "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "ts-no-as-any",
+        "glob": "src/**/*.{ts,tsx}",
+        "excludeGlobs": [
+          "**/*.test.*",
+          "**/*.spec.*",
+          "**/tests/**"
+        ],
+        "pattern": "\\bas\\s+any\\b"
+      }
+    ],
     "maxFileLines": [
       {
         "name": "ts-module-line-cap",
@@ -50,10 +62,15 @@
     {
       "source": "templates/stacks/typescript-node/skills/bundle-budget/references/budget-checklist.md",
       "target": ".agents/skills/bundle-budget/references/budget-checklist.md"
+    },
+    {
+      "source": "templates/stacks/typescript-node/skills/node-runtime-and-type-audit/SKILL.md",
+      "target": ".agents/skills/node-runtime-and-type-audit/SKILL.md"
     }
   ],
   "indexEntries": [
     "- Stack Rule: [`typescript-node.md`](./rules/typescript-node.md) — TypeScript/Node strict typecheck, boundary schemas, security kill-list, fitness functions, and PBT standards.",
-    "- Stack Skill: [`bundle-budget`](./skills/bundle-budget/SKILL.md) — Measure production JS/CSS bundles against route budgets, splitting, and unused client code."
+    "- Stack Skill: [`bundle-budget`](./skills/bundle-budget/SKILL.md) — Measure production JS/CSS bundles against route budgets, splitting, and unused client code.",
+    "- Stack Skill: [`node-runtime-and-type-audit`](./skills/node-runtime-and-type-audit/SKILL.md) — Audit TypeScript boundary schemas, AbortSignal timeouts, stream pipeline backpressure, and SSR/worker state isolation."
   ]
 }

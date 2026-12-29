@@ -407,6 +407,16 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            dir.path().join("src/vault.blood"),
+            "namespace bank\npub struct VaultAccount {\n    pub balance: u64\n}\npub service VaultClock {\n    fn now_tick() -> u64\n}\npub fn VaultAccount.apply_deposit(mut v: VaultAccount, amt: u64) {\n    v.balance += amt\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/vault_tests.blood"),
+            "namespace bank\ntest \"deposit updates vault\" {\n    let v = VaultAccount { balance: 0 }\n    v.apply_deposit(10)\n}\n",
+        )
+        .unwrap();
+        fs::write(
             dir.path().join("tests/test_parser.py"),
             "def test_ok():\n    assert TokenParser is not None\n",
         )
@@ -419,6 +429,19 @@ mod tests {
         assert!(by_path["src/client.ts"].contains(&"callParser".to_string()));
         assert!(by_path["src/server.go"].contains(&"Handle".to_string()));
         assert!(by_path["src/native.c"].contains(&"decode_packet".to_string()));
+        assert!(by_path["src/vault.blood"].contains(&"VaultAccount".to_string()));
+        assert!(by_path["src/vault.blood"].contains(&"VaultClock".to_string()));
+        assert!(by_path["src/vault.blood"].contains(&"apply_deposit".to_string()));
+        // `build_repo_map` includes tests (`include_tests = true`); impact still
+        // classifies `*_tests.blood` as a test file.
+        assert!(by_path.contains_key("src/vault_tests.blood"));
+
+        let blood_impact = compute_impact(dir.path(), &["src/vault.blood".to_string()]);
+        assert!(
+            blood_impact
+                .affected_tests
+                .contains(&"src/vault_tests.blood".to_string())
+        );
 
         let impact = compute_impact(dir.path(), &["src/parser.py".to_string()]);
         assert_eq!(impact.changed, vec!["src/parser.py"]);

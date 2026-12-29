@@ -21,13 +21,32 @@
     "lint": "./gradlew checkstyleMain spotbugsMain detekt ktlintCheck",
     "securityGate": "./gradlew dependencyCheckAnalyze"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "jvm-no-thread-stop",
+        "glob": "src/main/**/*.{java,kt}",
+        "excludeGlobs": [
+          "**/test/**",
+          "**/*Test.java",
+          "**/*Test.kt"
+        ],
+        "pattern": "\\bThread\\.stop\\s*\\("
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/java-kotlin-jvm/rules/java-kotlin-jvm.md",
       "target": ".agents/rules/java-kotlin-jvm.md"
+    },
+    {
+      "source": "templates/stacks/java-kotlin-jvm/skills/jvm-concurrency-and-null-audit/SKILL.md",
+      "target": ".agents/skills/jvm-concurrency-and-null-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`java-kotlin-jvm.md`](./rules/java-kotlin-jvm.md) — Java/Kotlin deterministic gates (Error Prone, NullAway, Detekt/Ktlint, OWASP), null/pinning kill-list, ArchUnit, JMH, and PITest standards."
+    "- Stack Rule: [`java-kotlin-jvm.md`](./rules/java-kotlin-jvm.md) — Java/Kotlin deterministic gates (Error Prone, NullAway, Detekt/Ktlint, OWASP), null/pinning kill-list, ArchUnit, JMH, and PITest standards.",
+    "- Stack Skill: [`jvm-concurrency-and-null-audit`](./skills/jvm-concurrency-and-null-audit/SKILL.md) — Audit JVM virtual-thread non-pinning, structured concurrency, deterministic resource closure, and nullability contracts."
   ]
 }

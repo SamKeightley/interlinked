@@ -123,6 +123,9 @@ impl Registry {
             collect_kit_text_files(kit_root, &tpl_dir, &mut files)?;
         }
 
+        if self.live_root.is_dir() {
+            let _ = fs::remove_dir_all(&self.live_root);
+        }
         fs::create_dir_all(&self.live_root)?;
         let mut written = 0usize;
         for (rel, content) in &files {

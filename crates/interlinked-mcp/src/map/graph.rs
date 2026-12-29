@@ -1471,7 +1471,9 @@ pub(super) fn is_test_path(rel_posix: &str) -> bool {
     }
     let file_name = lower.rsplit('/').next().unwrap_or(&lower);
     file_name.starts_with("test_")
+        || file_name == "tests.blood"
         || file_name.contains("_test.")
+        || file_name.contains("_tests.")
         || file_name.contains(".test.")
         || file_name.contains(".spec.")
         || file_name.contains("_spec.")

@@ -18,13 +18,31 @@
     "formatCheck": "zig fmt --check .",
     "buildReleaseSafe": "zig build -Doptimize=ReleaseSafe"
   },
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "zig-no-catch-unreachable",
+        "glob": "src/**/*.zig",
+        "excludeGlobs": [
+          "**/test*.zig",
+          "**/*_test.zig"
+        ],
+        "pattern": "\\bcatch\\s+unreachable\\b"
+      }
+    ]
+  },
   "files": [
     {
       "source": "templates/stacks/zig/rules/zig.md",
       "target": ".agents/rules/zig.md"
+    },
+    {
+      "source": "templates/stacks/zig/skills/zig-alloc-and-abi-audit/SKILL.md",
+      "target": ".agents/skills/zig-alloc-and-abi-audit/SKILL.md"
     }
   ],
   "indexEntries": [
-    "- Stack Rule: [`zig.md`](./rules/zig.md) — Zig deterministic gates (zig build test, zig fmt, ReleaseSafe), allocator/errdefer/OOM kill-list, checked casts, and comptime layout assertions."
+    "- Stack Rule: [`zig.md`](./rules/zig.md) — Zig deterministic gates (zig build test, zig fmt, ReleaseSafe), allocator/errdefer/OOM kill-list, checked casts, and comptime layout assertions.",
+    "- Stack Skill: [`zig-alloc-and-abi-audit`](./skills/zig-alloc-and-abi-audit/SKILL.md) — Audit Zig explicit allocator lifecycles, errdefer rollback, checked numeric casts, and extern struct C ABI layout."
   ]
 }

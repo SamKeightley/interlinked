@@ -4,8 +4,9 @@ description: High-assurance Zig standards covering zig build test and fmt gates,
 
 # Zig Assurance Standards
 
-## Deterministic Gates (Run Before Semantic Audit)
-- **Build & Test Safety Matrix:** Run `zig build test` in both `Debug` and `ReleaseSafe` modes so integer overflow, slice bounds, null dereference, and active-union-tag checks execute against optimized codegen.
+## Deterministic Gates (Run Immediately After Every Edit — Never Break Userspace)
+- **Immediate Post-Edit & ABI Non-Regression Gate:** Run `zig test <edited_file.zig>` **immediately** after every code edit before stacking further changes, and test affected downstream callers, CLI outputs, and `extern struct` / `export fn` C-ABI contracts so userspace consumers never break.
+- **Build & Test Safety Matrix:** Run `zig build test` in both `Debug` and `ReleaseSafe` modes so integer overflow, slice bounds, null dereference, pointer alignment, and active-union-tag checks execute against optimized codegen.
 - **Formatting:** Enforce `zig fmt --check .` across all `.zig` and `.zon` files with zero drift.
 - **Allocator Leak Detection:** Run unit tests with `std.testing.allocator` (fails automatically on leaks or double-frees) and verify integration workloads with `DebugAllocator` / `GeneralPurposeAllocator`.
 
@@ -18,5 +19,5 @@ description: High-assurance Zig standards covering zig build test and fmt gates,
 
 ## Verification, Comptime Fitness Functions & Efficiency
 - **Deterministic OOM Testing:** Exercise fallible allocation paths with `std.testing.checkAllAllocationFailures` to prove every `errdefer` path stays leak-free and state-consistent under arbitrary allocation failures.
-- **Comptime ABI & Layout Assertions:** Lock binary formats, packed bitfields, and C `extern struct`s with `comptime { std.debug.assert(@sizeOf(T) == N); std.debug.assert(@offsetOf(T, "field") == K); }`.
+- **Comptime ABI, Linker Retention & Float Discipline:** Lock binary formats, `packed struct` bitfields, and C `extern struct`s (never normal auto-layout `struct`!) across FFI with `comptime { std.debug.assert(@sizeOf(T) == N); std.debug.assert(@offsetOf(T, "field") == K); }`, verify `export` / custom linker sections survive `--gc-sections` (`KEEP`), avoid `@setFloatMode(.optimized)` in shared libraries where NaN/subnormal contracts matter, and audit inline `asm` for `volatile`, `"memory"`, `"cc"`, and `"=&r"` earlyclobbers.
 - **Allocator & Optimization Discipline:** Use `ArenaAllocator` or `FixedBufferAllocator` for bounded request lifetimes, and benchmark before dropping runtime safety checks from `ReleaseSafe` to `ReleaseFast`.
