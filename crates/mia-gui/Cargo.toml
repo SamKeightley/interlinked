@@ -1,0 +1,21 @@
+[package]
+name = "mia-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drongo-cas.workspace = true
+drongo-graph.workspace = true
+drongo-syntax.workspace = true
+interlinked-base.workspace = true
+interlinked-broker.workspace = true
+interlinked-cortex.workspace = true
+interlinked-crypto.workspace = true
+interlinked-identity.workspace = true
+mia-gpu.workspace = true
+mia-ui.workspace = true
+
+[lints]
+workspace = true

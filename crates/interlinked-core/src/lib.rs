@@ -10,7 +10,9 @@
 
 pub mod config;
 pub mod covering_array;
+pub mod distill_roi;
 pub mod fs_walk;
+pub mod hotspot_scanner;
 pub mod json;
 pub mod markdown;
 pub mod pattern;

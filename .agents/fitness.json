@@ -22,6 +22,57 @@
         "\\binterlinked_cli\\b"
       ],
       "reason": "interlinked-mcp must never depend on interlinked-cli."
+    },
+    {
+      "fromGlob": "crates/mia-ui/**/*.rs",
+      "forbidImportPatterns": [
+        "\\bmia_gui\\b"
+      ],
+      "reason": "mia-ui sits strictly below mia-gui and must never import mia_gui."
+    },
+    {
+      "fromGlob": "crates/mia-gui/src/space_editor.rs",
+      "forbidImportPatterns": [
+        "\\bspace_(?:vcs|agent)\\b"
+      ],
+      "reason": "Zero cross-Space imports inside mia-gui: space_editor.rs must not import space_vcs or space_agent."
+    },
+    {
+      "fromGlob": "crates/mia-gui/src/space_vcs.rs",
+      "forbidImportPatterns": [
+        "\\bspace_(?:editor|agent)\\b"
+      ],
+      "reason": "Zero cross-Space imports inside mia-gui: space_vcs.rs must not import space_editor or space_agent."
+    },
+    {
+      "fromGlob": "crates/mia-gui/src/space_agent.rs",
+      "forbidImportPatterns": [
+        "\\bspace_(?:editor|vcs)\\b"
+      ],
+      "reason": "Zero cross-Space imports inside mia-gui: space_agent.rs must not import space_editor or space_vcs."
+    },
+    {
+      "fromGlob": "crates/mia-gui/src/space_agent/**/*.rs",
+      "forbidImportPatterns": [
+        "\\bspace_(?:editor|vcs)\\b"
+      ],
+      "reason": "Zero cross-Space imports inside mia-gui: space_agent submodules must not import space_editor or space_vcs."
+    },
+    {
+      "fromGlob": "crates/drongo-cas/**/*.rs",
+      "forbidImportPatterns": [
+        "\\binterlinked_(?:cli|mcp)\\b",
+        "\\bmia_[a-z0-9_]+\\b"
+      ],
+      "reason": "drongo-cas is a Ring-1 VCS storage crate and must never import interlinked_cli, interlinked_mcp, or mia_*."
+    },
+    {
+      "fromGlob": "crates/drongo-syntax/**/*.rs",
+      "forbidImportPatterns": [
+        "\\binterlinked_(?:cli|mcp)\\b",
+        "\\bmia_[a-z0-9_]+\\b"
+      ],
+      "reason": "drongo-syntax is a Ring-1 CST crate and must never import interlinked_cli, interlinked_mcp, or mia_*."
     }
   ],
   "bannedPatterns": [

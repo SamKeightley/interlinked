@@ -1,13 +1,28 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/interlinked-core",
-    "crates/interlinked-policy",
-    "crates/interlinked-jit",
-    "crates/interlinked-gates",
-    "crates/interlinked-sandbox",
-    "crates/interlinked-mcp",
+    "crates/drongo-cas",
+    "crates/drongo-fs",
+    "crates/drongo-git",
+    "crates/drongo-graph",
+    "crates/drongo-mesh",
+    "crates/drongo-syntax",
+    "crates/interlinked-base",
+    "crates/interlinked-broker",
     "crates/interlinked-cli",
+    "crates/interlinked-core",
+    "crates/interlinked-cortex",
+    "crates/interlinked-crypto",
+    "crates/interlinked-gates",
+    "crates/interlinked-identity",
+    "crates/interlinked-jit",
+    "crates/interlinked-mcp",
+    "crates/interlinked-mesh-auth",
+    "crates/interlinked-policy",
+    "crates/interlinked-sandbox",
+    "crates/mia-gpu",
+    "crates/mia-gui",
+    "crates/mia-ui",
 ]
 
 [workspace.package]
@@ -17,12 +32,27 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+drongo-cas = { path = "crates/drongo-cas" }
+drongo-fs = { path = "crates/drongo-fs" }
+drongo-git = { path = "crates/drongo-git" }
+drongo-graph = { path = "crates/drongo-graph" }
+drongo-mesh = { path = "crates/drongo-mesh" }
+drongo-syntax = { path = "crates/drongo-syntax" }
+interlinked-base = { path = "crates/interlinked-base" }
+interlinked-broker = { path = "crates/interlinked-broker" }
 interlinked-core = { path = "crates/interlinked-core" }
-interlinked-policy = { path = "crates/interlinked-policy" }
-interlinked-jit = { path = "crates/interlinked-jit" }
+interlinked-cortex = { path = "crates/interlinked-cortex" }
+interlinked-crypto = { path = "crates/interlinked-crypto" }
 interlinked-gates = { path = "crates/interlinked-gates" }
-interlinked-sandbox = { path = "crates/interlinked-sandbox" }
+interlinked-identity = { path = "crates/interlinked-identity" }
+interlinked-jit = { path = "crates/interlinked-jit" }
 interlinked-mcp = { path = "crates/interlinked-mcp" }
+interlinked-mesh-auth = { path = "crates/interlinked-mesh-auth" }
+interlinked-policy = { path = "crates/interlinked-policy" }
+interlinked-sandbox = { path = "crates/interlinked-sandbox" }
+mia-gpu = { path = "crates/mia-gpu" }
+mia-gui = { path = "crates/mia-gui" }
+mia-ui = { path = "crates/mia-ui" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

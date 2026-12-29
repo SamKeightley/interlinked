@@ -1,0 +1,15 @@
+[package]
+name = "drongo-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+interlinked-crypto.workspace = true
+interlinked-identity.workspace = true
+interlinked-mesh-auth.workspace = true
+drongo-cas.workspace = true
+
+[lints]
+workspace = true

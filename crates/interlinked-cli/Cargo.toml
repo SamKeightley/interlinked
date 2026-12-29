@@ -4,18 +4,41 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "interlinked"
 
 [[bin]]
 name = "interlinked"
 path = "src/main.rs"
 
+[[bin]]
+name = "il"
+path = "src/bin/il.rs"
+
+[features]
+default = []
+mia-gui = ["dep:mia-gui", "dep:mia-ui", "dep:mia-gpu"]
+
 [dependencies]
+drongo-cas.workspace = true
+drongo-fs.workspace = true
+drongo-git.workspace = true
+drongo-graph.workspace = true
+drongo-mesh.workspace = true
+drongo-syntax.workspace = true
+interlinked-broker.workspace = true
 interlinked-core.workspace = true
-interlinked-policy.workspace = true
-interlinked-jit.workspace = true
+interlinked-cortex.workspace = true
+interlinked-crypto.workspace = true
 interlinked-gates.workspace = true
-interlinked-sandbox.workspace = true
+interlinked-identity.workspace = true
+interlinked-jit.workspace = true
 interlinked-mcp.workspace = true
+interlinked-mesh-auth.workspace = true
+interlinked-policy.workspace = true
+interlinked-sandbox.workspace = true
+mia-gpu = { workspace = true, optional = true }
+mia-gui = { workspace = true, optional = true }
+mia-ui = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -1,0 +1,682 @@
+//! Top-level `WorkstationShell` integrating [`PlanarScreenMesh`], [`DataCoreHistory`],
+//! [`NotifierBus`], 5-tier [`OperatorRegistry`], polymorphic [`SpacePlugin`] seam (reserving
+//! Phase-7 [`SpaceKind::CommandCentre`] with zero refactoring required), `0.0%` idle frame
+//! skipping (`UIG-01`), and scoped partial-damage `UberPrimitiveInstance` submission.
+
+use std::collections::BTreeMap;
+
+use mia_gpu::{DamageRect, PrimKind, RhiBackend, UberPrimitiveInstance};
+use mia_ui::{DirtyMask, UiEngine, UiFrameOutput, VirtualTrack};
+
+use crate::operator::OperatorRegistry;
+use crate::planar_mesh::{
+    AreaId, PlanarScreenMesh, RegionSlot, ScreenOverrideMode, SpaceKind, SplitOrientation,
+};
+use crate::rna_notifier::{
+    DataCoreHistory, DataCoreSnapshot, Notifier, NotifierAction, NotifierBus, NotifierMask,
+    RnaDefault, RnaDomain, RnaPropFlags, RnaPropType, RnaPropertyDesc, RnaStructDesc,
+};
+use crate::space_agent::SpaceAgentState;
+use crate::space_editor::SpaceEditorState;
+use crate::space_terminal::SpaceTerminalState;
+use crate::space_vcs::VcsStore;
+
+const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_64_PRIME: u64 = 0x0100_0000_01b3;
+
+/// Read-only region paint parameters passed into [`SpacePlugin::emit_region_primitives`].
+#[derive(Debug, Clone, Copy)]
+pub struct PluginPaintCtx<'a> {
+    pub area_id: AreaId,
+    pub slot: RegionSlot,
+    pub rect_px: [i32; 4],
+    pub snapshot: &'a DataCoreSnapshot,
+    pub z_base: u32,
+}
+
+/// Polymorphic extension seam enabling Phase-7 `SpaceCommandCentre` (or custom domain spaces)
+/// to plug into [`WorkstationShell`] without modifying shell layout, `RNA`, or `Notifier` routing.
+pub trait SpacePlugin: Send + Sync {
+    fn kind(&self) -> SpaceKind;
+    fn subscribed_notifiers(&self) -> NotifierMask;
+    fn rna_schema(&self) -> &'static RnaStructDesc;
+    fn emit_region_primitives(
+        &self,
+        ctx: &PluginPaintCtx<'_>,
+        out_opaque: &mut Vec<UberPrimitiveInstance>,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    );
+}
+
+static CMD_CENTRE_SEAM_PROPS: [RnaPropertyDesc; 1] = [RnaPropertyDesc {
+    identifier: "active_project_index",
+    label: "Active Project",
+    prop_type: RnaPropType::Int { min: 0, max: 256 },
+    default_val: RnaDefault::Int(0),
+    flags: RnaPropFlags::UNDOABLE,
+    emits_notifier: NotifierMask::ND_COMMAND_CENTRE,
+}];
+
+static CMD_CENTRE_SEAM_SCHEMA: RnaStructDesc = RnaStructDesc {
+    identifier: "SpaceCommandCentreSeam",
+    label: "Project Command Centre (Phase-7 Seam)",
+    domain: RnaDomain::CommandCentre,
+    properties: &CMD_CENTRE_SEAM_PROPS,
+};
+
+/// Default Phase-7 placeholder plugin registered for [`SpaceKind::CommandCentre`].
+#[derive(Debug, Default)]
+pub struct CommandCentreSeamPlugin;
+
+impl SpacePlugin for CommandCentreSeamPlugin {
+    fn kind(&self) -> SpaceKind {
+        SpaceKind::CommandCentre
+    }
+
+    fn subscribed_notifiers(&self) -> NotifierMask {
+        NotifierMask::ND_COMMAND_CENTRE | NotifierMask::ND_CORTEX
+    }
+
+    fn rna_schema(&self) -> &'static RnaStructDesc {
+        &CMD_CENTRE_SEAM_SCHEMA
+    }
+
+    fn emit_region_primitives(
+        &self,
+        ctx: &PluginPaintCtx<'_>,
+        _out_opaque: &mut Vec<UberPrimitiveInstance>,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
+        if ctx.slot != RegionSlot::Main {
+            return;
+        }
+        let [rx, ry, rw, rh] = ctx.rect_px;
+        if rw <= 12 || rh <= 12 {
+            return;
+        }
+        let clip = [rx as f32, ry as f32, rw as f32, rh as f32];
+        let project_count = ctx.snapshot.command_centre.mounted_projects.len().max(1);
+        for idx in 0..project_count.min(6) {
+            let y = (ry + 8 + (idx as i32) * 24) as f32;
+            if y + 18.0 > (ry + rh) as f32 {
+                break;
+            }
+            let active = idx == ctx.snapshot.command_centre.active_project_index;
+            let color = if active { 0x61AF_EFFF } else { 0x3E44_51FF };
+            out_alpha.push(solid_quad(
+                [(rx + 8) as f32, y, (rw - 16).max(8) as f32, 18.0],
+                clip,
+                4.0,
+                color,
+                ctx.z_base + 1,
+            ));
+        }
+    }
+}
+
+/// Unified Blender-style 6-layer workstation shell hosting [`SpaceEditorState`],
+/// [`SpaceTerminalState`], [`VcsStore`], [`SpaceAgentState`], and [`SpacePlugin`] seams.
+pub struct WorkstationShell {
+    pub mesh: PlanarScreenMesh,
+    pub history: DataCoreHistory,
+    pub bus: NotifierBus,
+    pub operators: OperatorRegistry,
+    editors: BTreeMap<AreaId, SpaceEditorState>,
+    terminals: BTreeMap<AreaId, SpaceTerminalState>,
+    pub vcs: VcsStore,
+    pub agent: SpaceAgentState,
+    plugins: BTreeMap<SpaceKind, Box<dyn SpacePlugin>>,
+    virtual_track: Option<VirtualTrack>,
+    dirty_areas: BTreeMap<AreaId, DirtyMask>,
+    chrome_dirty: bool,
+    last_viewport: [u32; 2],
+    last_scale: f32,
+    last_fingerprint: u64,
+    has_rendered_once: bool,
+}
+
+impl Default for WorkstationShell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WorkstationShell {
+    #[must_use]
+    pub fn new() -> Self {
+        let mesh = PlanarScreenMesh::new(SpaceKind::Editor);
+        let root_id = mesh.area_ids().first().copied().unwrap_or(AreaId(0));
+        let mut editors = BTreeMap::new();
+        editors.insert(root_id, SpaceEditorState::new(1));
+
+        let mut plugins: BTreeMap<SpaceKind, Box<dyn SpacePlugin>> = BTreeMap::new();
+        plugins.insert(SpaceKind::CommandCentre, Box::new(CommandCentreSeamPlugin));
+
+        let mut dirty_areas = BTreeMap::new();
+        dirty_areas.insert(root_id, DirtyMask::REQ_LAYOUT | DirtyMask::REQ_PAINT);
+
+        Self {
+            mesh,
+            history: DataCoreHistory::default(),
+            bus: NotifierBus::new(),
+            operators: OperatorRegistry::new(),
+            editors,
+            terminals: BTreeMap::new(),
+            vcs: VcsStore::new(),
+            agent: SpaceAgentState::default(),
+            plugins,
+            virtual_track: None,
+            dirty_areas,
+            chrome_dirty: true,
+            last_viewport: [0, 0],
+            last_scale: 0.0,
+            last_fingerprint: 0,
+            has_rendered_once: false,
+        }
+    }
+
+    /// Installs or replaces a polymorphic [`SpacePlugin`] (e.g. Phase-7 `SpaceCommandCentre`).
+    pub fn register_space_plugin(&mut self, plugin: Box<dyn SpacePlugin>) {
+        let kind = plugin.kind();
+        self.plugins.insert(kind, plugin);
+        self.bus.emit(Notifier {
+            mask: NotifierMask::ND_WORKSPACE,
+            action: NotifierAction::WorkspaceLayout,
+            target: None,
+        });
+    }
+
+    pub fn bind_virtual_track(&mut self, track: VirtualTrack) {
+        self.virtual_track = Some(track);
+    }
+
+    #[must_use]
+    pub const fn virtual_track(&self) -> Option<&VirtualTrack> {
+        self.virtual_track.as_ref()
+    }
+
+    pub fn editor_mut(&mut self, area_id: AreaId) -> &mut SpaceEditorState {
+        self.editors
+            .entry(area_id)
+            .or_insert_with(|| SpaceEditorState::new(1))
+    }
+
+    #[must_use]
+    pub fn editor(&self, area_id: AreaId) -> Option<&SpaceEditorState> {
+        self.editors.get(&area_id)
+    }
+
+    pub fn terminal_mut(&mut self, area_id: AreaId) -> &mut SpaceTerminalState {
+        self.terminals
+            .entry(area_id)
+            .or_insert_with(|| SpaceTerminalState::new(80, 24))
+    }
+
+    #[must_use]
+    pub fn terminal(&self, area_id: AreaId) -> Option<&SpaceTerminalState> {
+        self.terminals.get(&area_id)
+    }
+
+    #[must_use]
+    pub fn area_dirty_mask(&self, area_id: AreaId) -> DirtyMask {
+        self.dirty_areas.get(&area_id).copied().unwrap_or_default()
+    }
+
+    pub fn split_area(
+        &mut self,
+        area_id: AreaId,
+        orientation: SplitOrientation,
+        factor: f64,
+    ) -> Option<AreaId> {
+        let new_id = self.mesh.area_split(area_id, orientation, factor)?;
+        self.bus.emit(Notifier {
+            mask: NotifierMask::ND_WORKSPACE,
+            action: NotifierAction::WorkspaceLayout,
+            target: None,
+        });
+        Some(new_id)
+    }
+
+    pub fn join_areas(&mut self, survivor_id: AreaId, victim_id: AreaId) -> bool {
+        let joined = self.mesh.area_join(survivor_id, victim_id);
+        if joined {
+            self.editors.remove(&victim_id);
+            self.terminals.remove(&victim_id);
+            self.dirty_areas.remove(&victim_id);
+            self.bus.emit(Notifier {
+                mask: NotifierMask::ND_WORKSPACE,
+                action: NotifierAction::WorkspaceLayout,
+                target: None,
+            });
+        }
+        joined
+    }
+
+    pub fn switch_area_space(&mut self, area_id: AreaId, target: SpaceKind) -> bool {
+        let Some(area) = self.mesh.area_mut(area_id) else {
+            return false;
+        };
+        let hit = area.switch_space(target);
+        if target == SpaceKind::Editor {
+            self.editors
+                .entry(area_id)
+                .or_insert_with(|| SpaceEditorState::new(1));
+        } else if target == SpaceKind::Terminal {
+            self.terminals
+                .entry(area_id)
+                .or_insert_with(|| SpaceTerminalState::new(80, 24));
+        }
+        self.dirty_areas
+            .insert(area_id, DirtyMask::REQ_LAYOUT | DirtyMask::REQ_PAINT);
+        hit
+    }
+
+    pub fn toggle_maximize(&mut self, area_id: AreaId) -> ScreenOverrideMode {
+        let mode = self.mesh.toggle_maximize(area_id);
+        self.bus.emit(Notifier {
+            mask: NotifierMask::ND_WORKSPACE,
+            action: NotifierAction::WorkspaceLayout,
+            target: None,
+        });
+        mode
+    }
+
+    pub fn emit_notifier(&mut self, notifier: Notifier) {
+        self.bus.emit(notifier);
+    }
+
+    /// Routes pending [`Notifier`]s onto subscribed `ScrArea`s without rendering, allowing tests
+    /// and event loops to inspect per-area [`DirtyMask`] state in `O(1)`.
+    pub fn route_pending_notifiers(&mut self) {
+        let (union_mask, _) = self.bus.drain_all();
+        if union_mask.is_empty() {
+            return;
+        }
+        if union_mask.intersects(NotifierMask::ND_WORKSPACE) {
+            self.chrome_dirty = true;
+            for aid in self.mesh.visible_area_ids() {
+                self.dirty_areas
+                    .insert(aid, DirtyMask::REQ_LAYOUT | DirtyMask::REQ_PAINT);
+            }
+            return;
+        }
+        for aid in self.mesh.visible_area_ids() {
+            let Some(area) = self.mesh.area(aid) else {
+                continue;
+            };
+            let sub = self.subscribed_mask_for(area.active_space());
+            if union_mask.intersects(sub) {
+                let entry = self.dirty_areas.entry(aid).or_default();
+                *entry |= DirtyMask::REQ_PAINT;
+            }
+        }
+    }
+
+    /// Renders one workstation frame through `mia-ui` and submits damage-scoped
+    /// [`UberPrimitiveInstance`] batches to `rhi` (skipping layout, paint, and RHI submission
+    /// completely when `DirtyMask` is clean for `0.0%` idle CPU/GPU, `UIG-01`).
+    pub fn render_frame(
+        &mut self,
+        ui: &mut UiEngine,
+        rhi: &mut dyn RhiBackend,
+        viewport: [u32; 2],
+        scale: f32,
+    ) -> UiFrameOutput {
+        let safe_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        self.route_pending_notifiers();
+
+        if !self.has_rendered_once
+            || viewport != self.last_viewport
+            || (safe_scale - self.last_scale).abs() > f32::EPSILON
+        {
+            self.chrome_dirty = true;
+            self.last_viewport = viewport;
+            self.last_scale = safe_scale;
+            for aid in self.mesh.visible_area_ids() {
+                self.dirty_areas
+                    .insert(aid, DirtyMask::REQ_LAYOUT | DirtyMask::REQ_PAINT);
+            }
+        }
+
+        let all_areas_clean = self.dirty_areas.values().all(|m| m.is_clean());
+        if !self.chrome_dirty && all_areas_clean {
+            return UiFrameOutput {
+                opaque_instances: Vec::new(),
+                alpha_instances: Vec::new(),
+                damage: Vec::new(),
+                frame_fingerprint: self.last_fingerprint,
+                skipped_idle: true,
+            };
+        }
+
+        let vp_w_i32 = i32::try_from(viewport[0]).unwrap_or(i32::MAX);
+        let vp_h_i32 = i32::try_from(viewport[1]).unwrap_or(i32::MAX);
+        let top_bar_h = ((28.0 * safe_scale).round() as i32).min(vp_h_i32 / 4);
+        let status_bar_h = ((22.0 * safe_scale).round() as i32).min(vp_h_i32 / 4);
+        let canvas_h = (vp_h_i32 - top_bar_h - status_bar_h).max(0);
+        let canvas_h_u32 = u32::try_from(canvas_h).unwrap_or(0);
+
+        self.mesh
+            .snap_pixels(0, top_bar_h, viewport[0], canvas_h_u32);
+
+        let mut frame_out = ui.build_frame(viewport, safe_scale, |_builder| {});
+        frame_out.opaque_instances.clear();
+        frame_out.alpha_instances.clear();
+        frame_out.damage.clear();
+
+        emit_global_bars(
+            vp_w_i32,
+            vp_h_i32,
+            top_bar_h,
+            status_bar_h,
+            &mut frame_out.opaque_instances,
+            &mut frame_out.alpha_instances,
+        );
+
+        let visible_ids = self.mesh.visible_area_ids();
+        for (idx, aid) in visible_ids.iter().copied().enumerate() {
+            let z_area = 20 + (idx as u32) * 16;
+            self.emit_area_primitives(
+                aid,
+                z_area,
+                &mut frame_out.opaque_instances,
+                &mut frame_out.alpha_instances,
+            );
+        }
+
+        // Opaque Front-to-Back (descending z_order), Alpha Back-to-Front (ascending z_order).
+        frame_out
+            .opaque_instances
+            .sort_by_key(|a| std::cmp::Reverse(a.z_order));
+        frame_out.alpha_instances.sort_by_key(|a| a.z_order);
+
+        frame_out.damage = self.collect_frame_damage(vp_w_i32, vp_h_i32);
+        frame_out.frame_fingerprint =
+            fingerprint_instances(&frame_out.opaque_instances, &frame_out.alpha_instances);
+        frame_out.skipped_idle = false;
+
+        let _ = rhi.submit_instances(
+            &frame_out.opaque_instances,
+            &frame_out.alpha_instances,
+            &frame_out.damage,
+        );
+
+        self.last_fingerprint = frame_out.frame_fingerprint;
+        self.has_rendered_once = true;
+        self.chrome_dirty = false;
+        self.dirty_areas.clear();
+        frame_out
+    }
+
+    fn subscribed_mask_for(&self, kind: SpaceKind) -> NotifierMask {
+        if let Some(plugin) = self.plugins.get(&kind) {
+            return plugin.subscribed_notifiers();
+        }
+        match kind {
+            SpaceKind::Editor => NotifierMask::ND_BUFFER | NotifierMask::ND_CORTEX,
+            SpaceKind::Vcs => NotifierMask::ND_VCS | NotifierMask::ND_CORTEX,
+            SpaceKind::Agent => NotifierMask::ND_AGENT | NotifierMask::ND_CORTEX,
+            SpaceKind::Terminal => NotifierMask::ND_TERMINAL,
+            SpaceKind::CommandCentre => NotifierMask::ND_COMMAND_CENTRE | NotifierMask::ND_CORTEX,
+        }
+    }
+
+    fn emit_area_primitives(
+        &self,
+        area_id: AreaId,
+        z_base: u32,
+        out_opaque: &mut Vec<UberPrimitiveInstance>,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
+        let Some(area) = self.mesh.area(area_id) else {
+            return;
+        };
+        let active_kind = area.active_space();
+        let snapshot = self.history.current();
+
+        for reg in &area.regions {
+            let [rx, ry, rw, rh] = reg.rect_px;
+            if rw <= 0 || rh <= 0 {
+                continue;
+            }
+            let bounds = [rx as f32, ry as f32, rw as f32, rh as f32];
+            if reg.slot == RegionSlot::HudOverlay {
+                out_alpha.push(solid_quad(bounds, bounds, 6.0, 0x2125_2BE6, z_base + 10));
+                continue;
+            }
+
+            // Non-overlapping region background tile in opaque pass.
+            let bg = region_bg_rgba(active_kind, reg.slot);
+            out_opaque.push(solid_quad(bounds, bounds, 0.0, bg, z_base));
+
+            // 1 px subtle top/left separator line in alpha pass.
+            out_alpha.push(solid_quad(
+                [rx as f32, ry as f32, rw as f32, 1.0],
+                bounds,
+                0.0,
+                0x2C31_3CFF,
+                z_base + 1,
+            ));
+
+            if reg.slot == RegionSlot::Header {
+                out_alpha.push(solid_quad(
+                    [
+                        (rx + 6) as f32,
+                        (ry + 5) as f32,
+                        64.0f32.min((rw - 12).max(4) as f32),
+                        (rh - 10).max(4) as f32,
+                    ],
+                    bounds,
+                    4.0,
+                    space_accent_rgba(active_kind),
+                    z_base + 2,
+                ));
+            }
+
+            if let Some(plugin) = self.plugins.get(&active_kind) {
+                let pctx = PluginPaintCtx {
+                    area_id,
+                    slot: reg.slot,
+                    rect_px: reg.rect_px,
+                    snapshot,
+                    z_base: z_base + 2,
+                };
+                plugin.emit_region_primitives(&pctx, out_opaque, out_alpha);
+            } else if reg.slot == RegionSlot::Main {
+                self.emit_builtin_main_region(
+                    area_id,
+                    active_kind,
+                    reg.rect_px,
+                    z_base + 2,
+                    out_alpha,
+                );
+            }
+        }
+    }
+
+    fn emit_builtin_main_region(
+        &self,
+        area_id: AreaId,
+        kind: SpaceKind,
+        rect_px: [i32; 4],
+        z_base: u32,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
+        match kind {
+            SpaceKind::Editor => {
+                if let Some(ed) = self.editors.get(&area_id) {
+                    ed.emit_editor_primitives(rect_px, z_base, out_alpha);
+                }
+            }
+            SpaceKind::Terminal => {
+                if let Some(term) = self.terminals.get(&area_id) {
+                    term.emit_terminal_primitives(rect_px, z_base, out_alpha);
+                }
+            }
+            SpaceKind::Vcs => self.vcs.emit_vcs_primitives(rect_px, z_base, out_alpha),
+            SpaceKind::Agent => self.agent.emit_agent_primitives(rect_px, z_base, out_alpha),
+            SpaceKind::CommandCentre => {}
+        }
+    }
+
+    fn collect_frame_damage(&self, vp_w: i32, vp_h: i32) -> Vec<DamageRect> {
+        let full = DamageRect {
+            x: 0,
+            y: 0,
+            w: vp_w.max(0),
+            h: vp_h.max(0),
+        };
+        if self.chrome_dirty {
+            return vec![full];
+        }
+        let mut rects = Vec::new();
+        for (&aid, &mask) in &self.dirty_areas {
+            if mask.is_clean() {
+                continue;
+            }
+            if let Some(area) = self.mesh.area(aid) {
+                let [x, y, w, h] = area.rect_px;
+                if w > 0 && h > 0 {
+                    rects.push(DamageRect { x, y, w, h });
+                }
+            }
+        }
+        if rects.is_empty() { vec![full] } else { rects }
+    }
+}
+
+fn emit_global_bars(
+    vp_w: i32,
+    vp_h: i32,
+    top_h: i32,
+    status_h: i32,
+    out_opaque: &mut Vec<UberPrimitiveInstance>,
+    out_alpha: &mut Vec<UberPrimitiveInstance>,
+) {
+    if vp_w <= 0 {
+        return;
+    }
+    if top_h > 0 {
+        let top_bounds = [0.0, 0.0, vp_w as f32, top_h as f32];
+        out_opaque.push(solid_quad(top_bounds, top_bounds, 0.0, 0x1619_20FF, 10));
+        // Workspace preset tabs in TopBar
+        for tab_idx in 0..4i32 {
+            let tx = 12 + tab_idx * 92;
+            if tx + 84 <= vp_w {
+                let color = if tab_idx == 0 {
+                    0x3B42_52FF
+                } else {
+                    0x2327_31FF
+                };
+                out_alpha.push(solid_quad(
+                    [tx as f32, 4.0, 84.0, (top_h - 8).max(4) as f32],
+                    top_bounds,
+                    4.0,
+                    color,
+                    12,
+                ));
+            }
+        }
+    }
+    if status_h > 0 {
+        let sy = (vp_h - status_h).max(0) as f32;
+        let status_bounds = [0.0, sy, vp_w as f32, status_h as f32];
+        out_opaque.push(solid_quad(
+            status_bounds,
+            status_bounds,
+            0.0,
+            0x1417_1DFF,
+            10,
+        ));
+    }
+}
+
+const fn region_bg_rgba(kind: SpaceKind, slot: RegionSlot) -> u32 {
+    match slot {
+        RegionSlot::Header | RegionSlot::ToolHeader => 0x1D21_2AFF,
+        RegionSlot::Navigation | RegionSlot::Inspector => 0x191D_25FF,
+        RegionSlot::Footer => 0x171A_22FF,
+        RegionSlot::Main | RegionSlot::HudOverlay => match kind {
+            SpaceKind::Editor => 0x2025_30FF,
+            SpaceKind::Vcs => 0x1C22_2CFF,
+            SpaceKind::Agent => 0x1E21_2EFF,
+            SpaceKind::Terminal => 0x1115_1CFF,
+            SpaceKind::CommandCentre => 0x1B24_2AFF,
+        },
+    }
+}
+
+const fn space_accent_rgba(kind: SpaceKind) -> u32 {
+    match kind {
+        SpaceKind::Editor => 0x61AF_EFFF,
+        SpaceKind::Vcs => 0x98C3_79FF,
+        SpaceKind::Agent => 0xC678_DDFF,
+        SpaceKind::Terminal => 0xE5C0_7BFF,
+        SpaceKind::CommandCentre => 0x56B6_C2FF,
+    }
+}
+
+fn solid_quad(
+    bounds_px: [f32; 4],
+    clip_px: [f32; 4],
+    radius: f32,
+    color_fill: u32,
+    z_order: u32,
+) -> UberPrimitiveInstance {
+    UberPrimitiveInstance {
+        bounds_px,
+        clip_px,
+        param_a: [radius, radius, radius, radius],
+        param_b: [0.0; 4],
+        color_fill,
+        color_alt: color_fill,
+        kind_tex_flags: PrimKind::RoundedQuad as u32,
+        z_order,
+    }
+}
+
+fn fingerprint_instances(opaque: &[UberPrimitiveInstance], alpha: &[UberPrimitiveInstance]) -> u64 {
+    let mut hash = FNV1A_64_OFFSET;
+    hash = fnv_fold_u64(hash, opaque.len() as u64);
+    for inst in opaque {
+        hash = fnv_fold_instance(hash, inst);
+    }
+    hash = fnv_fold_u64(hash, alpha.len() as u64);
+    for inst in alpha {
+        hash = fnv_fold_instance(hash, inst);
+    }
+    hash
+}
+
+fn fnv_fold_instance(mut hash: u64, inst: &UberPrimitiveInstance) -> u64 {
+    for f in inst.bounds_px {
+        hash = fnv_fold_u32(hash, f.to_bits());
+    }
+    for f in inst.clip_px {
+        hash = fnv_fold_u32(hash, f.to_bits());
+    }
+    hash = fnv_fold_u32(hash, inst.color_fill);
+    hash = fnv_fold_u32(hash, inst.color_alt);
+    hash = fnv_fold_u32(hash, inst.kind_tex_flags);
+    fnv_fold_u32(hash, inst.z_order)
+}
+
+fn fnv_fold_u32(mut hash: u64, val: u32) -> u64 {
+    for b in val.to_le_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(FNV1A_64_PRIME);
+    }
+    hash
+}
+
+fn fnv_fold_u64(mut hash: u64, val: u64) -> u64 {
+    for b in val.to_le_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(FNV1A_64_PRIME);
+    }
+    hash
+}

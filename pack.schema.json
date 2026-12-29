@@ -203,6 +203,21 @@
         "pattern": "\\(\\./(rules/[^)\\s]+\\.md|skills/[a-z][a-z0-9-]*/SKILL\\.md)\\)"
       },
       "description": "Markdown bullet entries appended to .agents/INDEX.md, each linking to ./rules/... or ./skills/.../SKILL.md."
+    },
+    "primitives": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Optional list of Latent Primitive slugs or 0xHHHH:slug codes exercised by this pack."
+    },
+    "jitMicroCard": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320,
+      "description": "Optional <=45-token 2-3 line reflexive PreToolUse JIT micro-card invariant summary."
     }
   }
 }

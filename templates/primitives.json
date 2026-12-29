@@ -1,0 +1,3029 @@
+{
+  "schemaVersion": "1.4.0",
+  "primitives": {
+    "monotonicity-calm": {
+      "code": "0x0100",
+      "bitIndex": 0,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Distributed state transitions that are monotonic over a join-semilattice achieve eventual consistency without runtime coordination; non-monotonic transitions require explicit consensus or epoch fencing.",
+      "subtleFailureModes": [
+        "Executing a non-monotonic delete, revocation, or balance decrement across replicas without a coordination barrier",
+        "Treating wall-clock last-write-wins overwrites as lossless joins over concurrent divergent updates"
+      ],
+      "jitTriggerId": "JIT:DIST-STATE",
+      "compiledGateIds": ["gate.distributed.non_monotonic_without_fencing"]
+    },
+    "fencing-tokens": {
+      "code": "0x0101",
+      "bitIndex": 1,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": ["monotonicity-calm", "single-writer-authority"],
+      "invariant": "Every distributed lease or lock acquisition issues a strictly increasing fencing token verified by the storage or effect sink so GC-paused zombie writers are deterministically rejected.",
+      "subtleFailureModes": [
+        "Checking lock ownership in the worker process without passing the monotonic epoch token to the downstream storage write",
+        "Resetting fencing counters to zero on lock-service failover without durable epoch advancement"
+      ],
+      "jitTriggerId": "JIT:DIST-STATE",
+      "compiledGateIds": ["gate.distributed.fencing_token_sink_check"]
+    },
+    "hlc-causal-ordering": {
+      "code": "0x0102",
+      "bitIndex": 2,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Cross-node causal ordering uses Hybrid Logical Clocks (HLC), Lamport timestamps, or version vectors rather than raw unsynchronized wall-clock SystemTime reads.",
+      "subtleFailureModes": [
+        "Ordering replicated mutations via SystemTime::now() and silently dropping newer writes during NTP backward step or VM clock skew",
+        "Accepting unbounded remote physical HLC timestamps without enforcing a maximum clock-drift bound"
+      ],
+      "jitTriggerId": "JIT:DIST-STATE",
+      "compiledGateIds": ["gate.distributed.ban_wallclock_causal_order"]
+    },
+    "idempotency-convergence": {
+      "code": "0x0103",
+      "bitIndex": 3,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Every externally retried command, webhook, or queue consumer binds a client-generated idempotency key and payload digest inside the same atomic state transaction as its side effect.",
+      "subtleFailureModes": [
+        "Recording the idempotency key in an ephemeral cache after committing the database write, causing duplicate side effects on crash between steps",
+        "Returning a cached 200 response for a reused idempotency key without verifying that the request payload hash matches the original"
+      ],
+      "jitTriggerId": "JIT:SAAS-NHI",
+      "compiledGateIds": ["gate.state.atomic_idempotency_dedup"]
+    },
+    "single-writer-authority": {
+      "code": "0x0104",
+      "bitIndex": 4,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Each mutable domain entity or synchronized field designates exactly one authoritative Source-of-Truth writer; downstream projections treat replicated copies as read-only caches.",
+      "subtleFailureModes": [
+        "Permitting bidirectional CRM and billing webhook handlers to mutate the same field without a single authority owner, triggering infinite sync echo loops",
+        "Mutating a derived cache or search index directly instead of routing through the authoritative write log"
+      ],
+      "jitTriggerId": "JIT:SAAS-NHI",
+      "compiledGateIds": ["gate.state.single_writer_owner"]
+    },
+    "causal-event-lineage": {
+      "code": "0x0105",
+      "bitIndex": 5,
+      "family": "state-and-causality",
+      "modality": "jit_card",
+      "prereqs": ["hlc-causal-ordering", "idempotency-convergence"],
+      "invariant": "Emitted events carry immutable origin-event and causation-chain identifiers so cyclic consumers detect and suppress self-originated echoes in O(1).",
+      "subtleFailureModes": [
+        "Minting a fresh correlation ID on outbound sync webhooks and re-ingesting one's own mutation on the return leg",
+        "Dropping parent causation metadata across async dead-letter queue replays"
+      ],
+      "jitTriggerId": "JIT:SAAS-NHI",
+      "compiledGateIds": []
+    },
+    "crdt-semilattice-join": {
+      "code": "0x0106",
+      "bitIndex": 6,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": ["monotonicity-calm"],
+      "invariant": "Replicated conflict-free state merge functions must be associative, commutative, and idempotent (ACI join-semilattice) across all out-of-order and duplicate message deliveries.",
+      "subtleFailureModes": [
+        "Using IEEE-754 floating-point addition or multiplicative decay inside a peer merge reducer where rounding breaks associativity",
+        "Resurrecting deleted OR-Set elements because remove tombstones omitted unseen concurrent add tags"
+      ],
+      "jitTriggerId": "JIT:DIST-STATE",
+      "compiledGateIds": ["gate.distributed.crdt_aci_semilattice"]
+    },
+    "compensating-saga-commutativity": {
+      "code": "0x0107",
+      "bitIndex": 7,
+      "family": "state-and-causality",
+      "modality": "jit_card",
+      "prereqs": ["idempotency-convergence", "single-writer-authority"],
+      "invariant": "Multi-service workflows without atomic 2PC pair every forward pivot step with an idempotent semantic compensating action persisted before external invocation.",
+      "subtleFailureModes": [
+        "Firing an external payment capture before persisting the saga step intent, leaving no recovery record on crash",
+        "Assuming a compensating refund restores inventory or quota identically when concurrent orders consumed the released capacity"
+      ],
+      "jitTriggerId": "JIT:DIST-STATE",
+      "compiledGateIds": []
+    },
+    "i-confluence-coordination-avoidance": {
+      "code": "0x0108",
+      "bitIndex": 8,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": ["monotonicity-calm", "idempotency-convergence", "usl-coherency-gating"],
+      "invariant": "Operations whose merged state preserves application invariants (I-confluent joins, monotonic lattices, commutative deltas) execute without global cross-replica locks, reserving consensus strictly for non-I-confluent boundaries.",
+      "subtleFailureModes": [
+        "Wrapping commutative set appends or telemetry counters in a global distributed mutex that collapses throughput under USL coherency delay",
+        "Treating a strict non-negative balance floor or uniqueness claim as coordination-free without segmented escrow leases"
+      ],
+      "jitTriggerId": "JIT:I-CONFLUENCE",
+      "compiledGateIds": ["gate.distributed.non_monotonic_without_fencing"]
+    },
+    "relaxed-memory-acquire-release": {
+      "code": "0x0109",
+      "bitIndex": 9,
+      "family": "state-and-causality",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Cross-thread data publication pairs Release stores with Acquire loads (or SeqCst barriers for store-to-load wakeup rings); Ordering::Relaxed is restricted to isolated counters that publish zero dependent memory.",
+      "subtleFailureModes": [
+        "Publishing a ready flag with Ordering::Relaxed so ARMv8 or RISC-V readers observe true alongside uninitialized payload bytes",
+        "Using Acquire-Release alone on bidirectional producer-consumer sleep flags without a full sequential-consistency fence, causing lost wakeups"
+      ],
+      "jitTriggerId": "JIT:MEMORY-CONCURRENCY",
+      "compiledGateIds": ["gate.concurrency.relaxed_pub_ban"]
+    },
+    "parse-dont-validate": {
+      "code": "0x0200",
+      "bitIndex": 10,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Untrusted external inputs are parsed once at the trust boundary into strongly-typed domain witnesses whose constructors reject illegal values; downstream core logic never re-parses raw strings or maps.",
+      "subtleFailureModes": [
+        "Validating a raw string path with a regex check and passing the raw String downstream where path normalization alters its meaning",
+        "Scattering defensive null and format checks deep inside domain functions instead of sealing invariants in a boundary newtype"
+      ],
+      "jitTriggerId": "JIT:THREAT-AUTHZ",
+      "compiledGateIds": ["gate.boundary.typed_witness_parse"]
+    },
+    "tenant-principal-binding": {
+      "code": "0x0201",
+      "bitIndex": 11,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate", "deny-by-default-authz"],
+      "invariant": "Every multi-tenant query, storage key, memoization cache key, and async background job payload binds cryptographically verified principal tenant_id scope derived from auth context rather than request parameters.",
+      "subtleFailureModes": [
+        "Enforcing tenant auth on the HTTP route while keying an in-memory LRU cache solely by resource_id, leaking cross-tenant records",
+        "Trusting tenant_id from a client JSON body instead of extracting it from the verified session principal"
+      ],
+      "jitTriggerId": "JIT:VIBE-AUTHZ-RLS",
+      "compiledGateIds": ["gate.security.tenant_scope_binding", "gate.security.rls_force_check"]
+    },
+    "capability-expiry": {
+      "code": "0x0202",
+      "bitIndex": 12,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["deny-by-default-authz", "hlc-causal-ordering"],
+      "invariant": "Delegated credentials, agent grants, and signed URLs carry explicit resource attenuation, narrow TTL bounds, and deterministic revocation checks rather than ambient long-lived bearer authority.",
+      "subtleFailureModes": [
+        "Issuing non-expiring static API tokens to background workers or AI subagents with wildcard write permissions",
+        "Validating JWT signature integrity while omitting exp, aud, or issuer claim verification"
+      ],
+      "jitTriggerId": "JIT:SAAS-NHI",
+      "compiledGateIds": ["gate.security.capability_ttl_bound"]
+    },
+    "cross-world-origin-auth": {
+      "code": "0x0203",
+      "bitIndex": 13,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate", "deny-by-default-authz"],
+      "invariant": "IPC messages crossing browser content-script worlds, WebViews, iframes, or HTTP CORS endpoints authenticate exact sender origin and schema before dispatching privileged host actions.",
+      "subtleFailureModes": [
+        "Listening to window.postMessage or chrome.runtime.onMessage without verifying event.origin and sender.id against an exact allowlist",
+        "Reflecting arbitrary Origin headers into Access-Control-Allow-Origin alongside Access-Control-Allow-Credentials: true"
+      ],
+      "jitTriggerId": "JIT:BROWSER-EXT",
+      "compiledGateIds": ["gate.security.cross_world_origin_check"]
+    },
+    "secret-zeroization": {
+      "code": "0x0204",
+      "bitIndex": 14,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["constant-time-secret-independence"],
+      "invariant": "Cryptographic keys, plaintext tokens, and password buffers reside in non-Clone zeroize-on-drop wrappers scrubbed via volatile writes and redacted from Debug, Display, error traces, and crash dumps.",
+      "subtleFailureModes": [
+        "Deriving Debug or Serialize on a config struct containing bearer tokens so failed assertions print live credentials to CI logs",
+        "Clearing a stack secret buffer with a plain memset that LLVM dead-store elimination optimizes away before return"
+      ],
+      "jitTriggerId": "JIT:CRYPTO-SOUNDNESS",
+      "compiledGateIds": ["gate.crypto.secret_zeroize_and_redact"]
+    },
+    "deny-by-default-authz": {
+      "code": "0x0205",
+      "bitIndex": 15,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Authorization policies evaluate at the domain and storage layer under a closed fail-deny default where unannotated routes, tables, or RPC methods reject access unconditionally.",
+      "subtleFailureModes": [
+        "Gating authorization solely in frontend UI visibility or an outer HTTP router middleware bypassed by internal RPC or GraphQL resolvers",
+        "Creating a new database table without enabling and forcing deny-by-default Row-Level Security policies"
+      ],
+      "jitTriggerId": "JIT:VIBE-AUTHZ-RLS",
+      "compiledGateIds": ["gate.security.deny_by_default_authz"]
+    },
+    "untrusted-deserialization-ceiling": {
+      "code": "0x0206",
+      "bitIndex": 16,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate", "amortized-complexity-ceiling"],
+      "invariant": "Deserializers reading untrusted wire bytes enforce hard byte-length, recursion-depth, allocation-count, and decompression-ratio ceilings prior to heap allocation and forbid polymorphic type instantiation.",
+      "subtleFailureModes": [
+        "Pre-allocating Vec::with_capacity(wire_len) directly from an unauthenticated length prefix before reading that many bytes from the socket",
+        "Inflating gzip, zstd, or MP4 containers into unbounded memory buffers susceptible to 1000x zip-bomb amplification"
+      ],
+      "jitTriggerId": "JIT:PARSER-STORAGE",
+      "compiledGateIds": ["gate.parser.prealloc_and_depth_ceiling"]
+    },
+    "least-privilege-nhi-scoping": {
+      "code": "0x0207",
+      "bitIndex": 17,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["capability-expiry"],
+      "invariant": "Non-Human Identities (service accounts, CI runners, SaaS webhooks, MCP connectors) receive per-integration scoped credentials paired with automated rotation hooks and volume anomaly circuit breakers.",
+      "subtleFailureModes": [
+        "Sharing a single workspace-admin API key across multiple third-party SaaS webhooks so one vendor compromise breaches the entire tenant",
+        "Rotating a service secret without dual-key overlap support, causing outage or hardcoded key pinning"
+      ],
+      "jitTriggerId": "JIT:SAAS-NHI",
+      "compiledGateIds": ["gate.security.ban_unscoped_root_nhi"]
+    },
+    "langsec-full-grammar-recognition": {
+      "code": "0x0208",
+      "bitIndex": 18,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate", "thompson-linear-automata"],
+      "invariant": "Protocol and command inputs must be fully recognized by a decidable regular, LL, or LR grammar into a typed AST prior to any semantic execution, forbidding interleaved shotgun parsing.",
+      "subtleFailureModes": [
+        "Interleaving partial substring checks with stateful execution steps so malformed trailing tokens drive unintended weird-machine transitions",
+        "Validating shell arguments with prefix string matching instead of tokenizing into a zero-shell AST"
+      ],
+      "jitTriggerId": "JIT:PARSER-STORAGE",
+      "compiledGateIds": ["gate.langsec.no_shotgun_parsing"]
+    },
+    "parser-differential-canonicalization": {
+      "code": "0x0209",
+      "bitIndex": 19,
+      "family": "boundaries-and-trust",
+      "modality": "hard_gate",
+      "prereqs": ["langsec-full-grammar-recognition"],
+      "invariant": "Chained security proxies, signature verifiers, and downstream handlers must consume a single canonicalized AST representation rather than re-parsing ambiguous raw bytes independently.",
+      "subtleFailureModes": [
+        "Auth middleware checking the first duplicate JSON key while the downstream handler deserializes the last duplicate key",
+        "Path ACL proxy normalizing percent-encoded slashes differently from the backend static file router"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.compositional_sec.parser_canonical_parity"]
+    },
+    "observational-bisimulation": {
+      "code": "0x0300",
+      "bitIndex": 20,
+      "family": "morphisms-and-compatibility",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "A structural refactoring morphism T: P -> P' is valid iff for all domain inputs x, observable outputs and effect traces satisfy Obs(P(x)) == Obs(P'(x)) and hot-path cost stays within (1 + epsilon) of baseline.",
+      "subtleFailureModes": [
+        "Altering error ordering, edge-case rounding, or public CLI exit codes inside a commit labeled as a pure structural refactor",
+        "Weakening or deleting existing characterization test assertions to make a broken structural rewrite pass CI"
+      ],
+      "jitTriggerId": "JIT:REFACTOR-SEAM",
+      "compiledGateIds": ["gate.refactor.pinned_assertions", "gate.refactor.bisimulation_contract"]
+    },
+    "n-minus-1-wire-compat": {
+      "code": "0x0301",
+      "bitIndex": 21,
+      "family": "morphisms-and-compatibility",
+      "modality": "hard_gate",
+      "prereqs": ["observational-bisimulation"],
+      "invariant": "Rolling deployments and persistent codecs maintain bidirectional compatibility between version N and N-1 writers and readers across schemas, protobuf/TLV tags, and queue payloads.",
+      "subtleFailureModes": [
+        "Renaming a serialized enum variant or reusing a retired numeric wire tag while N-1 workers are still draining in-flight jobs",
+        "Adding a strict unknown-field rejection rule on readers before rolling upgrades complete"
+      ],
+      "jitTriggerId": "JIT:REFACTOR-SEAM",
+      "compiledGateIds": ["gate.compat.n_minus_1_wire_check"]
+    },
+    "expand-contract-phasing": {
+      "code": "0x0302",
+      "bitIndex": 22,
+      "family": "morphisms-and-compatibility",
+      "modality": "hard_gate",
+      "prereqs": ["observational-bisimulation"],
+      "invariant": "Breaking database or API schema changes execute across separate deploy phases: additive nullable expand, dual-write backfill, shadow read parity verification, reader cutover, and final contract cleanup.",
+      "subtleFailureModes": [
+        "Adding a NOT NULL column without a non-volatile default or dropping a legacy column in the same release as the application code cutover",
+        "Acquiring an ACCESS EXCLUSIVE table rewrite lock during peak traffic via an unbatched schema migration"
+      ],
+      "jitTriggerId": "JIT:PARSER-STORAGE",
+      "compiledGateIds": ["gate.migration.expand_contract_lock_safety"]
+    },
+    "seam-isolation": {
+      "code": "0x0303",
+      "bitIndex": 23,
+      "family": "morphisms-and-compatibility",
+      "modality": "jit_card",
+      "prereqs": ["observational-bisimulation", "parnas-volatility-secret-hiding"],
+      "invariant": "Entangled legacy dependencies are severed at narrow trait, adapter, or function seams before internal restructuring so old and new implementations can coexist and be differentially tested.",
+      "subtleFailureModes": [
+        "Rewriting a 900-line tangled module in place without first extracting a narrow boundary seam for differential testing",
+        "Leaking internal storage implementation types across the newly introduced adapter trait signature"
+      ],
+      "jitTriggerId": "JIT:REFACTOR-SEAM",
+      "compiledGateIds": []
+    },
+    "strangler-fig-shadow-parity": {
+      "code": "0x0304",
+      "bitIndex": 24,
+      "family": "morphisms-and-compatibility",
+      "modality": "jit_card",
+      "prereqs": ["seam-isolation"],
+      "invariant": "High-risk subsystem replacements route live or replayed traffic through shadow dual-evaluation against the legacy oracle, logging divergence metrics until parity reaches zero before cutover.",
+      "subtleFailureModes": [
+        "Allowing shadow candidate panics or latency spikes to fail or block the primary production response path",
+        "Deleting the legacy implementation immediately upon cutover before one full business cycle confirms zero parity drift"
+      ],
+      "jitTriggerId": "JIT:REFACTOR-SEAM",
+      "compiledGateIds": []
+    },
+    "contract-hash-pinning": {
+      "code": "0x0305",
+      "bitIndex": 25,
+      "family": "morphisms-and-compatibility",
+      "modality": "hard_gate",
+      "prereqs": ["observational-bisimulation"],
+      "invariant": "Public ABI, wire codec, and frozen interface symbols pin trivia-stripped signature ContractHashes so unapproved signature drift is rejected mechanically before workspace compilation.",
+      "subtleFailureModes": [
+        "Silently changing default parameter semantics or public struct field alignment under an unguarded internal cleanup commit",
+        "Invalidating downstream proofs on comment-only edits because trivia was hashed together with the contract signature"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.compat.frozen_contract_hash"]
+    },
+    "additive-idl-evolution": {
+      "code": "0x0306",
+      "bitIndex": 26,
+      "family": "morphisms-and-compatibility",
+      "modality": "hard_gate",
+      "prereqs": ["observational-bisimulation"],
+      "invariant": "Cross-component WIT, OpenAPI, JSON-RPC, and C-ABI interfaces evolve strictly additively within major versions, reserving explicit unknown-flag rejection and zeroed padding fields.",
+      "subtleFailureModes": [
+        "Passing unzeroed C-struct padding bytes across an FFI or ioctl boundary, preventing future flag extensions",
+        "Tightening an existing optional request field to required without bumping the contract major version"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.compat.additive_idl_diff"]
+    },
+    "egraph-nondestructive-equivalence": {
+      "code": "0x0307",
+      "bitIndex": 27,
+      "family": "morphisms-and-compatibility",
+      "modality": "jit_card",
+      "prereqs": ["observational-bisimulation"],
+      "invariant": "Multi-step algebraic or architectural rewrites avoid the greedy phase-ordering trap by retaining equivalent candidate forms non-destructively and extracting the minimum-cost morphism under explicit metrics.",
+      "subtleFailureModes": [
+        "Applying premature DRY loop fusion early in a refactor, blocking a cleaner Split-Phase or Structure-of-Arrays decomposition",
+        "Running unbounded associative-commutative rewrite rules without an e-node saturation budget"
+      ],
+      "jitTriggerId": "JIT:REFACTOR-SEAM",
+      "compiledGateIds": []
+    },
+    "amortized-complexity-ceiling": {
+      "code": "0x0400",
+      "bitIndex": 28,
+      "family": "resource-and-queuing-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Loops, joins, and lookups over attacker- or scale-controlled cardinality N prove worst-case or high-probability O(N log N) bounds, banning accidental O(N^2) nested scans and unseeded hash collisions.",
+      "subtleFailureModes": [
+        "Calling Vec::contains, string concatenation in a loop, or N+1 query roundtrips inside a per-item handler that passes on N=10 fixtures and collapses at N=10,000",
+        "Exposing an unseeded deterministic hash table to untrusted keys enabling HashDoS quadratic collision chains"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": ["gate.perf.scaling_ratio_bound"]
+    },
+    "kingman-utilization-knee": {
+      "code": "0x0401",
+      "bitIndex": 29,
+      "family": "resource-and-queuing-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "By Kingman's VUT approximation, mean queue wait scales proportionally to rho / (1 - rho) times arrival/service variance; production worker pools enforce steady-state utilization below the rho <= 0.80 knee.",
+      "subtleFailureModes": [
+        "Sizing thread pools or DB connection limits for 95% steady-state utilization so minor service-time jitter triggers multi-second p99 latency cliffs",
+        "Allowing retry storms without concurrency tokens to push an overloaded downstream service past rho = 1.0"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": ["gate.capacity.utilization_knee_bound"]
+    },
+    "backpressure-load-shed": {
+      "code": "0x0402",
+      "bitIndex": 30,
+      "family": "resource-and-queuing-physics",
+      "modality": "hard_gate",
+      "prereqs": ["kingman-utilization-knee"],
+      "invariant": "Every cross-task channel, socket buffer, and work queue enforces a finite capacity bound paired with explicit backpressure, CoDel/LIFO deadline shedding, or deterministic 429 rejection.",
+      "subtleFailureModes": [
+        "Instantiating unbounded async mpsc channels between a fast network reader and a slower disk/DB writer until RSS exhaustion triggers OOM kill",
+        "Serving FIFO queue entries whose client request timeout already expired, wasting 100% of CPU on dead work"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": ["gate.capacity.ban_unbounded_queue"]
+    },
+    "zero-alloc-hotpath": {
+      "code": "0x0403",
+      "bitIndex": 31,
+      "family": "resource-and-queuing-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Per-frame, per-packet, and inner-loop hot paths operate over pre-allocated slabs, ring arenas, or stack buffers with zero steady-state heap allocations or allocator lock contention.",
+      "subtleFailureModes": [
+        "Allocating temporary String, Vec, or Box<dyn Trait> closures on every UI frame or audio/packet callback",
+        "Calling Vec::clear() inside a loop that accidentally drops and reallocates inner nested heap vectors"
+      ],
+      "jitTriggerId": "JIT:MEMORY-CONCURRENCY",
+      "compiledGateIds": ["gate.perf.hotpath_zero_alloc"]
+    },
+    "cache-line-sympathy": {
+      "code": "0x0404",
+      "bitIndex": 32,
+      "family": "resource-and-queuing-physics",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Hot data layouts pack co-accessed fields into contiguous Structure-of-Arrays or 64B cache-aligned arenas while padding cross-core contended atomics to 64B/128B to prevent false sharing.",
+      "subtleFailureModes": [
+        "Placing independent per-worker atomic counters in adjacent struct fields so cross-core MESI invalidation stalls throughput 10x",
+        "Chasing boxed pointer graphs across cold heap pages where every hop incurs a ~100ns DRAM miss"
+      ],
+      "jitTriggerId": "JIT:MEMORY-CONCURRENCY",
+      "compiledGateIds": []
+    },
+    "littles-law-concurrency-bound": {
+      "code": "0x0405",
+      "bitIndex": 33,
+      "family": "resource-and-queuing-physics",
+      "modality": "jit_card",
+      "prereqs": ["kingman-utilization-knee"],
+      "invariant": "In-flight concurrency limits derive directly from Little's Law (L = lambda * W) bounded by downstream bottleneck capacity and adaptive Vegas/Gradient2 RTT concurrency limiters.",
+      "subtleFailureModes": [
+        "Raising upstream HTTP worker concurrency to 1,000 against a 32-connection database pool, multiplying lock contention without increasing throughput",
+        "Leaving outbound RPC clients without per-peer in-flight semaphore caps"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": []
+    },
+    "decompression-and-recursion-guard": {
+      "code": "0x0406",
+      "bitIndex": 34,
+      "family": "resource-and-queuing-physics",
+      "modality": "hard_gate",
+      "prereqs": ["amortized-complexity-ceiling"],
+      "invariant": "Recursive AST walkers, graph traversals, and stream decompressors convert deep recursion into explicit heap/arena workstacks or enforce strict depth and output-byte quotas.",
+      "subtleFailureModes": [
+        "Recursing directly on nested JSON/XML/Expr AST nodes so a 20,000-deep adversarial payload crashes the process via stack overflow",
+        "Streaming deflate chunks without tracking cumulative inflated output bytes against a hard budget"
+      ],
+      "jitTriggerId": "JIT:PARSER-STORAGE",
+      "compiledGateIds": ["gate.parser.recursion_and_inflate_guard"]
+    },
+    "jittered-exponential-backoff": {
+      "code": "0x0407",
+      "bitIndex": 35,
+      "family": "resource-and-queuing-physics",
+      "modality": "hard_gate",
+      "prereqs": ["kingman-utilization-knee"],
+      "invariant": "Automated retries apply full-jitter exponential backoff capped by a per-client retry token budget and halt immediately on non-transient 4xx or deterministic invariant errors.",
+      "subtleFailureModes": [
+        "Using fixed-interval or unjittered exponential backoff so thousands of clients retry in synchronized thundering-herd waves after a brief blip",
+        "Retrying at every layer of a 3-tier microservice call chain, multiplying a single fault into an 8x or 27x retry amplification storm"
+      ],
+      "jitTriggerId": "JIT:SAAS-NHI",
+      "compiledGateIds": ["gate.resilience.jittered_retry_budget"]
+    },
+    "rum-access-overhead-triangle": {
+      "code": "0x0408",
+      "bitIndex": 36,
+      "family": "resource-and-queuing-physics",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Storage and index structures obey the Read-Update-Memory (RUM) trade-off triangle: select B-Trees/CSR for point-read latency, LSMs/WALs for write-heavy ingestion, and columnar slabs for scan density.",
+      "subtleFailureModes": [
+        "Using random-write B-Trees for high-rate append telemetry streams causing severe page-split write amplification",
+        "Deploying uncompacted multi-level LSMs on tight p99 point-read SLAs without Bloom filters or block caches"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": []
+    },
+    "roofline-operational-intensity": {
+      "code": "0x0409",
+      "bitIndex": 37,
+      "family": "resource-and-queuing-physics",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Throughput cannot exceed min(PeakCompute, OperationalIntensity * PeakMemoryBandwidth); optimization targets data-movement reduction left of the Roofline ridge before ALU micro-tuning.",
+      "subtleFailureModes": [
+        "Hand-tuning SIMD arithmetic instructions on a loop stalled 95% of cycles on DRAM cache-miss bandwidth",
+        "Serializing dependent pointer loads with Memory-Level Parallelism equal to 1 instead of batching independent prefetches"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": []
+    },
+    "fsync-directory-crash-atomicity": {
+      "code": "0x040A",
+      "bitIndex": 38,
+      "family": "resource-and-queuing-physics",
+      "modality": "hard_gate",
+      "prereqs": ["idempotency-convergence", "parse-dont-validate"],
+      "invariant": "Durable file replacement executes the 4-step ALICE crash-consistency barrier: write_all to sibling temp file, fsync temp handle, atomic rename onto destination, and fsync parent directory.",
+      "subtleFailureModes": [
+        "Calling fs::rename(tmp, dst) without tmp.sync_all() first, leaving a 0-byte truncated file on ext4/XFS after sudden power loss",
+        "Creating the temp file on /tmp across a different mount point so atomic rename fails with EXDEV"
+      ],
+      "jitTriggerId": "JIT:CRASH-FSYNC",
+      "compiledGateIds": ["gate.fs.atomic_rename_durability_barrier"]
+    },
+    "fixed-scale-monetary": {
+      "code": "0x0500",
+      "bitIndex": 39,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Monetary quantities, prices, and ledger balances use exact integer minor units or fixed-scale decimals paired with explicit ISO-4217 currency tags; IEEE-754 binary floats are strictly banned.",
+      "subtleFailureModes": [
+        "Representing prices in f64 where 0.1 + 0.2 != 0.3 accumulates sub-cent reconciliation drift across thousands of invoices",
+        "Adding integer minor units across USD (scale 2) and JPY (scale 0) or KWD (scale 3) without currency-type checking"
+      ],
+      "jitTriggerId": "JIT:NUMERICS-UNITS",
+      "compiledGateIds": ["gate.numerics.ban_float_money"]
+    },
+    "uax29-grapheme-boundaries": {
+      "code": "0x0501",
+      "bitIndex": 40,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "User-facing text truncation, cursor movement, and column ellipsis operate on Unicode UAX #29 extended grapheme clusters rather than raw UTF-8 bytes or UTF-16 surrogate code units.",
+      "subtleFailureModes": [
+        "Slicing a Rust &str at a fixed byte offset and panicking mid-codepoint on non-ASCII characters",
+        "Splitting UTF-16 surrogate pairs or ZWJ family emoji sequences in JavaScript/Java substring truncation, rendering replacement mojibake"
+      ],
+      "jitTriggerId": "JIT:TEXT-TIME-MONEY",
+      "compiledGateIds": ["gate.text.uax29_grapheme_slice"]
+    },
+    "unicode-canonical-nfc": {
+      "code": "0x0502",
+      "bitIndex": 41,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Identifiers, usernames, filenames, and cryptographic hash transcripts normalize to canonical Unicode NFC (or UTS #39 confusable-checked NFKC) before comparison, indexing, or signing.",
+      "subtleFailureModes": [
+        "Allowing duplicate account registration or ACL bypass because macOS NFD decomposed 'e + combining acute' hashes differently from NFC precomposed 'e-acute'",
+        "Applying NFKC normalization after security filter checks so compatibility characters expand into forbidden ASCII syntax"
+      ],
+      "jitTriggerId": "JIT:TEXT-TIME-MONEY",
+      "compiledGateIds": ["gate.text.nfc_identifier_canonicalize"]
+    },
+    "dimensional-unit-newtypes": {
+      "code": "0x0503",
+      "bitIndex": 42,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Physical quantities, durations, angles, and spatial coordinates encode units, coordinate frames, and SRIDs in distinct zero-cost newtypes (`Millis`, `Radians`, `MetersEcef`) rather than bare primitives.",
+      "subtleFailureModes": [
+        "Passing milliseconds to a sleep or timeout API expecting seconds, or degrees into a trigonometric solver expecting radians",
+        "Mixing GeoJSON (lon, lat) and WGS84 (lat, lon) coordinate tuples across bare (f64, f64) parameters"
+      ],
+      "jitTriggerId": "JIT:NUMERICS-UNITS",
+      "compiledGateIds": ["gate.numerics.unit_newtype_boundary"]
+    },
+    "ieee754-conditioning": {
+      "code": "0x0504",
+      "bitIndex": 43,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Floating-point algorithms guard against NaN/Inf propagation, forbid exact `==` equality on computed floats, avoid catastrophic cancellation via Kahan/Welford/QR formulations, and handle signed zero cleanly.",
+      "subtleFailureModes": [
+        "Accumulating >10^4 f32 values with naive sum += x until low-order mantissa bits vanish completely",
+        "Sorting floats via partial comparisons that panic or corrupt binary-search invariants when a single NaN enters the slice"
+      ],
+      "jitTriggerId": "JIT:NUMERICS-UNITS",
+      "compiledGateIds": ["gate.numerics.ban_exact_float_eq"]
+    },
+    "instant-utc-iana-separation": {
+      "code": "0x0505",
+      "bitIndex": 44,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Temporal logic strictly separates three distinct domains: monotonic `Instant` for elapsed durations, `UTC` timestamps for past historical events, and `(LocalWallTime, IanaZoneId)` for future recurring human schedules.",
+      "subtleFailureModes": [
+        "Storing a future recurring 09:00 calendar meeting purely as pre-converted UTC, shifting the user's meeting by an hour when government DST rules update",
+        "Panicking or double-firing scheduled jobs during autumn 01:30 DST fold ambiguity or spring 02:30 DST gap non-existence"
+      ],
+      "jitTriggerId": "JIT:TEXT-TIME-MONEY",
+      "compiledGateIds": ["gate.time.domain_separation"]
+    },
+    "bidi-isolate-sanitization": {
+      "code": "0x0506",
+      "bitIndex": 45,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": ["uax29-grapheme-boundaries", "unicode-canonical-nfc"],
+      "invariant": "Source code, terminal logs, filenames, and UI labels reject unclosed Trojan-Source bidirectional overrides (`U+202A..U+202E`, `U+2066..U+2069`) and wrap mixed-direction user strings in explicit FSI/PDI isolates.",
+      "subtleFailureModes": [
+        "Permitting RTL override characters inside source comments or string literals that visually disguise early-return access-control bypasses",
+        "Concatenating RTL user display names into LTR audit messages without U+2068..U+2069 isolation, inverting adjacent action verbs"
+      ],
+      "jitTriggerId": "JIT:TEXT-TIME-MONEY",
+      "compiledGateIds": ["gate.security.trojan_source_bidi_ban"]
+    },
+    "locale-explicit-case-folding": {
+      "code": "0x0507",
+      "bitIndex": 46,
+      "family": "representation-exactness",
+      "modality": "hard_gate",
+      "prereqs": ["unicode-canonical-nfc"],
+      "invariant": "Protocol keywords, SQL identifiers, and config keys use ASCII/locale-invariant case folding (`eq_ignore_ascii_case`), while human natural-language text passes an explicit BCP-47 locale tag.",
+      "subtleFailureModes": [
+        "Calling ambient locale-sensitive toLowerCase() on HTTP header names so 'AUTHORIZATION' becomes dotless 'author\u0131zat\u0131on' on tr-TR hosts",
+        "Using naive ASCII tolower() for German 'ß' -> 'SS' or Greek final-sigma full Unicode search folding"
+      ],
+      "jitTriggerId": "JIT:TEXT-TIME-MONEY",
+      "compiledGateIds": ["gate.text.invariant_protocol_casefold"]
+    },
+    "xy-premise-falsification": {
+      "code": "0x0600",
+      "bitIndex": 47,
+      "family": "epistemic-and-framing",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Before writing code on ambiguous or Tier-3 requests, audit the underlying unsolved actor pain against the requested mechanism (XY problem) and check TOMBSTONES.md for previously falsified approaches.",
+      "subtleFailureModes": [
+        "Implementing a complex requested caching workaround when the root pain is a missing single-line database index",
+        "Re-implementing an architectural dead end already rolled back and documented in docs/decisions/TOMBSTONES.md"
+      ],
+      "jitTriggerId": "JIT:CHALLENGE-FRAME",
+      "compiledGateIds": []
+    },
+    "type1-door-escalation": {
+      "code": "0x0601",
+      "bitIndex": 48,
+      "family": "epistemic-and-framing",
+      "modality": "jit_card",
+      "prereqs": ["xy-premise-falsification"],
+      "invariant": "Irreversible Type-1 One-Way Doors (public wire schemas, persistence engines, cryptographic formats, auth models) pause for a 3-option trade-off escalation, whereas reversible Type-2 Doors proceed under explicit tagged defaults.",
+      "subtleFailureModes": [
+        "Silently committing to a permanent public wire format or database partitioning key without surfacing trade-offs",
+        "Stalling routine reversible internal helper naming choices with unnecessary clarification questions"
+      ],
+      "jitTriggerId": "JIT:CHALLENGE-FRAME",
+      "compiledGateIds": []
+    },
+    "evpi-uncertainty-spiking": {
+      "code": "0x0602",
+      "bitIndex": 49,
+      "family": "epistemic-and-framing",
+      "modality": "jit_card",
+      "prereqs": ["xy-premise-falsification"],
+      "invariant": "Order task execution by Expected Value of Perfect Information (EVPI): verify the highest-variance external API, kernel constraint, or throughput bound via a <50-line falsifiable probe before scaffolding DTO/CLI boilerplate.",
+      "subtleFailureModes": [
+        "Authoring 600 lines of types, CLI flags, and mocks before discovering the target OS syscall or external API endpoint rejects the payload",
+        "Merging throwaway exploratory spike hacks directly into production modules without clean-room test hardening"
+      ],
+      "jitTriggerId": "JIT:SPIKE-EVPI",
+      "compiledGateIds": []
+    },
+    "goodhart-paired-guardrails": {
+      "code": "0x0603",
+      "bitIndex": 50,
+      "family": "epistemic-and-framing",
+      "modality": "hard_gate",
+      "prereqs": ["xy-premise-falsification"],
+      "invariant": "Every optimized product, ML, or engineering target metric pairs mechanically with an opposing tension guardrail so proxy gaming cannot masquerade as genuine lift.",
+      "subtleFailureModes": [
+        "Optimizing AI support-bot containment rate without pairing abandonment rate, ticket reopen rate, and CSAT, rewarding bots that trap frustrated users",
+        "Maximizing unit-test line coverage via assertion-free smoke calls that kill zero mutants"
+      ],
+      "jitTriggerId": "JIT:METRICS-EVALS",
+      "compiledGateIds": ["gate.metrics.goodhart_guardrail_pair"]
+    },
+    "load-bearing-assumption-isolation": {
+      "code": "0x0604",
+      "bitIndex": 51,
+      "family": "epistemic-and-framing",
+      "modality": "jit_card",
+      "prereqs": ["xy-premise-falsification"],
+      "invariant": "Cap unconfirmed load-bearing assumptions at <= 3 explicit tagged items (`[ASSUMPTION]`) linked to dependent downstream tasks so falsification quarantines affected slices cleanly.",
+      "subtleFailureModes": [
+        "Burying silent assumptions about concurrency, payload sizes, or nullability inside prose comments invisible to downstream verifiers",
+        "Continuing downstream fan-out slices after an upstream load-bearing contract assumption is disproved"
+      ],
+      "jitTriggerId": "JIT:CHALLENGE-FRAME",
+      "compiledGateIds": []
+    },
+    "walking-skeleton-vertical-slice": {
+      "code": "0x0605",
+      "bitIndex": 52,
+      "family": "epistemic-and-framing",
+      "modality": "jit_card",
+      "prereqs": ["evpi-uncertainty-spiking"],
+      "invariant": "Deliver multi-layer features as an end-to-end thin vertical walking skeleton exercising real boundary integration contracts first rather than building horizontal mocked layers in isolation.",
+      "subtleFailureModes": [
+        "Completing 100% of frontend and backend layers against handwritten mocks that disagree on field casing and auth headers at integration time",
+        "Deferring deployment, sandbox, and serialization wiring to the final 10% of the schedule"
+      ],
+      "jitTriggerId": "JIT:CHALLENGE-FRAME",
+      "compiledGateIds": []
+    },
+    "anti-vibe-four-cell-framing": {
+      "code": "0x0606",
+      "bitIndex": 53,
+      "family": "epistemic-and-framing",
+      "modality": "hard_gate",
+      "prereqs": ["deny-by-default-authz", "age-and-pii-minimization"],
+      "invariant": "Greenfield routes and schemas must declare the 4-Cell Anti-Vibe-Coding Matrix (PII/Data Class, Storage Residency, Deny-by-Default Tenant/RLS Policy, Store/IP Compliance Gate) before persistence or endpoint code lands.",
+      "subtleFailureModes": [
+        "Scaffolding Supabase, Prisma, or REST CRUD tables with public anon access and retrofitting tenant Row-Level Security as an afterthought",
+        "Shipping mobile or extension features that violate App Store / Web Store permission or dynamic-code rules discovered only at submission"
+      ],
+      "jitTriggerId": "JIT:VIBE-AUTHZ-RLS",
+      "compiledGateIds": ["gate.framing.four_cell_matrix"]
+    },
+    "underapproximate-incorrectness-witness": {
+      "code": "0x0607",
+      "bitIndex": 54,
+      "family": "epistemic-and-framing",
+      "modality": "hard_gate",
+      "prereqs": ["xy-premise-falsification"],
+      "invariant": "Audit findings, bug reports, and new catalog rules require an under-approximate Incorrectness Logic reachability witness (a concrete input trace triggering failure) rather than speculative over-approximate lint alarms.",
+      "subtleFailureModes": [
+        "Flooding reviews with theoretical un-triggerable warnings that induce alarm fatigue and hide real exploitable paths",
+        "Adding a verbose prompt rule without a reproducible witness-failure eval seed where baseline fails and the rule passes"
+      ],
+      "jitTriggerId": "JIT:AUDIT-WITNESS",
+      "compiledGateIds": ["gate.eval.witness_failure_required"]
+    },
+    "higher-order-contract-blame-polarity": {
+      "code": "0x0608",
+      "bitIndex": 55,
+      "family": "epistemic-and-framing",
+      "modality": "jit_card",
+      "prereqs": ["parse-dont-validate"],
+      "invariant": "Higher-order callbacks, streaming iterators, and MCP tool boundaries track contravariant/covariant blame polarity so contract violations attribute accurately to caller inputs versus callee outputs.",
+      "subtleFailureModes": [
+        "Blaming a plugin host when a user-supplied callback violates its return-value postcondition, or blaming the callback when the host passed an invalid state argument",
+        "Swallowing boundary contract violations inside generic 500 errors that erase caller-vs-callee polarity"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": []
+    },
+    "kalman-doom-loop-reset": {
+      "code": "0x0700",
+      "bitIndex": 56,
+      "family": "fault-and-convergence-control",
+      "modality": "hard_gate",
+      "prereqs": ["bayesian-fault-bisection"],
+      "invariant": "Three consecutive failures on the same gate/test error digest or an oscillating snapshot cycle (S_t == S_{t-2}) lock production edits until speculative patches are reverted and a 4-line hypothesis bisection table is emitted.",
+      "subtleFailureModes": [
+        "Stacking 5 speculative symptom band-aids on top of an un-reverted broken attempt until the working tree diverges beyond diagnosis",
+        "Repeatedly re-running the same failing command without injecting new observational entropy"
+      ],
+      "jitTriggerId": "JIT:DOOM-LOOP",
+      "compiledGateIds": ["gate.typestate.doom_loop_three_strike"]
+    },
+    "bayesian-fault-bisection": {
+      "code": "0x0701",
+      "bitIndex": 57,
+      "family": "fault-and-convergence-control",
+      "modality": "jit_card",
+      "prereqs": ["tombstone-negative-memory"],
+      "invariant": "Each debugging probe is designed to partition the remaining live hypothesis space roughly in half (`I(E; Obs | H) > 0`), eliminating confusable sibling causes before authoring a fix.",
+      "subtleFailureModes": [
+        "Confirming one plausible correlation without running a discriminating probe that rules out sibling root causes",
+        "Editing production logic before reproducing the failure deterministically in an automated test"
+      ],
+      "jitTriggerId": "JIT:DOOM-LOOP",
+      "compiledGateIds": []
+    },
+    "blast-radius-feature-seam": {
+      "code": "0x0702",
+      "bitIndex": 58,
+      "family": "fault-and-convergence-control",
+      "modality": "jit_card",
+      "prereqs": ["seam-isolation"],
+      "invariant": "High-blast-radius changes decouple binary deployment from user-visible release behind an instant runtime kill-switch or capability seam that degrades cleanly to baseline behavior.",
+      "subtleFailureModes": [
+        "Coupling a risky external provider migration directly to code deploy so recovery requires a 25-minute full CI rebuild",
+        "Testing only the flag-enabled branch while leaving the kill-switch fallback path unexercised and broken in CI"
+      ],
+      "jitTriggerId": "JIT:BLAST-RADIUS",
+      "compiledGateIds": []
+    },
+    "tombstone-negative-memory": {
+      "code": "0x0703",
+      "bitIndex": 59,
+      "family": "fault-and-convergence-control",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Falsified hypotheses, reverted optimizations, and dead-end designs are recorded as durable symbol-anchored ShadowCapsules or TOMBSTONES.md entries with explicit re-evaluation triggers.",
+      "subtleFailureModes": [
+        "Reverting a failed lock-free optimization without recording why it failed, causing the next agent session to repeat the identical dead end",
+        "Treating an outdated tombstone as permanent dogma after its underlying compiler or kernel constraint has changed"
+      ],
+      "jitTriggerId": "JIT:DOOM-LOOP",
+      "compiledGateIds": ["gate.cortex.shadow_tombstone_warn"]
+    },
+    "single-commit-rollback-symmetry": {
+      "code": "0x0704",
+      "bitIndex": 60,
+      "family": "fault-and-convergence-control",
+      "modality": "hard_gate",
+      "prereqs": ["observational-bisimulation"],
+      "invariant": "Every stateful or release-critical commit maintains single-commit `git revert` safety without orphaning persisted records, breaking N-1 readers, or requiring manual emergency SQL surgery.",
+      "subtleFailureModes": [
+        "Writing a new incompatible serialization version to shared storage immediately on deploy so rolling back the binary crashes on its own newly written rows",
+        "Bundling an irreversible data backfill inside the same commit/step as an experimental application code change"
+      ],
+      "jitTriggerId": "JIT:BLAST-RADIUS",
+      "compiledGateIds": ["gate.release.rollback_symmetry"]
+    },
+    "midori-contingency-vs-bug-split": {
+      "code": "0x0705",
+      "bitIndex": 61,
+      "family": "fault-and-convergence-control",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate"],
+      "invariant": "Error architecture strictly separates expected environmental contingencies (typed recoverable `Result<T, E>`) from programmer invariant corruption (fail-fast fault-domain abort without corrupt state persistence).",
+      "subtleFailureModes": [
+        "Using panics/unwrap() for reachable network timeouts, malformed user files, or disk-full contingencies in non-test code",
+        "Catching and silently ignoring corrupted in-memory representation invariants (`catch (Exception)`) and persisting garbled state to disk"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": ["gate.rust.ban_unwrap_expect_panic"]
+    },
+    "ochiai-spectrum-fault-ranking": {
+      "code": "0x0706",
+      "bitIndex": 62,
+      "family": "fault-and-convergence-control",
+      "modality": "jit_card",
+      "prereqs": ["bayesian-fault-bisection"],
+      "invariant": "Multi-test failures rank suspect symbols deterministically using Ochiai spectrum coefficients (`failed(s) / sqrt(total_failed * (failed(s) + passed(s)))`) intersected with recent diff call cones.",
+      "subtleFailureModes": [
+        "Inspecting shared startup utilities executed by 100% of passing and failing tests instead of high-Ochiai symbols exclusive to failing traces",
+        "Ignoring co-change twin files whose caller contracts drifted from the modified symbol"
+      ],
+      "jitTriggerId": "JIT:DOOM-LOOP",
+      "compiledGateIds": []
+    },
+    "zeller-ddmin-fault-minimization": {
+      "code": "0x0707",
+      "bitIndex": 63,
+      "family": "fault-and-convergence-control",
+      "modality": "hard_gate",
+      "prereqs": ["bayesian-fault-bisection"],
+      "invariant": "Large failing inputs, diffs, or reproducer traces are reduced to a 1-minimal failure-inducing slice in O(log N) oracle steps via Zeller's delta-debugging (`ddmin`) before root-cause patching.",
+      "subtleFailureModes": [
+        "Debugging a 5,000-line integration fixture by hand instead of shrinking to a 6-line minimal counterexample",
+        "Reducing a compiler/UB reproducer without sanitizer or oracle guards so the reduced snippet triggers a different trivial error"
+      ],
+      "jitTriggerId": "JIT:DOOM-LOOP",
+      "compiledGateIds": ["gate.debug.ddmin_slice_on_stall"]
+    },
+    "structured-concurrency-nursery-lifetime": {
+      "code": "0x0708",
+      "bitIndex": 64,
+      "family": "fault-and-convergence-control",
+      "modality": "hard_gate",
+      "prereqs": ["linear-affine-ownership"],
+      "invariant": "Every spawned concurrent task, thread, or subprocess binds lexically to a parent nursery/scope guaranteeing joined termination, bounded cancellation propagation, and panic/error forwarding before scope exit.",
+      "subtleFailureModes": [
+        "Firing detached tokio::spawn or go func() background tasks that outlive request cancellation, hold locks/sockets, or silently swallow panics",
+        "Dropping a child process handle on timeout without killing its entire process group / Windows Job Object"
+      ],
+      "jitTriggerId": "JIT:MEMORY-CONCURRENCY",
+      "compiledGateIds": ["gate.async.unscoped_spawn_ban"]
+    },
+    "usl-coherency-gating": {
+      "code": "0x0800",
+      "bitIndex": 65,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Under Gunther's Universal Scalability Law, cross-worker coupling beta > 0 causes retrograde throughput past N_max = floor(sqrt((1 - sigma) / beta)); fan-out downshifts to 2-agent Chinese-Wall at beta > 0.15 and SingleAgent at beta > 0.22.",
+      "subtleFailureModes": [
+        "Spawning 6 parallel coding agents across tightly coupled files, generating more merge-conflict and contract-drift rework than single-agent execution",
+        "Allowing parallel workers to mutate shared root manifests or trait signatures without freezing boundary contracts first"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.orchestrate.usl_beta_ceiling"]
+    },
+    "frozen-interface-contracts": {
+      "code": "0x0801",
+      "bitIndex": 66,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "hard_gate",
+      "prereqs": ["usl-coherency-gating", "observational-bisimulation"],
+      "invariant": "Before parallel multi-agent fan-out begins, cross-shard types, traits, schemas, and error signatures are committed and pinned read-only so workers compile independently against stable boundaries.",
+      "subtleFailureModes": [
+        "Letting two sibling workers invent slightly different struct field names or Result error variants for their shared boundary",
+        "Permitting a worker to edit files outside its exclusive lease to work around a missing trait method"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.orchestrate.lease_and_contract_lock"]
+    },
+    "orthogonal-commit-stacking": {
+      "code": "0x0802",
+      "bitIndex": 67,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "hard_gate",
+      "prereqs": ["observational-bisimulation", "usl-coherency-gating"],
+      "invariant": "Changes exceeding 250 net non-mechanical LOC across >= 3 modules decompose along Call-DAG cut-vertices into orthogonal prefix-compilable stacked slices: [1/4 seam] -> [2/4 dual-verify] -> [3/4 cutover] -> [4/4 gc].",
+      "subtleFailureModes": [
+        "Bundling mechanical symbol renames, whitespace formatting, and subtle behavioral logic edits into one 1,200-line unreviewable diff",
+        "Splitting a stack such that intermediate commits C1 or C1+C2 fail compilation or break git bisect"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.pr.stacked_slice_loc_ceiling"]
+    },
+    "hotspot-churn-roi": {
+      "code": "0x0803",
+      "bitIndex": 68,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Technical-debt interest scales as Churn_90d * (1 + 1.5 * BugfixCommits) * ln(1 + BranchTokens); refactoring investment targets active high-churn hotspots and leaves stable zero-churn legacy code untouched.",
+      "subtleFailureModes": [
+        "Spending token budget cosmetically refactoring a 1,500-line legacy parser touched zero times in two years while introducing regression risk",
+        "Adding more nested conditionals to a top-3 repository defect hotspot without extracting a tested seam"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": []
+    },
+    "single-version-workspace-policy": {
+      "code": "0x0804",
+      "bitIndex": 69,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "hard_gate",
+      "prereqs": ["usl-coherency-gating"],
+      "invariant": "Monorepo workspaces enforce a Single-Version Policy (`workspace = true` / `workspace:*` pinned once at the root manifest) forbidding duplicate diamond dependency versions across internal packages.",
+      "subtleFailureModes": [
+        "Declaring a divergent crate or npm semver range inside a sub-package manifest, duplicating binary bloat and causing incompatible trait/type identities across crates",
+        "Editing lockfiles manually out of sync with workspace Cargo.toml or package.json declarations"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.monorepo.single_version_policy"]
+    },
+    "disjoint-symbol-write-leases": {
+      "code": "0x0805",
+      "bitIndex": 70,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "hard_gate",
+      "prereqs": ["usl-coherency-gating"],
+      "invariant": "Concurrent workers claim expiring exclusive write leases over disjoint file globs or AST SymbolIds; out-of-lease writes fail closed before touching the working tree.",
+      "subtleFailureModes": [
+        "Two concurrent agents appending helper functions and imports to the bottom of the same shared mod.rs or utils.ts file",
+        "Leaving orphaned write locks active indefinitely when a worker crashes without TTL lease expiry"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.orchestrate.exclusive_write_lease"]
+    },
+    "speculative-prefix-merge-train": {
+      "code": "0x0806",
+      "bitIndex": 71,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "jit_card",
+      "prereqs": ["observational-bisimulation", "usl-coherency-gating"],
+      "invariant": "Stacked changes and merge queues verify cumulative prefix compositions (Base+C1, Base+C1+C2, ..., Base+C1..Ck) against affected reverse dependents so semantic skew between green branches cannot break main.",
+      "subtleFailureModes": [
+        "Merging two individually green PRs where PR A renames a helper and PR B adds a new call to the old helper name, breaking main post-merge",
+        "Running only local package unit tests while skipping reverse-dependent consumer crates impacted by behavioral changes"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": []
+    },
+    "clean-room-blind-verification": {
+      "code": "0x0807",
+      "bitIndex": 72,
+      "family": "multi-agent-and-change-algebra",
+      "modality": "eval_rubric",
+      "prereqs": ["xy-premise-falsification", "usl-coherency-gating"],
+      "invariant": "Independent verifiers and reviewers inspect `[Diff + Spec Contract + Test Output]` prior to reading the builder's persuasive narrative so correlated hindsight bias cannot mask subtle defects.",
+      "subtleFailureModes": [
+        "Anchoring review on the author's PR summary prose and skimming past an unguarded edge case in the actual diff",
+        "Sharing mutable scratch context between test-author and implementation-author agents so both encode the same flawed assumption"
+      ],
+      "jitTriggerId": "JIT:AUDIT-WITNESS",
+      "compiledGateIds": []
+    },
+    "visual-hierarchy-f-pattern": {
+      "code": "0x0900",
+      "bitIndex": 73,
+      "family": "design-and-visual-perception",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Interfaces establish a clear typographic, spatial, and contrast hierarchy aligned with human F/Z-pattern scanning so primary status and primary action anchor within the first visual fixation.",
+      "subtleFailureModes": [
+        "Rendering five equal-weight primary buttons in one toolbar so users must read every label to locate the dominant action",
+        "Flattening headings, metadata, and body copy to near-identical font sizes and contrast weights"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": []
+    },
+    "cognitive-load-budget": {
+      "code": "0x0901",
+      "bitIndex": 74,
+      "family": "design-and-visual-perception",
+      "modality": "jit_card",
+      "prereqs": ["visual-hierarchy-f-pattern", "working-memory-chunk-ceiling"],
+      "invariant": "Extraneous visual noise, redundant borders, and simultaneous competing focal accents (capped at <= 2 focal hues per viewport) are stripped so intrinsic task structure dominates working memory.",
+      "subtleFailureModes": [
+        "Wrapping every nested UI metric in heavy boxes, badges, and saturated rainbow status pills that obscure true alerts",
+        "Exposing 20 advanced configuration fields upfront instead of progressive disclosure"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": []
+    },
+    "affordance-signifier-parity": {
+      "code": "0x0902",
+      "bitIndex": 75,
+      "family": "design-and-visual-perception",
+      "modality": "jit_card",
+      "prereqs": ["visual-hierarchy-f-pattern"],
+      "invariant": "Interactive controls exhibit unambiguous visual signifiers (cursor, hover/focus ring, elevation/stroke distinction) strictly matching their actual click, drag, or edit capabilities.",
+      "subtleFailureModes": [
+        "Styling static non-clickable badges identically to interactive filter chips, or hiding essential actions behind hover-only invisible icons on touch devices",
+        "Disabling a submit button without any disabled-reason tooltip or inline signifier explaining what prerequisite is missing"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": []
+    },
+    "five-ui-states": {
+      "code": "0x0903",
+      "bitIndex": 76,
+      "family": "design-and-visual-perception",
+      "modality": "hard_gate",
+      "prereqs": ["visual-hierarchy-f-pattern"],
+      "invariant": "Every data-driven view explicitly designs and tests all five operational states: Empty (with actionable onboarding), Loading (layout-stable skeleton), Ideal, Partial/Overflow (long RTL/UTF-8 strings), and Error/Offline recovery.",
+      "subtleFailureModes": [
+        "Shipping only the populated happy-path screen so zero-record new users stare at a blank white container",
+        "Breaking layout grids when user names, localized German strings, or error messages exceed 40 characters"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.ui.five_states_completeness"]
+    },
+    "wcag-assistive-parity": {
+      "code": "0x0904",
+      "bitIndex": 77,
+      "family": "design-and-visual-perception",
+      "modality": "hard_gate",
+      "prereqs": ["visual-hierarchy-f-pattern"],
+      "invariant": "Every interactive workflow maintains full keyboard focus traversal, visible focus rings, semantic ARIA roles/labels, reduced-motion respect, and >= 4.5:1 text (>= 3:1 UI control) composited contrast.",
+      "subtleFailureModes": [
+        "Binding onClick handlers to bare <div> elements unreachable via Tab/Enter/Space keyboard navigation or screen readers",
+        "Trapping keyboard focus behind an unmounted modal backdrop or stripping outline: none without a high-contrast focus-visible ring"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.ui.wcag_contrast_and_a11y"]
+    },
+    "figure-ground-contrast-floor": {
+      "code": "0x0905",
+      "bitIndex": 78,
+      "family": "design-and-visual-perception",
+      "modality": "hard_gate",
+      "prereqs": ["visual-hierarchy-f-pattern", "premultiplied-linear-color-pipeline"],
+      "invariant": "Foreground glyphs, gameplay silhouettes, and diagnostic overlays dynamically verify perceptual lightness separation against variable or translucent backgrounds in Oklab/APCA space.",
+      "subtleFailureModes": [
+        "Drawing translucent selection highlights over syntax tokens without nudging foreground lightness, rendering highlighted text unreadable",
+        "Mixing colors in polar oklch across low-chroma neutrals so subtle gray transitions sweep through unintended purple or green hues"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.ui.composited_contrast_floor"]
+    },
+    "semantic-design-token-discipline": {
+      "code": "0x0906",
+      "bitIndex": 79,
+      "family": "design-and-visual-perception",
+      "modality": "hard_gate",
+      "prereqs": ["visual-hierarchy-f-pattern"],
+      "invariant": "Components reference semantic role tokens (`surface.elevated`, `text.muted`, `status.danger`) rather than hardcoded hex literals so dark/light/high-contrast themes remain structurally coherent.",
+      "subtleFailureModes": [
+        "Hardcoding `#ffffff` backgrounds or `#333333` text inside components, producing blinding white islands or invisible dark-on-dark text in dark mode",
+        "Encoding arbitrary pixel spacing magic numbers (`margin: 13px`) outside the geometric spacing scale"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.ui.ban_hardcoded_color_literals"]
+    },
+    "zone-of-proximal-scaffolding": {
+      "code": "0x0A00",
+      "bitIndex": 80,
+      "family": "learning-and-pedagogy",
+      "modality": "eval_rubric",
+      "prereqs": ["mental-model-first-projection", "working-memory-chunk-ceiling"],
+      "invariant": "Onboarding and educational flows introduce at most one novel concept layer per step atop verified prior primitives, providing graduated hints rather than dumping full expert complexity or instant spoilers.",
+      "subtleFailureModes": [
+        "Requiring beginners to configure 6 advanced flags before executing their first successful hello-world command",
+        "Revealing the complete answer immediately in an interactive tutorial instead of scaffolding the next falsifiable sub-goal"
+      ],
+      "jitTriggerId": "JIT:DOCS-PEDAGOGY",
+      "compiledGateIds": []
+    },
+    "retrieval-practice-spacing": {
+      "code": "0x0A01",
+      "bitIndex": 81,
+      "family": "learning-and-pedagogy",
+      "modality": "eval_rubric",
+      "prereqs": ["mental-model-first-projection"],
+      "invariant": "Interactive learning systems schedule active recall prompts at expanding intervals calibrated to prediction error rather than relying on passive re-reading.",
+      "subtleFailureModes": [
+        "Presenting purely passive walls of prose with zero active verification checkpoints",
+        "Repeating already-mastered trivial flashcards at the same cadence as freshly missed concepts"
+      ],
+      "jitTriggerId": "JIT:DOCS-PEDAGOGY",
+      "compiledGateIds": []
+    },
+    "worked-example-fading": {
+      "code": "0x0A02",
+      "bitIndex": 82,
+      "family": "learning-and-pedagogy",
+      "modality": "jit_card",
+      "prereqs": ["mental-model-first-projection"],
+      "invariant": "Technical guides anchor abstract invariants with one runnable end-to-end canonical worked example first, progressively fading scaffolding toward independent problem solving.",
+      "subtleFailureModes": [
+        "Documenting 30 disconnected trait methods alphabetically without a single copy-pasteable end-to-end runnable example",
+        "Providing toy examples that omit error handling or security invariants required in production"
+      ],
+      "jitTriggerId": "JIT:DOCS-PEDAGOGY",
+      "compiledGateIds": []
+    },
+    "mental-model-first-projection": {
+      "code": "0x0A03",
+      "bitIndex": 83,
+      "family": "learning-and-pedagogy",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Documentation and CLI UX project a small, accurate state-and-transition mental model (`<= 5` core nouns) before detailing flags, options, or edge cases.",
+      "subtleFailureModes": [
+        "Exposing leaky internal storage table names in user-facing CLI verbs so users cannot predict command side effects",
+        "Opening architecture docs with low-level helper directory listings instead of system boundary and dataflow invariants"
+      ],
+      "jitTriggerId": "JIT:DOCS-PEDAGOGY",
+      "compiledGateIds": []
+    },
+    "diataxis-lane-separation": {
+      "code": "0x0A04",
+      "bitIndex": 84,
+      "family": "learning-and-pedagogy",
+      "modality": "eval_rubric",
+      "prereqs": ["mental-model-first-projection"],
+      "invariant": "Documentation cleanly separates Tutorials (learning-oriented), How-To Guides (task-oriented), Reference (exact exhaustive facts), and Explanation (architectural why) without muddying lanes.",
+      "subtleFailureModes": [
+        "Detouring mid-tutorial into a 500-word historical architecture essay or exhaustive 40-row flag reference table",
+        "Omitting exact deterministic flag/type contracts from Reference docs in favor of vague conversational prose"
+      ],
+      "jitTriggerId": "JIT:DOCS-PEDAGOGY",
+      "compiledGateIds": []
+    },
+    "dual-coding-diagram-prose-pairing": {
+      "code": "0x0A05",
+      "bitIndex": 85,
+      "family": "learning-and-pedagogy",
+      "modality": "eval_rubric",
+      "prereqs": ["mental-model-first-projection", "working-memory-chunk-ceiling"],
+      "invariant": "Non-trivial topologies and state machines pair concise prose with an evidence-backed structural diagram capped at <= 9 ungrouped nodes and <= 12 orthogonal edges (`No Evidence, No Arrow`).",
+      "subtleFailureModes": [
+        "Drawing hairball 35-node diagrams with crossing edges and decorative multi-color fills that obscure causal flow",
+        "Drawing aspirational architecture arrows between modules that have zero actual call or dataflow relationship in code"
+      ],
+      "jitTriggerId": "JIT:DOCS-PEDAGOGY",
+      "compiledGateIds": []
+    },
+    "progressive-disclosure-budget": {
+      "code": "0x0A06",
+      "bitIndex": 86,
+      "family": "learning-and-pedagogy",
+      "modality": "hard_gate",
+      "prereqs": ["working-memory-chunk-ceiling"],
+      "invariant": "Agent and human instruction hubs enforce strict hierarchical token ceilings (ambient root hub < 100 lines, index triggers <= 110 chars, deep skills loaded on demand, deterministic rules compiled to 0-token gates).",
+      "subtleFailureModes": [
+        "Appending every project lesson directly into root AGENTS.md until 2,000 lines of ambient noise collapse model instruction adherence",
+        "Duplicating identical security or style prose across 12 separate skill files instead of factoring shared primitives"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": ["gate.budget.progressive_disclosure_tiers"]
+    },
+    "conway-inverse-alignment": {
+      "code": "0x0B00",
+      "bitIndex": 87,
+      "family": "management-strategy-and-socio-tech",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Module, crate, and service ownership boundaries align isomorphic to single-team or single-worker cognitive slices so routine feature changes rarely cross coordination boundaries.",
+      "subtleFailureModes": [
+        "Splitting a cohesive domain horizontally across 4 repositories owned by different teams/agents so every field addition requires a 4-way lockstep release",
+        "Creating a shared grab-bag `common` crate imported and mutated by every subsystem on every PR"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": []
+    },
+    "critical-path-variance-spiking": {
+      "code": "0x0B01",
+      "bitIndex": 88,
+      "family": "management-strategy-and-socio-tech",
+      "modality": "jit_card",
+      "prereqs": ["conway-inverse-alignment", "xy-premise-falsification"],
+      "invariant": "Roadmaps schedule highest-variance critical-path integration risks at Phase 0/1 rather than polishing low-risk peripheral UI or glue modules while core feasibility remains unverified.",
+      "subtleFailureModes": [
+        "Completing 80% of low-risk UI polish before discovering a blocking kernel sandbox or cryptographic throughput incompatibility on the critical path",
+        "Launching parallel feature teams before Phase-0 wire and schema contracts are locked"
+      ],
+      "jitTriggerId": "JIT:SPIKE-EVPI",
+      "compiledGateIds": []
+    },
+    "debt-interest-accounting": {
+      "code": "0x0B02",
+      "bitIndex": 89,
+      "family": "management-strategy-and-socio-tech",
+      "modality": "hard_gate",
+      "prereqs": ["hotspot-churn-roi"],
+      "invariant": "Deliberate tactical shortcuts record explicit Debt Principal, ongoing Interest Cost (churn slowdowns/risk), and a falsifiable Payoff/Retire-When Trigger in docs/assurance-ledger.md rather than orphaned TODO comments.",
+      "subtleFailureModes": [
+        "Scattering untracked `// TODO: fix later` comments across security or storage paths with zero owner or retirement condition",
+        "Keeping temporary migration shims alive indefinitely after 100% of callers cut over, doubling maintenance surface"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": ["gate.governance.assurance_ledger_retire_trigger"]
+    },
+    "blameless-coe-synthesis": {
+      "code": "0x0B03",
+      "bitIndex": 90,
+      "family": "management-strategy-and-socio-tech",
+      "modality": "eval_rubric",
+      "prereqs": ["tombstone-negative-memory"],
+      "invariant": "Post-incident Correction-of-Error reviews trace past human/agent blame to the missing mechanical invariant, graduating every recurring escape into an automated test, fitness rule, or AST gate.",
+      "subtleFailureModes": [
+        "Closing an outage postmortem with 'be more careful during code review' instead of adding a zero-token compile/CI check",
+        "Patching only the single failing call site without scanning the codebase for sibling occurrences of the same hazard pattern"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": []
+    },
+    "bus-factor-knowledge-codification": {
+      "code": "0x0B04",
+      "bitIndex": 91,
+      "family": "management-strategy-and-socio-tech",
+      "modality": "jit_card",
+      "prereqs": ["tombstone-negative-memory"],
+      "invariant": "Tribal operational landmines, canonical pattern exemplars, and legacy quarantine zones are codified inside versioned repository artifacts (`AGENTS.md`, ADRs, `fitness.json`) so cold-start engineers and agents operate safely on Day 1.",
+      "subtleFailureModes": [
+        "Relying on unwritten Slack knowledge to warn against copying an anti-pattern module that sits next to modern code",
+        "Allowing a single long-running agent session to accumulate critical architectural context without checkpointing `.agents/handoff.md` or ADRs"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": []
+    },
+    "adr-falsification-triggers": {
+      "code": "0x0B05",
+      "bitIndex": 92,
+      "family": "management-strategy-and-socio-tech",
+      "modality": "hard_gate",
+      "prereqs": ["xy-premise-falsification"],
+      "invariant": "Architecture Decision Records document rejected alternatives, quantitative trade-off bounds, and explicit quantitative falsification conditions (`revisit if p99 > 15ms at 10k RPS`) whenever adding workspace dependencies or changing public schemas.",
+      "subtleFailureModes": [
+        "Adding a heavyweight external dependency without recording why std or existing workspace primitives were insufficient",
+        "Writing narrative ADRs without measurable revisit thresholds, turning historical context into unchallengeable cargo cult"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": ["gate.governance.adr_on_dep_or_schema_diff"]
+    },
+    "small-batch-wip-limiting": {
+      "code": "0x0B06",
+      "bitIndex": 93,
+      "family": "management-strategy-and-socio-tech",
+      "modality": "hard_gate",
+      "prereqs": ["kingman-utilization-knee", "usl-coherency-gating"],
+      "invariant": "By Little's Law and Reinertsen's queue economics, capping Work-in-Progress and PR batch size (`<= 250-400` LOC) minimizes cycle time, review defect escape rate, and merge-conflict entropy exponentially.",
+      "subtleFailureModes": [
+        "Accumulating a 3,500-line long-lived feature branch over two weeks that rubber-stamps through review and triggers cascading production regressions",
+        "Starting four new half-finished tasks while three blocked PRs sit unmerged and bit-rotting against main"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": ["gate.pr.max_loc_budget"]
+    },
+    "ip-chain-of-title-assignment": {
+      "code": "0x0C00",
+      "bitIndex": 94,
+      "family": "legal-ip-and-compliance",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "All repository code maintains clean-room provenance traceable to first-principles algorithms, public specifications, or compatible permissively licensed works with documented SPDX headers and DCO/CLA chain of title.",
+      "subtleFailureModes": [
+        "Translating struct layouts, constant tables, or function hierarchies directly from GPL/AGPL source repositories into an Apache-2.0/MIT codebase",
+        "Vendoring third-party snippets without preserving required copyright notices and SPDX license identifiers"
+      ],
+      "jitTriggerId": "JIT:COMPLIANCE-IP",
+      "compiledGateIds": ["gate.legal.clean_room_spdx_check"]
+    },
+    "ai-authorship-provenance": {
+      "code": "0x0C01",
+      "bitIndex": 95,
+      "family": "legal-ip-and-compliance",
+      "modality": "hard_gate",
+      "prereqs": ["ip-chain-of-title-assignment"],
+      "invariant": "Git commits enforce repository provenance policy—forbidding fictional non-legal-entity AI `Co-Authored-By:` trailers under DCO/clean-title rules while recording verifiable cryptographic `AgentGrant` tool telemetry in audit receipts.",
+      "subtleFailureModes": [
+        "Appending `Co-Authored-By: Claude/GPT` trailers to commits in repositories enforcing human DCO legal accountability",
+        "Losing auditability of autonomous agent actions because local execution receipts were disabled alongside commit trailer suppression"
+      ],
+      "jitTriggerId": "JIT:COMPLIANCE-IP",
+      "compiledGateIds": ["gate.git.forbid_ai_coauthored_trailers"]
+    },
+    "copyleft-license-contagion": {
+      "code": "0x0C02",
+      "bitIndex": 96,
+      "family": "legal-ip-and-compliance",
+      "modality": "hard_gate",
+      "prereqs": ["ip-chain-of-title-assignment"],
+      "invariant": "Transitive dependency graphs, linked static libraries, embedded fonts, and shader assets undergo automated SPDX license compatibility verification blocking reciprocal GPL/AGPL/SSPL contagion in permissive or proprietary targets.",
+      "subtleFailureModes": [
+        "Pulling a transitive proc-macro or C wrapper crate whose feature flag enables a GPL-3.0 static library linkage",
+        "Bundling non-commercial CC-BY-NC assets or proprietary fonts inside a redistributable open-source binary"
+      ],
+      "jitTriggerId": "JIT:COMPLIANCE-IP",
+      "compiledGateIds": ["gate.legal.spdx_license_allowlist"]
+    },
+    "dark-pattern-monetization-guard": {
+      "code": "0x0C03",
+      "bitIndex": 97,
+      "family": "legal-ip-and-compliance",
+      "modality": "hard_gate",
+      "prereqs": ["age-and-pii-minimization"],
+      "invariant": "Subscription, consent, and monetization flows forbid deceptive roach-motel cancellation asymmetries, pre-checked paid add-ons, fake urgency timers, and hidden fee disclosures violating FTC/DSA/GDPR consumer law.",
+      "subtleFailureModes": [
+        "Allowing 1-click signup while gating cancellation behind a 6-step phone/chat retention maze",
+        "Bundling optional telemetry consent with mandatory terms-of-service acceptance via pre-ticked checkboxes"
+      ],
+      "jitTriggerId": "JIT:COMPLIANCE-IP",
+      "compiledGateIds": ["gate.compliance.dark_pattern_audit"]
+    },
+    "age-and-pii-minimization": {
+      "code": "0x0C04",
+      "bitIndex": 98,
+      "family": "legal-ip-and-compliance",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Systems collect strictly the minimum personal attributes required for the active user task, segregate PII from analytics/application logs at ingestion, and enforce COPPA/GDPR-K minor data prohibitions.",
+      "subtleFailureModes": [
+        "Logging full request payloads containing email addresses, IP geolocation, or health text into immutable structured observability streams",
+        "Storing raw government IDs or birthdates when a boolean age-threshold attestation or salted token suffices"
+      ],
+      "jitTriggerId": "JIT:VIBE-AUTHZ-RLS",
+      "compiledGateIds": ["gate.privacy.pii_log_and_schema_minimization"]
+    },
+    "crypto-shredding-erasure-lineage": {
+      "code": "0x0C05",
+      "bitIndex": 99,
+      "family": "legal-ip-and-compliance",
+      "modality": "jit_card",
+      "prereqs": ["age-and-pii-minimization", "verified-crypto-primitive-delegation"],
+      "invariant": "Append-only event logs, backups, and data warehouses isolate subject PII via per-subject envelope encryption keys or detached lookup tables so GDPR/CCPA right-to-erasure completes deterministically via key destruction.",
+      "subtleFailureModes": [
+        "Baking raw user emails and names directly into immutable Kafka/WAL event payloads that cannot be scrubbed from cold backups within 30-day erasure SLAs",
+        "Deleting the primary user row while leaving unencrypted PII orphaned in analytics tables and search indexes"
+      ],
+      "jitTriggerId": "JIT:VIBE-AUTHZ-RLS",
+      "compiledGateIds": []
+    },
+    "data-residency-sovereignty-fence": {
+      "code": "0x0C06",
+      "bitIndex": 100,
+      "family": "legal-ip-and-compliance",
+      "modality": "hard_gate",
+      "prereqs": ["age-and-pii-minimization", "deny-by-default-authz"],
+      "invariant": "Region-pinned tenant records enforce sovereign storage, backup, cache, and LLM-inference routing fences so EU/APAC/Gov regulated payloads never egress across unauthorized jurisdictional endpoints.",
+      "subtleFailureModes": [
+        "Pinning the primary Postgres database to eu-central-1 while forwarding document chunks to a global US-hosted LLM embedding API or S3 failover bucket",
+        "Replicating region-fenced tenant caches across a global multi-region Redis cluster without residency partition keys"
+      ],
+      "jitTriggerId": "JIT:VIBE-AUTHZ-RLS",
+      "compiledGateIds": ["gate.privacy.residency_egress_fence"]
+    },
+    "fixed-timestep-sim-decoupling": {
+      "code": "0x0D00",
+      "bitIndex": 101,
+      "family": "game-development-and-interactive-feel",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Physics, gameplay rules, and simulation state step at an exact fixed `dt` accumulator (with clamped max frame delta preventing spiral-of-death) while rendering interpolates `[prev_state, curr_state]` by residual `alpha`.",
+      "subtleFailureModes": [
+        "Multiplying velocity or spring forces directly by variable display frame `dt` so jump height and collision tunneling change between 60Hz and 240Hz monitors",
+        "Running unbounded catch-up fixed steps after an OS window drag freeze, locking the simulation in a spiral of death"
+      ],
+      "jitTriggerId": "JIT:GAME-LOOP",
+      "compiledGateIds": ["gate.game.fixed_timestep_accumulator"]
+    },
+    "input-buffering-coyote-time": {
+      "code": "0x0D01",
+      "bitIndex": 102,
+      "family": "game-development-and-interactive-feel",
+      "modality": "jit_card",
+      "prereqs": ["fixed-timestep-sim-decoupling", "doherty-causal-immediacy"],
+      "invariant": "Discrete player action inputs buffer across a short pre-landing window (`80-120ms`) and post-ledge grace window (coyote time) so human sensorimotor timing variance never drops intended actions.",
+      "subtleFailureModes": [
+        "Discarding a jump button press registered 1 simulation tick (8ms) before character ground contact, making controls feel unresponsive",
+        "Failing to consume and clear the buffered input upon execution, causing unintended double-triggers"
+      ],
+      "jitTriggerId": "JIT:GAME-LOOP",
+      "compiledGateIds": []
+    },
+    "spatial-affordance-readability": {
+      "code": "0x0D02",
+      "bitIndex": 103,
+      "family": "game-development-and-interactive-feel",
+      "modality": "jit_card",
+      "prereqs": ["visual-hierarchy-f-pattern", "premultiplied-linear-color-pipeline"],
+      "invariant": "Interactive hazards, navigable surfaces, and combat telegraphs maintain distinct silhouette, value-contrast, and motion-anticipation separation from decorative background detail.",
+      "subtleFailureModes": [
+        "Rendering decorative background particle clutter at the same luminance and saturation as lethal projectile hitboxes",
+        "Triggering instant zero-frame hazard damage without a readable anticipation telegraph window"
+      ],
+      "jitTriggerId": "JIT:GAME-LOOP",
+      "compiledGateIds": []
+    },
+    "juice-feedback-latency": {
+      "code": "0x0D03",
+      "bitIndex": 104,
+      "family": "game-development-and-interactive-feel",
+      "modality": "jit_card",
+      "prereqs": ["doherty-causal-immediacy"],
+      "invariant": "Primary interactions emit immediate (`<= 16ms` same-frame) state confirmation via velocity-continuous springs, transient audio/haptic cues, or hit-stop without delaying subsequent input responsiveness.",
+      "subtleFailureModes": [
+        "Blocking player input acceptance until a 400ms decorative UI transition animation finishes",
+        "Restarting keyframe easing from velocity zero on rapid interrupted inputs instead of preserving C1 spring velocity continuity"
+      ],
+      "jitTriggerId": "JIT:GAME-LOOP",
+      "compiledGateIds": []
+    },
+    "deterministic-replay-lockstep": {
+      "code": "0x0D04",
+      "bitIndex": 105,
+      "family": "game-development-and-interactive-feel",
+      "modality": "hard_gate",
+      "prereqs": ["fixed-timestep-sim-decoupling", "ieee754-conditioning"],
+      "invariant": "Deterministic simulations and rollback netcode forbid HashMap iteration order, wall-clock reads, unseeded RNGs, and cross-ISA non-deterministic transcendental/FMA drift inside simulation ticks, verifying periodic state checksums.",
+      "subtleFailureModes": [
+        "Iterating over a randomized-seed HashMap to resolve entity collisions, causing multiplayer peers to desync silently within seconds",
+        "Mutating global PRNG state from cosmetic particle rendering effects that run only on high-FPS clients"
+      ],
+      "jitTriggerId": "JIT:GAME-LOOP",
+      "compiledGateIds": ["gate.game.deterministic_sim_replay"]
+    },
+    "frame-budget-spike-elimination": {
+      "code": "0x0D05",
+      "bitIndex": 106,
+      "family": "game-development-and-interactive-feel",
+      "modality": "hard_gate",
+      "prereqs": ["zero-alloc-hotpath", "fixed-timestep-sim-decoupling"],
+      "invariant": "Interactive 120Hz/60Hz render loops pre-compile PSOs/shaders, stream assets asynchronously off-thread, and bound per-frame work strictly below 8.33ms/16.67ms p99 without synchronous I/O or GC stop-the-world stalls.",
+      "subtleFailureModes": [
+        "Compiling GPU shaders lazily on first draw of an explosion effect, freezing the frame for 120ms at peak action",
+        "Performing synchronous filesystem save serialization on the main UI/render thread"
+      ],
+      "jitTriggerId": "JIT:GAME-LOOP",
+      "compiledGateIds": ["gate.perf.render_thread_no_io"]
+    },
+    "seeded-prng-stream-isolation": {
+      "code": "0x0D06",
+      "bitIndex": 107,
+      "family": "game-development-and-interactive-feel",
+      "modality": "hard_gate",
+      "prereqs": ["fixed-timestep-sim-decoupling"],
+      "invariant": "Procedural generators, fuzzers, and Monte Carlo workers derive independent counter-based PRNG substreams keyed on `(master_seed, subsystem_id, entity_or_step_id)` rather than shared mutable RNG globals or `seed + worker_id`.",
+      "subtleFailureModes": [
+        "Initializing parallel workers with `seed + i` on weak linear generators, introducing severe cross-worker statistical correlation",
+        "Coupling world-gen loot rolls to enemy AI tick counts so minor camera movement alters downstream procedural level layouts"
+      ],
+      "jitTriggerId": "JIT:GAME-LOOP",
+      "compiledGateIds": ["gate.sim.independent_prng_streams"]
+    },
+    "first-principles-constraint-inversion": {
+      "code": "0x0E00",
+      "bitIndex": 108,
+      "family": "creativity-and-abstraction",
+      "modality": "diverge_scaffold",
+      "prereqs": [],
+      "invariant": "Decompose design problems down to physical/mathematical bounds (bandwidth, latency, memory, conservation laws) and deliberately invert one assumed convention to test whether an order-of-magnitude simpler architecture exists.",
+      "subtleFailureModes": [
+        "Cargo-culting a multi-service microservice topology by analogy when the entire dataset fits in a single memory-mapped 64MB SoA slab",
+        "Inverting a genuine safety or cryptographic hardness law instead of an accidental historical convention"
+      ],
+      "jitTriggerId": "JIT:DIVERGE-BLEND",
+      "compiledGateIds": []
+    },
+    "cross-domain-isomorphism": {
+      "code": "0x0E01",
+      "bitIndex": 109,
+      "family": "creativity-and-abstraction",
+      "modality": "diverge_scaffold",
+      "prereqs": ["first-principles-constraint-inversion"],
+      "invariant": "Map structural homomorphisms from mature mathematical or engineering domains (e.g., DAW non-destructive track mixing -> VCS layer composition, or Simplex control monitors -> LLM OS sandboxes) preserving exact algebraic laws.",
+      "subtleFailureModes": [
+        "Importing superficial vocabulary from another field without verifying that the underlying algebraic commutativity or conservation properties hold",
+        "Forcing an awkward metaphor where direct domain modeling is simpler and clearer"
+      ],
+      "jitTriggerId": "JIT:DIVERGE-BLEND",
+      "compiledGateIds": []
+    },
+    "bisociative-concept-blending": {
+      "code": "0x0E02",
+      "bitIndex": 110,
+      "family": "creativity-and-abstraction",
+      "modality": "diverge_scaffold",
+      "prereqs": ["first-principles-constraint-inversion"],
+      "invariant": "During Diverge Lease ideation, synthesize at least three structurally distinct candidates—including one mapping an invariant from an orthogonal primitive family—before locking a Converge Lease.",
+      "subtleFailureModes": [
+        "Premature mean-mode collapse onto the highest-probability boilerplate pattern on the first generation pass",
+        "Decorative metaphor borrowing without mapping underlying conservation laws or deterministic verification gates"
+      ],
+      "jitTriggerId": "JIT:DIVERGE-BLEND",
+      "compiledGateIds": []
+    },
+    "divergent-option-widening": {
+      "code": "0x0E03",
+      "bitIndex": 111,
+      "family": "creativity-and-abstraction",
+      "modality": "diverge_scaffold",
+      "prereqs": ["first-principles-constraint-inversion"],
+      "invariant": "Architectural exploration explicitly separates divergence (generating >= 3 mutually non-isomorphic points across the Pareto frontier) from convergence (falsifying candidates against quantitative constraints).",
+      "subtleFailureModes": [
+        "Presenting three trivial parameter variations of a single design as fake alternatives to bias selection",
+        "Applying premature line-count or micro-optimization nitpicks before the macro data-structure topology is chosen"
+      ],
+      "jitTriggerId": "JIT:DIVERGE-BLEND",
+      "compiledGateIds": []
+    },
+    "morphological-box-exploration": {
+      "code": "0x0E04",
+      "bitIndex": 112,
+      "family": "creativity-and-abstraction",
+      "modality": "diverge_scaffold",
+      "prereqs": ["first-principles-constraint-inversion"],
+      "invariant": "Factor complex system synthesis into Zwicky orthogonal design axes (Storage Topology x Sync Protocol x Execution Isolation x Failure Recovery) and prune incompatible cell pairs via explicit Cross-Consistency Assessment.",
+      "subtleFailureModes": [
+        "Choosing storage, transport, and concurrency mechanisms ad hoc without checking cross-axis incompatibilities (e.g., stateless ephemeral workers + in-memory session locks)",
+        "Enumerating huge Cartesian tables without pruning dominated cells against hard latency/memory constraints"
+      ],
+      "jitTriggerId": "JIT:DIVERGE-BLEND",
+      "compiledGateIds": []
+    },
+    "counterfactual-invariant-relaxation": {
+      "code": "0x0E05",
+      "bitIndex": 113,
+      "family": "creativity-and-abstraction",
+      "modality": "diverge_scaffold",
+      "prereqs": ["first-principles-constraint-inversion"],
+      "invariant": "Test bottleneck assumptions by asking which soft constraint (e.g., global total order -> causal order, or immediate deletion -> epoch grace-period RCU) can be relaxed safely to unlock 10x scalability.",
+      "subtleFailureModes": [
+        "Enforcing global linearizable consensus on operations that only require per-key causal consistency",
+        "Relaxing consistency on an external financial or security invariant without bounding user-visible anomaly exposure"
+      ],
+      "jitTriggerId": "JIT:DIVERGE-BLEND",
+      "compiledGateIds": []
+    },
+    "orthogonal-basis-decomposition": {
+      "code": "0x0E06",
+      "bitIndex": 114,
+      "family": "creativity-and-abstraction",
+      "modality": "diverge_scaffold",
+      "prereqs": ["first-principles-constraint-inversion", "ousterhout-deep-module-ratio"],
+      "invariant": "Factor N x M feature cross-products into N + M composable orthogonal basis primitives (`SumTree`, `ProjectionBuffer`, `Operator`) rather than authoring bespoke monolithic verticals per combination.",
+      "subtleFailureModes": [
+        "Building separate incompatible text buffers, diff viewers, and agent log views instead of composing one shared virtualized rope substrate",
+        "Over-generalizing an unproven internal abstraction before verifying at least two concrete orthogonal consumers"
+      ],
+      "jitTriggerId": "JIT:DIVERGE-BLEND",
+      "compiledGateIds": []
+    },
+    "fitts-target-ergonomics": {
+      "code": "0x0F00",
+      "bitIndex": 115,
+      "family": "quantitative-hci-and-sensorimotor-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "By Fitts's Law (`MT = a + b * log2(1 + D/W)`) and Accot-Zhai steering bounds, frequent interactive targets provide >= 44x44 CSS px touch (>= 24x24 desktop) hit areas, screen-edge pinning where appropriate, and safe guard spacing from destructive neighbours.",
+      "subtleFailureModes": [
+        "Placing a tiny 14x14px unpadded close/delete icon 2px away from a high-frequency save button",
+        "Opening cascading diagonal hover submenus without a safe triangular steering corridor, collapsing the menu mid-transit"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.hci.fitts_min_hit_target"]
+    },
+    "hick-choice-entropy-cap": {
+      "code": "0x0F01",
+      "bitIndex": 116,
+      "family": "quantitative-hci-and-sensorimotor-physics",
+      "modality": "eval_rubric",
+      "prereqs": ["working-memory-chunk-ceiling"],
+      "invariant": "By Hick-Hyman decision latency (`RT = a + b * H`), primary decision surfaces cap ungrouped top-level choices to <= 5-7 high-probability actions and route long-tail operations through fuzzy command palettes (`F3`/`Ctrl+P`).",
+      "subtleFailureModes": [
+        "Rendering 28 flat ungrouped toolbar icons or context-menu rows that stall visual search on every invocation",
+        "Hiding the 2 most common daily actions inside deep nested overflow menus to achieve superficial minimalism"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": []
+    },
+    "klm-interaction-step-budget": {
+      "code": "0x0F02",
+      "bitIndex": 117,
+      "family": "quantitative-hci-and-sensorimotor-physics",
+      "modality": "eval_rubric",
+      "prereqs": ["fitts-target-ergonomics", "doherty-causal-immediacy"],
+      "invariant": "Under Card-Moran-Newell Keystroke-Level Modeling (KLM-GOMS), high-frequency (`100+/day`) workflows minimize `H` (hand-homing mouse<->keyboard switches), modal confirmation dialogs, and `0ms`-animation barriers in favor of direct chord/Select->Operate execution + Undo.",
+      "subtleFailureModes": [
+        "Forcing 3 mouse clicks plus a modal 'Are you sure?' confirmation dialog on a reversible staging or layer-toggle operation",
+        "Adding 250ms entrance animations to keyboard-invoked command palettes used hundreds of times per day"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": []
+    },
+    "doherty-causal-immediacy": {
+      "code": "0x0F03",
+      "bitIndex": 118,
+      "family": "quantitative-hci-and-sensorimotor-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Input echo and direct-manipulation tracking respond within `<= 16-50ms` (perception of physical causality), complex local transitions complete under `100-400ms` (Doherty threshold), and operations `> 400ms` expose cancellable deterministic progress.",
+      "subtleFailureModes": [
+        "Awaiting a 300ms network roundtrip before updating local toggle state or text caret echo",
+        "Running synchronous main-thread work without cancellation handles or progress telemetry on multi-second repository scans"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.hci.main_thread_responsiveness"]
+    },
+    "spatial-muscle-memory-stability": {
+      "code": "0x0F04",
+      "bitIndex": 119,
+      "family": "quantitative-hci-and-sensorimotor-physics",
+      "modality": "hard_gate",
+      "prereqs": ["fitts-target-ergonomics"],
+      "invariant": "Persistent navigation rails, menu slots, and operator keybindings preserve invariant spatial coordinates across modes (disabling unavailable items in place with a reason rather than shifting sibling positions dynamically).",
+      "subtleFailureModes": [
+        "Dynamically hiding and re-ordering toolbar buttons based on selection state so clicking the same coordinate triggers a different command",
+        "Allowing async banner loads to shift an active button downward 50ms before the user's finger or mouse click lands"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.hci.spatial_slot_stability"]
+    },
+    "stdout-stderr-tty-purity": {
+      "code": "0x0F05",
+      "bitIndex": 120,
+      "family": "quantitative-hci-and-sensorimotor-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "CLI tools reserve `stdout` strictly for machine-parseable payloads (`--json`, pipes), emit diagnostics/progress exclusively to `stderr`, honor `NO_COLOR`/non-TTY detection, support `--dry-run`, and return distinct `sysexits.h` codes with `state -> invariant -> fix` messages.",
+      "subtleFailureModes": [
+        "Printing ANSI spinner escape codes or human banners onto stdout alongside `--json`, corrupting downstream jq/agent parsers",
+        "Blocking indefinitely on an interactive `[y/N]` stdin prompt inside a non-TTY CI or agent subprocess"
+      ],
+      "jitTriggerId": "JIT:CLI-DX",
+      "compiledGateIds": ["gate.cli.stdout_json_and_tty_purity"]
+    },
+    "zero-layout-shift-anchoring": {
+      "code": "0x0F06",
+      "bitIndex": 121,
+      "family": "quantitative-hci-and-sensorimotor-physics",
+      "modality": "hard_gate",
+      "prereqs": ["fitts-target-ergonomics", "doherty-causal-immediacy"],
+      "invariant": "Scrolling viewports and web surfaces reserve intrinsic media/skeleton dimensions upfront (`CLS == 0`) and pin top-visible causal scroll anchors so upstream insertions never jolt active reading or cursor targets.",
+      "subtleFailureModes": [
+        "Streaming agent or log lines above the current viewport using raw pixel top-offsets so visible code jumps downward continuously",
+        "Swapping font faces or async badge images without reserved aspect boxes, inducing mid-click Cumulative Layout Shift"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": ["gate.hci.zero_cls_scroll_anchor"]
+    },
+    "working-memory-chunk-ceiling": {
+      "code": "0x1000",
+      "bitIndex": 122,
+      "family": "cognitive-and-perceptual-psychology",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "By Cowan's `4 +- 1` working-memory capacity bound, function signatures, CLI wizards, and visual cards group active decision variables into <= 4 semantic chunks before requiring structured hierarchy.",
+      "subtleFailureModes": [
+        "Defining functions taking 8 positional boolean/string parameters (`fn run(a, true, false, None, s1, s2, 0, true)`) inviting silent argument transposition",
+        "Presenting 14 flat unchunked setup prompts during cold-start project onboarding"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": ["gate.craft.max_positional_params"]
+    },
+    "weber-fechner-perceptual-scaling": {
+      "code": "0x1001",
+      "bitIndex": 123,
+      "family": "cognitive-and-perceptual-psychology",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Human sensory perception of audio loudness, luminance, zoom, and frequency obeys logarithmic/power laws (Weber-Fechner & Stevens); continuous UI sliders map normalized `[0, 1]` travel through dB, Oklab `L`, or exponential curves rather than raw linear physical amplitude.",
+      "subtleFailureModes": [
+        "Mapping a volume slider `[0, 1]` linearly to amplitude multiplier, cramming 90% of perceived loudness jump into the bottom 15% of slider travel",
+        "Zooming a canvas by additive `+0.1` linear steps so zoom feels hypersensitive at `0.2x` and sluggish at `8.0x`"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": ["gate.psychophysics.logarithmic_gain_zoom"]
+    },
+    "preattentive-salience-budget": {
+      "code": "0x1002",
+      "bitIndex": 124,
+      "family": "cognitive-and-perceptual-psychology",
+      "modality": "jit_card",
+      "prereqs": ["working-memory-chunk-ceiling", "visual-hierarchy-f-pattern"],
+      "invariant": "Under Treisman's Feature Integration Theory, high-salience preattentive channels (motion/blink, saturated red/amber hue, high-contrast badges) are strictly rationed so genuine anomalies pop out in `< 200ms` parallel search rather than degrading into conjunctive clutter.",
+      "subtleFailureModes": [
+        "Firing concurrent pulsing badges, toast popups, and red/orange borders for routine informational states, blinding operators to critical failures",
+        "Encoding critical status solely via red-vs-green hue without redundant shape/icon differentiation for deuteranopia/protanopia users"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": []
+    },
+    "peak-end-asymmetric-closure": {
+      "code": "0x1003",
+      "bitIndex": 125,
+      "family": "cognitive-and-perceptual-psychology",
+      "modality": "eval_rubric",
+      "prereqs": ["working-memory-chunk-ceiling"],
+      "invariant": "By Kahneman's Peak-End Rule, multi-step workflows eliminate peak frustration friction (cryptic recovery-free error walls) and close with crisp deterministic verification receipts confirming exact state changes.",
+      "subtleFailureModes": [
+        "Wiping an entire filled form or multi-turn draft when a single trailing validation check fails at submission",
+        "Terminating a sensitive deployment or migration silently with zero summary receipt or rollback handle"
+      ],
+      "jitTriggerId": "JIT:CLI-DX",
+      "compiledGateIds": []
+    },
+    "change-blindness-motion-continuity": {
+      "code": "0x1004",
+      "bitIndex": 126,
+      "family": "cognitive-and-perceptual-psychology",
+      "modality": "jit_card",
+      "prereqs": ["doherty-causal-immediacy"],
+      "invariant": "Abrupt spatial reorganizations (code-move portals, DAG re-layouts, split-pane joins) preserve object constancy via brief (`120-180ms`, `prefers-reduced-motion` respecting) shared-element trajectories or explicit origin-to-destination highlight tethers.",
+      "subtleFailureModes": [
+        "Teleporting a reordered list item or collapsed diff hunk instantaneously off-screen so users lose track of what changed",
+        "Playing gratuitous decorative animations that lack spatial origin causality or ignore OS reduced-motion preferences"
+      ],
+      "jitTriggerId": "JIT:UI-CRAFT",
+      "compiledGateIds": []
+    },
+    "semantic-priming-recognition-over-recall": {
+      "code": "0x1005",
+      "bitIndex": 127,
+      "family": "cognitive-and-perceptual-psychology",
+      "modality": "jit_card",
+      "prereqs": ["working-memory-chunk-ceiling"],
+      "invariant": "APIs, CLIs, and UIs favor recognition over recall—exposing live contextual key-hint strips, inline autocompletions, and copy-pasteable remediation commands rather than demanding memorization of opaque codes.",
+      "subtleFailureModes": [
+        "Emitting `Error: E0419 invalid state` without printing the violated invariant and exact command to inspect or repair it",
+        "Requiring hidden undocumented chord sequences with zero status-bar key-hint or `F3` searchable Operator registration"
+      ],
+      "jitTriggerId": "JIT:CLI-DX",
+      "compiledGateIds": []
+    },
+    "interrupt-habituation-suppression": {
+      "code": "0x1006",
+      "bitIndex": 128,
+      "family": "cognitive-and-perceptual-psychology",
+      "modality": "hard_gate",
+      "prereqs": ["working-memory-chunk-ceiling"],
+      "invariant": "Prompt and UI warning systems enforce strict entropy caps and cooldown watermarks (`Top-2` JIT micro-cards, `8`-turn cooldown) because repetitive warnings induce neural habituation and automatic banner blindness.",
+      "subtleFailureModes": [
+        "Injecting 12 boilerplate reminder paragraphs on every PreToolUse turn so the agent ignores the one novel security hazard",
+        "Popping modal confirmation dialogs on routine saves until users reflexively hit Enter through a real destructive warning"
+      ],
+      "jitTriggerId": "JIT:ENG-GOVERNANCE",
+      "compiledGateIds": ["gate.jit.top2_entropy_and_cooldown"]
+    },
+    "reward-prediction-error-pacing": {
+      "code": "0x1100",
+      "bitIndex": 129,
+      "family": "ethical-behavioral-design",
+      "modality": "eval_rubric",
+      "prereqs": ["sdt-autonomy-competence-loop"],
+      "invariant": "Feedback loops celebrate genuine mastery milestones and non-trivial progress surprises proportionally to effort, avoiding hollow confetti spam on trivial clicks or manipulative variable-ratio gambling hooks.",
+      "subtleFailureModes": [
+        "Attaching randomized loot-box reward loops to productivity or youth-facing applications to manufacture compulsive session time",
+        "Awarding identical noisy badges for trivial logins and difficult skill mastery, collapsing intrinsic signal value"
+      ],
+      "jitTriggerId": "JIT:ETHICAL-BEHAVIOR",
+      "compiledGateIds": []
+    },
+    "sdt-autonomy-competence-loop": {
+      "code": "0x1101",
+      "bitIndex": 130,
+      "family": "ethical-behavioral-design",
+      "modality": "eval_rubric",
+      "prereqs": [],
+      "invariant": "Under Ryan & Deci's Self-Determination Theory, durable engagement stems from supporting user Autonomy (meaningful control & data export), Competence (clear skill feedback), and Relatedness rather than coercive lock-in.",
+      "subtleFailureModes": [
+        "Trapping user artifacts inside proprietary non-exportable formats to prevent churn instead of earning retention through tool competence",
+        "Overriding explicit user preferences with un-dismissible algorithmic nudges"
+      ],
+      "jitTriggerId": "JIT:ETHICAL-BEHAVIOR",
+      "compiledGateIds": []
+    },
+    "goal-gradient-proximity": {
+      "code": "0x1102",
+      "bitIndex": 131,
+      "family": "ethical-behavioral-design",
+      "modality": "jit_card",
+      "prereqs": ["sdt-autonomy-competence-loop"],
+      "invariant": "Multi-stage onboarding, migrations, and verification checklists display honest remaining-step denominators and already-credited baseline progress without artificial stalling at 99%.",
+      "subtleFailureModes": [
+        "Displaying indeterminate spinners or fake time-based progress bars detached from real completed pipeline stages",
+        "Moving goalposts by injecting hidden extra mandatory steps after the progress indicator showed 4/4"
+      ],
+      "jitTriggerId": "JIT:ETHICAL-BEHAVIOR",
+      "compiledGateIds": []
+    },
+    "overjustification-crowding-guard": {
+      "code": "0x1103",
+      "bitIndex": 132,
+      "family": "ethical-behavioral-design",
+      "modality": "eval_rubric",
+      "prereqs": ["sdt-autonomy-competence-loop", "goodhart-paired-guardrails"],
+      "invariant": "Extrinsic point/leaderboard gamification is omitted where intrinsic craft quality dominates, preventing overjustification crowding-out and Goodhart gaming of superficial activity counts.",
+      "subtleFailureModes": [
+        "Ranking engineers or agents by raw commit count or lines of code, incentivizing bloated diffs over clean 20-line deletions",
+        "Replacing substantive mastery feedback with arbitrary point counters disconnected from real comprehension"
+      ],
+      "jitTriggerId": "JIT:ETHICAL-BEHAVIOR",
+      "compiledGateIds": []
+    },
+    "forgiving-streak-grace-state": {
+      "code": "0x1104",
+      "bitIndex": 133,
+      "family": "ethical-behavioral-design",
+      "modality": "jit_card",
+      "prereqs": ["sdt-autonomy-competence-loop", "instant-utc-iana-separation"],
+      "invariant": "Habit and learning cadences evaluate boundaries in the user's local IANA timezone with built-in rest/grace recovery states rather than punitive zero-reset cliffs that trigger abandonment or paid streak-freeze coercion.",
+      "subtleFailureModes": [
+        "Evaluating daily streaks against midnight UTC so users in Americas or APAC lose progress mid-afternoon",
+        "Destroying months of cumulative learning history on a single sick-day miss to sell paid streak-repair microtransactions"
+      ],
+      "jitTriggerId": "JIT:ETHICAL-BEHAVIOR",
+      "compiledGateIds": []
+    },
+    "friction-symmetric-opt-out": {
+      "code": "0x1105",
+      "bitIndex": 134,
+      "family": "ethical-behavioral-design",
+      "modality": "hard_gate",
+      "prereqs": ["sdt-autonomy-competence-loop", "age-and-pii-minimization"],
+      "invariant": "Notification opt-out, telemetry disablement, account deletion, and data export require <= the interaction steps (`KLM`) and visual prominence required to opt in.",
+      "subtleFailureModes": [
+        "Presenting 'Accept All' as a high-contrast primary button while burying 'Reject Non-Essential' three screens deep in low-contrast gray text",
+        "Re-enabling opted-out notifications silently on minor app version updates"
+      ],
+      "jitTriggerId": "JIT:COMPLIANCE-IP",
+      "compiledGateIds": ["gate.compliance.opt_out_symmetry"]
+    },
+    "transparent-algorithmic-agency": {
+      "code": "0x1106",
+      "bitIndex": 135,
+      "family": "ethical-behavioral-design",
+      "modality": "jit_card",
+      "prereqs": ["sdt-autonomy-competence-loop"],
+      "invariant": "Automated recommendations, AI edits, and bandit-ranked suggestions expose concise inspectable provenance (`why this ran / what changed`) and one-step deterministic undo or override.",
+      "subtleFailureModes": [
+        "Mutating user files or repository configs silently in background hooks without logging an inspectable receipt or undo path",
+        "Presenting probabilistic LLM guesses with uncalibrated 100% certainty when external verification was skipped"
+      ],
+      "jitTriggerId": "JIT:ETHICAL-BEHAVIOR",
+      "compiledGateIds": []
+    },
+    "realtime-audio-callback-purity": {
+      "code": "0x1200",
+      "bitIndex": 136,
+      "family": "audio-engineering-and-psychoacoustics",
+      "modality": "hard_gate",
+      "prereqs": ["zero-alloc-hotpath", "ieee754-conditioning"],
+      "invariant": "Audio render and DSP callbacks execute in bounded deterministic O(buffer_frames) time with zero heap allocations, zero blocking locks/syscalls, FTZ/DAZ subnormal protection, and 5-20ms smoothed parameter ramps.",
+      "subtleFailureModes": [
+        "Mutex lock, heap allocation, or logging inside AudioWorklet/cpal render thread causing priority-inversion buffer underruns",
+        "Instantaneous gain or filter-cutoff step producing audible zipper clicks instead of smoothed parameter interpolation"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": ["gate.audio.callback_no_alloc_or_lock", "gate.audio.bs1770_true_peak"]
+    },
+    "bs1770-lufs-true-peak-headroom": {
+      "code": "0x1201",
+      "bitIndex": 137,
+      "family": "audio-engineering-and-psychoacoustics",
+      "modality": "hard_gate",
+      "prereqs": ["ieee754-conditioning", "weber-fechner-perceptual-scaling"],
+      "invariant": "Audio mastering and normalization measure integrated loudness via ITU-R BS.1770-5 K-weighted LUFS and enforce >= 4x-oversampled True Peak ceilings (`<= -1.0 dBTP` EBU R128 / `<= -2.0 dBTP` lossy streaming) rather than 0 dBFS sample-peak normalization.",
+      "subtleFailureModes": [
+        "Normalizing digital sample peaks to 0.0 dBFS so inter-sample waveform reconstruction clips analog DACs and AAC/Opus encoders above +1.5 dBTP",
+        "Balancing dialogue and SFX by RMS amplitude without K-weighting human ear 2-4kHz resonance sensitivity"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": ["gate.audio.bs1770_true_peak"]
+    },
+    "parameter-ramp-declicking": {
+      "code": "0x1202",
+      "bitIndex": 138,
+      "family": "audio-engineering-and-psychoacoustics",
+      "modality": "hard_gate",
+      "prereqs": ["realtime-audio-callback-purity"],
+      "invariant": "Discontinuous audio state transitions (mute, voice steal, clip boundary, delay tap, gain/pan automation) apply sample-accurate 5-20ms linear/exponential ramps or zero-crossing fades to eliminate wideband transient clicks.",
+      "subtleFailureModes": [
+        "Updating buffer gain once per 512-sample block boundary without per-sample interpolation, injecting block-rate harmonic buzz",
+        "Hard-cutting an active synth or SFX voice to zero amplitude on stop instead of a 5ms micro-fade"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": ["gate.audio.parameter_ramp_required"]
+    },
+    "polyphonic-masking-voice-budget": {
+      "code": "0x1203",
+      "bitIndex": 139,
+      "family": "audio-engineering-and-psychoacoustics",
+      "modality": "jit_card",
+      "prereqs": ["realtime-audio-callback-purity", "weber-fechner-perceptual-scaling"],
+      "invariant": "Interactive audio mixers enforce per-category polyphony caps, Bark-band spectral masking budgets, and lowest-audibility voice stealing so simultaneous events never sum into clipping mud.",
+      "subtleFailureModes": [
+        "Triggering 32 identical explosion samples on the same frame, producing +30dB constructive phase clipping instead of voice-capped energy scaling",
+        "Stealing the newest lead melody or critical alert voice instead of the quietest releasing tail voice"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": []
+    },
+    "micro-pitch-gain-humanization": {
+      "code": "0x1204",
+      "bitIndex": 140,
+      "family": "audio-engineering-and-psychoacoustics",
+      "modality": "jit_card",
+      "prereqs": ["weber-fechner-perceptual-scaling"],
+      "invariant": "Repeated procedural or UI/foley sound triggers rotate across round-robin variations with subtle bounded pitch (`+-25-60 cents`) and gain (`+-1.5 dB`) jitter to defeat machine-gun auditory fatigue.",
+      "subtleFailureModes": [
+        "Firing the exact bit-identical footstep or UI tick sample 10 times per second, creating fatiguing comb-filtered repetition",
+        "Applying excessive pitch randomization (`> +-300 cents`) to tonal musical cues, breaking harmonic key coherence"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": []
+    },
+    "ftz-daz-denormal-elimination": {
+      "code": "0x1205",
+      "bitIndex": 141,
+      "family": "audio-engineering-and-psychoacoustics",
+      "modality": "hard_gate",
+      "prereqs": ["zero-alloc-hotpath", "ieee754-conditioning"],
+      "invariant": "IIR filters, reverb tails, and recursive DSP loops enable hardware Flush-to-Zero / Denormals-Are-Zero (`FTZ`/`DAZ`) or clamp subnormal magnitudes (`< 1e-20`) so decaying silence cannot trigger 50x x86 microcode traps.",
+      "subtleFailureModes": [
+        "Letting a biquad filter or reverb feedback line decay into IEEE-754 subnormal floats when audio input goes silent, spiking DSP CPU usage from 4% to 95%",
+        "Mutating process-wide FPU control registers inside a library plugin without restoring caller FPU state on callback exit"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": ["gate.audio.ftz_daz_subnormal_guard"]
+    },
+    "sample-accurate-event-scheduling": {
+      "code": "0x1206",
+      "bitIndex": 142,
+      "family": "audio-engineering-and-psychoacoustics",
+      "modality": "jit_card",
+      "prereqs": ["realtime-audio-callback-purity"],
+      "invariant": "Sequencers and rhythm engines schedule note/automation events by exact sample-frame offset within the audio hardware buffer clock rather than wall-clock UI timers (`setTimeout`/frame ticks).",
+      "subtleFailureModes": [
+        "Triggering rhythmic drum hits from a 60Hz UI timer (`+-16.7ms` jitter), well above the `~2-5ms` human rhythmic jitter perception threshold",
+        "Accumulating floating-point beat increments that drift out of phase over a 10-minute session instead of deriving sample position from integer ticks"
+      ],
+      "jitTriggerId": "JIT:AUDIO-RT-DSP",
+      "compiledGateIds": []
+    },
+    "lra-transient-duration-envelope": {
+      "code": "0x1300",
+      "bitIndex": 143,
+      "family": "haptics-and-multisensory-synchrony",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Crisp tactile UI detents on Linear Resonant Actuators (LRA) keep single-impulse durations `<= 20ms` matched to resonant Q-factor; sustained buzz waveforms are reserved exclusively for continuous physical drag/alert states.",
+      "subtleFailureModes": [
+        "Driving a 60-100ms vibration pulse for a simple toggle switch, turning a crisp mechanical click into a mushy pager buzz",
+        "Firing continuous maximum-intensity pulses without thermal/duty-cycle gaps, saturating the LRA mass"
+      ],
+      "jitTriggerId": "JIT:HAPTICS-SYNC",
+      "compiledGateIds": ["gate.haptics.transient_duration_cap"]
+    },
+    "erm-hardware-fallback-degradation": {
+      "code": "0x1301",
+      "bitIndex": 144,
+      "family": "haptics-and-multisensory-synchrony",
+      "modality": "jit_card",
+      "prereqs": ["lra-transient-duration-envelope"],
+      "invariant": "Haptic dispatch queries device actuator capabilities at runtime, degrading high-frequency LRA micro-tick textures gracefully (or suppressing rapid ticks) on high-spin-up-inertia Eccentric Rotating Mass (ERM) motors.",
+      "subtleFailureModes": [
+        "Replaying rapid 10ms picker-wheel LRA ticks unchanged on a legacy ERM motor whose 40ms spin-up inertia merges them into a muddy groan",
+        "Crashing or blocking UI flows on desktop/tablet hardware lacking haptic actuators"
+      ],
+      "jitTriggerId": "JIT:HAPTICS-SYNC",
+      "compiledGateIds": []
+    },
+    "cross-modal-temporal-binding": {
+      "code": "0x1302",
+      "bitIndex": 145,
+      "family": "haptics-and-multisensory-synchrony",
+      "modality": "jit_card",
+      "prereqs": ["lra-transient-duration-envelope", "doherty-causal-immediacy"],
+      "invariant": "Coupled visual, audio, and haptic transients align within the human multisensory simultaneity binding window (`+-15ms` audio-haptic, `[-15ms, +45ms]` audio-visual) so feedback fuses into a single perceived physical event.",
+      "subtleFailureModes": [
+        "Dispatching Bluetooth A2DP audio (`~150ms` latency) simultaneously with an instant local LRA haptic click without latency compensation, splitting the sensation in two",
+        "Firing the haptic confirmation pulse on finger touch-down while triggering the visual state change on touch-up"
+      ],
+      "jitTriggerId": "JIT:HAPTICS-SYNC",
+      "compiledGateIds": []
+    },
+    "actuator-prewarm-readiness": {
+      "code": "0x1303",
+      "bitIndex": 146,
+      "family": "haptics-and-multisensory-synchrony",
+      "modality": "jit_card",
+      "prereqs": ["lra-transient-duration-envelope"],
+      "invariant": "Time-critical gesture haptics (`UIImpactFeedbackGenerator::prepare` / CoreHaptics engine prewarm) wake the Taptic/LRA driver on gesture begin (`pointerdown`) and release idle engines promptly after gesture end to save power.",
+      "subtleFailureModes": [
+        "Cold-starting the OS haptic daemon at the exact threshold crossing frame, introducing 25-40ms of first-pulse lag",
+        "Leaving the haptic hardware engine active continuously in background idle state, draining mobile battery"
+      ],
+      "jitTriggerId": "JIT:HAPTICS-SYNC",
+      "compiledGateIds": []
+    },
+    "tactile-silence-rhythm-contrast": {
+      "code": "0x1304",
+      "bitIndex": 147,
+      "family": "haptics-and-multisensory-synchrony",
+      "modality": "eval_rubric",
+      "prereqs": ["lra-transient-duration-envelope", "working-memory-chunk-ceiling"],
+      "invariant": "Tactile vocabularies enforce inter-pulse silence gaps (`>= 30-50ms`) and reserve distinct amplitude/sharpness signatures for <= 4 semantic categories (detent, confirm, boundary stop, error) so mechanoreceptors do not numb.",
+      "subtleFailureModes": [
+        "Attaching haptics to every minor keystroke, scroll pixel, and hover event until Pacinian corpuscle adaptation numbs user perception",
+        "Using identical full-strength pulses for subtle scroll detents and critical error alerts"
+      ],
+      "jitTriggerId": "JIT:HAPTICS-SYNC",
+      "compiledGateIds": []
+    },
+    "render-loop-haptic-ban": {
+      "code": "0x1305",
+      "bitIndex": 148,
+      "family": "haptics-and-multisensory-synchrony",
+      "modality": "hard_gate",
+      "prereqs": ["lra-transient-duration-envelope", "zero-alloc-hotpath"],
+      "invariant": "Haptic actuator calls execute strictly inside discrete edge-triggered state-transition handlers (with hysteresis deadbands on continuous scrubbers) and are mechanically banned inside reactive UI render/build bodies.",
+      "subtleFailureModes": [
+        "Calling Haptics.impactAsync() directly inside a React/Compose/SwiftUI render function so unrelated state re-renders buzz the phone uncontrollably",
+        "Crossing a continuous slider threshold without a deadband so micro-jitter fires 60 haptic impulses per second"
+      ],
+      "jitTriggerId": "JIT:HAPTICS-SYNC",
+      "compiledGateIds": ["gate.haptics.ban_in_render_body"]
+    },
+    "sensory-accessibility-toggle-respect": {
+      "code": "0x1306",
+      "bitIndex": 149,
+      "family": "haptics-and-multisensory-synchrony",
+      "modality": "hard_gate",
+      "prereqs": ["lra-transient-duration-envelope"],
+      "invariant": "Multisensory cues honor OS-level haptics, reduced-motion, flashing-light photosensitivity (< 3Hz flash limit), and mono-audio/caption accessibility settings while never relying solely on audio or vibration to convey critical state.",
+      "subtleFailureModes": [
+        "Ignoring OS system-haptics-disabled or Do-Not-Disturb flags via low-level actuator APIs",
+        "Communicating a form validation failure solely through a vibration pulse and red flash with zero persistent text message"
+      ],
+      "jitTriggerId": "JIT:HAPTICS-SYNC",
+      "compiledGateIds": ["gate.haptics.os_accessibility_guard"]
+    },
+    "premultiplied-linear-color-pipeline": {
+      "code": "0x1400",
+      "bitIndex": 150,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Alpha compositing, bilinear mipmap filtering, blur kernels, and shader lighting execute in linear-light premultiplied-alpha space with explicit transfer-curve conversion (sRGB / BT.709 / PQ / HLG) strictly at decode and display boundaries.",
+      "subtleFailureModes": [
+        "Bilinearly filtering or alpha-blending straight-alpha gamma-encoded sRGB textures directly, producing dark gray muddy fringes around antialiased glyphs and sprites",
+        "Treating BT.2020 HDR PQ buffers as sRGB 8-bit data, clipping highlights and desaturating primaries"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": ["gate.media.premultiplied_linear_blend"]
+    },
+    "av-pts-dts-clock-sync": {
+      "code": "0x1401",
+      "bitIndex": 151,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "hard_gate",
+      "prereqs": ["instant-utc-iana-separation"],
+      "invariant": "Multimedia playback slaves video presentation timestamps (PTS) to a single monotonic hardware audio-sample master clock (separate from B-frame decode order DTS), holding lip-sync skew inside ITU `[-15ms, +45ms]`.",
+      "subtleFailureModes": [
+        "Advancing audio and video tracks on independent wall-clock timers so 48kHz crystal drift vs 59.94Hz display refresh accumulates seconds of lip-sync skew",
+        "Presenting out-of-order H.264/HEVC B-frames in DTS decode sequence instead of PTS presentation order, causing backward frame stutter"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": ["gate.media.pts_master_clock_sync"]
+    },
+    "jitter-buffer-plc-bounds": {
+      "code": "0x1402",
+      "bitIndex": 152,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "jit_card",
+      "prereqs": ["kingman-utilization-knee", "zero-alloc-hotpath"],
+      "invariant": "Real-time media transports bound adaptive jitter-buffer target delay (`20-120ms`), conceal missing frames smoothly via Packet Loss Concealment (PLC), and catch up smoothly via time-scale modification rather than unbounded latency growth.",
+      "subtleFailureModes": [
+        "Growing an RTP/WebRTC jitter buffer without a max-delay ceiling during a Wi-Fi spike so live conversation stays permanently lagged by 3 seconds afterward",
+        "Zero-filling dropped 20ms voice packets abruptly instead of invoking codec PLC + crossfade"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": []
+    },
+    "hybrid-rrf-filtered-recall": {
+      "code": "0x1403",
+      "bitIndex": 153,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "jit_card",
+      "prereqs": ["amortized-complexity-ceiling"],
+      "invariant": "Hybrid search fuses lexical BM25 and dense vector retrieval via rank/score-calibrated Reciprocal Rank Fusion (`RRF`), applying pre-filtering or selectivity-aware HNSW traversal fallback so strict tenant/ACL predicates cannot collapse vector recall.",
+      "subtleFailureModes": [
+        "Fetching top-20 global HNSW vector neighbors first and post-filtering by `tenant_id`, returning zero results whenever the tenant owns <1% of corpus vectors",
+        "Summing uncalibrated raw BM25 unbounded scores directly with `[0, 1]` cosine similarities"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": []
+    },
+    "warp-coalescing-quantization-guard": {
+      "code": "0x1404",
+      "bitIndex": 154,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "hard_gate",
+      "prereqs": ["cache-line-sympathy", "roofline-operational-intensity"],
+      "invariant": "SIMT/GPU kernels coalesce adjacent lane memory transactions, avoid intra-warp data-dependent branch serialization, accumulate FP8/FP16/BF16 dot products into FP32 registers, and isolate activation outlier channels during INT4/FP8 quantization.",
+      "subtleFailureModes": [
+        "Indexing a row-major tensor with column-strided thread IDs so every 32-lane warp transaction scatters into 32 uncoalesced DRAM cache-line fetches",
+        "Accumulating long attention/GEMM reductions purely in FP16 without FP32 accumulators, overflowing dynamic range above 65,504"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": ["gate.accel.fp32_accumulator_and_coalesce"]
+    },
+    "cdc-metastability-sync": {
+      "code": "0x1405",
+      "bitIndex": 155,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "RTL/HDL hardware designs route single-bit signals across asynchronous clock domains through >= 2-flip-flop synchronizers, multi-bit counters via Gray-code asynchronous FIFOs, and combinational `always_comb` blocks with complete latch-free assignments.",
+      "subtleFailureModes": [
+        "Passing a multi-bit binary bus directly across unrelated clock domains without Gray coding or handshake synchronization, latching corrupted intermediate bit combinations",
+        "Omitting a default branch in a Verilog combinational `case` statement, inferring unintended level-sensitive latches"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": ["gate.hdl.cdc_sync_and_no_inferred_latch"]
+    },
+    "shared-memory-bank-conflict-avoidance": {
+      "code": "0x1406",
+      "bitIndex": 156,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "jit_card",
+      "prereqs": ["cache-line-sympathy", "roofline-operational-intensity"],
+      "invariant": "GPU shared-memory / threadgroup tiles pad power-of-two leading dimensions (`[TILE][TILE + 1]`) or swizzle XOR bank indices so parallel warp lanes never serialize on 32-way shared-memory bank conflicts.",
+      "subtleFailureModes": [
+        "Transposing a `32x32` float tile in shared memory without `+1` column padding, serializing every column read 32-fold on Bank 0",
+        "Over-allocating per-thread registers or shared memory per block until streaming multiprocessor occupancy drops to 1 active warp"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": []
+    },
+    "index-query-analyzer-parity": {
+      "code": "0x1407",
+      "bitIndex": 157,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "hard_gate",
+      "prereqs": ["unicode-canonical-nfc"],
+      "invariant": "Information-retrieval pipelines bind document-indexing and query-time tokenization/embedding versions via a shared immutable schema manifest so tokenizer, stemmer, or embedding-model upgrades trigger dual-index rebuilds rather than silent recall zeroing.",
+      "subtleFailureModes": [
+        "Upgrading an embedding model checkpoint or subword tokenizer on the query service against existing persisted vectors without re-indexing, destroying cosine geometry silently",
+        "Applying aggressive stopword/stemming stripping at index time while running exact phrase token matching at query time"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": ["gate.ir.analyzer_embedding_version_match"]
+    },
+    "streaming-container-moov-bounds": {
+      "code": "0x1408",
+      "bitIndex": 158,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate", "amortized-complexity-ceiling"],
+      "invariant": "Media container muxers/demuxers place `moov`/index atoms at stream head (`faststart`) or fragmented `fMP4` segments and validate declared frame dimensions (`width * height * bpp`) against pixel-allocation budgets before codec buffer allocation.",
+      "subtleFailureModes": [
+        "Writing MP4 `moov` metadata only at EOF so progressive HTTP clients must download a full 2GB video before playing frame 1",
+        "Trusting a malicious 65535x65535 PNG/WebP/AVIF header that allocates 16GB of decoded pixel RAM from a 4KB compressed payload"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": ["gate.media.pixel_dimension_alloc_ceiling"]
+    },
+    "red-green-incremental-cst": {
+      "code": "0x1409",
+      "bitIndex": 159,
+      "family": "media-ir-and-accelerator-kernels",
+      "modality": "hard_gate",
+      "prereqs": ["zero-alloc-hotpath", "linear-affine-ownership"],
+      "invariant": "Incremental language tooling represents source as immutable content-addressed relative-width Green syntax trees wrapped by ephemeral Red cursors, preserving 100% lossless byte round-trip (`reconstruct(parse(src)) == src`) even across mid-keystroke syntax errors.",
+      "subtleFailureModes": [
+        "Storing absolute byte offsets inside AST nodes so inserting 1 character at line 1 mutates and reallocates every downstream node in the file",
+        "Aborting syntax tree construction on the first parse error, blinding IDE diagnostics and symbol navigation while the user is typing"
+      ],
+      "jitTriggerId": "JIT:MEDIA-IR",
+      "compiledGateIds": ["gate.syntax.lossless_red_green_roundtrip"]
+    },
+    "pid-anti-windup-clamp": {
+      "code": "0x1500",
+      "bitIndex": 160,
+      "family": "cyber-physical-and-energy-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Closed-loop PID/PI controllers clamp integrator accumulation under actuator saturation (back-calculation / conditional integration), compute derivative terms on filtered measurement (`-Kd * dPV/dt`) rather than setpoint steps, and scale gains explicitly by `dt`.",
+      "subtleFailureModes": [
+        "Accumulating unbounded integral error while a motor or autoscaler is pinned at 100% max limit, causing massive overshoot long after target error crosses zero",
+        "Differentiating `error = setpoint - measurement` directly so step changes in target setpoint inject infinite derivative kick spikes"
+      ],
+      "jitTriggerId": "JIT:CONTROL-PWR",
+      "compiledGateIds": ["gate.control.pid_anti_windup_and_d_on_pv"]
+    },
+    "kalman-innovation-outlier-gate": {
+      "code": "0x1501",
+      "bitIndex": 161,
+      "family": "cyber-physical-and-energy-physics",
+      "modality": "hard_gate",
+      "prereqs": ["ieee754-conditioning"],
+      "invariant": "State estimators (Kalman/EKF/UKF) gate incoming sensor innovations via Mahalanobis chi-square distance before covariance update and maintain positive-semidefinite covariance symmetry via Joseph-form or square-root (`UD`/`Cholesky`) updates.",
+      "subtleFailureModes": [
+        "Fusing a single multipath GPS or ToF glitch spike without Mahalanobis outlier rejection, corrupting velocity and attitude estimates",
+        "Updating covariance via naive `(I - K*H)*P` subtraction in f32 until rounding makes `P` asymmetric and negative-definite, exploding filter gains to NaN"
+      ],
+      "jitTriggerId": "JIT:CONTROL-PWR",
+      "compiledGateIds": ["gate.control.mahalanobis_and_joseph_cov"]
+    },
+    "kinematic-singularity-envelope": {
+      "code": "0x1502",
+      "bitIndex": 162,
+      "family": "cyber-physical-and-energy-physics",
+      "modality": "hard_gate",
+      "prereqs": ["ieee754-conditioning", "dimensional-unit-newtypes"],
+      "invariant": "Inverse-kinematics and attitude controllers use quaternions / SO(3) Lie algebra (avoiding Euler gimbal lock), damped least-squares (`J^T (J J^T + lambda^2 I)^-1`) near Jacobian singularities, and hard joint position/velocity/jerk envelopes.",
+      "subtleFailureModes": [
+        "Inverting an undamped manipulator Jacobian near full arm extension so tiny Cartesian steps command near-infinite joint velocities",
+        "Interpolating 3D orientations via naive Euler angles that suffer 90-degree pitch gimbal lock"
+      ],
+      "jitTriggerId": "JIT:CONTROL-PWR",
+      "compiledGateIds": ["gate.control.damped_ik_and_attitude"]
+    },
+    "estop-heartbeat-failsafe": {
+      "code": "0x1503",
+      "bitIndex": 163,
+      "family": "cyber-physical-and-energy-physics",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Actuators, heaters, and high-power outputs require a monotonic hardware/watchdog dead-man heartbeat and transition deterministically to a zero-energy or safe holding state within `T_watchdog` upon software hang, stale sensor timestamp, or E-Stop assertion.",
+      "subtleFailureModes": [
+        "Latching the last commanded motor velocity indefinitely when the high-level ROS2/control process crashes or drops UDP packets",
+        "Routing emergency-stop shutdown solely through an async user-space event queue blocked by CPU starvation"
+      ],
+      "jitTriggerId": "JIT:CONTROL-PWR",
+      "compiledGateIds": ["gate.control.watchdog_deadman_failsafe"]
+    },
+    "timer-coalescing-radio-tail-guard": {
+      "code": "0x1504",
+      "bitIndex": 164,
+      "family": "cyber-physical-and-energy-physics",
+      "modality": "hard_gate",
+      "prereqs": ["zero-alloc-hotpath"],
+      "invariant": "Idle runtimes block on kernel event notifications (`epoll`/`kqueue`/IOCP/vsyncDirtyMask) with `0.0%` idle wakeups (`0` `16ms` empty poll loops) and batch non-urgent network telemetry to avoid holding cellular/Wi-Fi radios in high-wattage RRC tail states.",
+      "subtleFailureModes": [
+        "Running a permanent `sleep(16ms)` polling loop in an idle GUI or background daemon that prevents CPU C-state deep sleep and drains laptop battery",
+        "Sending one 80-byte analytics ping every 8 seconds on mobile, keeping the 5G/LTE modem permanently pinned in its 10-second high-power tail state"
+      ],
+      "jitTriggerId": "JIT:CONTROL-PWR",
+      "compiledGateIds": ["gate.energy.ban_idle_busy_poll"]
+    },
+    "dvfs-thermal-headroom": {
+      "code": "0x1505",
+      "bitIndex": 165,
+      "family": "cyber-physical-and-energy-physics",
+      "modality": "jit_card",
+      "prereqs": ["roofline-operational-intensity"],
+      "invariant": "Sustained mobile, XR, and local-AI workloads budget steady-state thermal dissipation (`P_dyn ~ C * V^2 * f`), downshifting resolution, batch cadence, or background indexing on OS thermal-state advisories before SoC DVFS throttling cliffs.",
+      "subtleFailureModes": [
+        "Benchmarking only a 5-second cold-silicon burst that looks 120fps smooth before thermal throttling halves GPU clock speed at minute 3",
+        "Running heavy background repo-indexing sweeps while laptop/mobile OS reports critical battery-saver or serious thermal pressure"
+      ],
+      "jitTriggerId": "JIT:CONTROL-PWR",
+      "compiledGateIds": []
+    },
+    "control-barrier-safety-simplex": {
+      "code": "0x1506",
+      "bitIndex": 166,
+      "family": "cyber-physical-and-energy-physics",
+      "modality": "hard_gate",
+      "prereqs": ["pid-anti-windup-clamp", "estop-heartbeat-failsafe"],
+      "invariant": "Learned, heuristic, or untrusted controllers operate strictly inside a deterministic Simplex safety envelope or Control Barrier Function (`Lf*h + Lg*h*u >= -alpha(h(x))`, tightened for ZOH sample delay) capable of overriding unsafe actions instantaneously.",
+      "subtleFailureModes": [
+        "Passing raw neural-policy actuator outputs directly to hardware drivers without a verified forward-invariant safety filter",
+        "Evaluating continuous-time CBF inequalities without accounting for discrete sample-period inter-sample excursion and actuator latency"
+      ],
+      "jitTriggerId": "JIT:CONTROL-PWR",
+      "compiledGateIds": ["gate.control.simplex_safety_filter"]
+    },
+    "double-entry-zero-sum-conservation": {
+      "code": "0x1600",
+      "bitIndex": 167,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": ["fixed-scale-monetary", "single-writer-authority"],
+      "invariant": "Every balance-affecting business event is represented as an immutable append-only set of journal postings where debits minus credits strictly equals zero; in-place balance updates without journal lineage are forbidden.",
+      "subtleFailureModes": [
+        "Mutating an account balance column directly via `UPDATE accounts SET balance = balance - 100` without an immutable double-entry journal posting",
+        "Permitting corrections by editing or deleting historical settled ledger rows instead of appending contra-entry reversals"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": ["gate.ledger.zero_sum_conservation"]
+    },
+    "two-phase-hold-capture-lineage": {
+      "code": "0x1601",
+      "bitIndex": 168,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": ["double-entry-zero-sum-conservation", "idempotency-convergence"],
+      "invariant": "Financial reservations model explicit pending-hold, settled-capture, expiry-void, and refund state machines over separate `available` and `encumbered` sub-balances so concurrent debits cannot double-spend reserved funds.",
+      "subtleFailureModes": [
+        "Checking `available_balance >= amount` outside a serializable/row-locked hold posting, allowing parallel requests to overdraw the account",
+        "Failing to expire abandoned authorization holds deterministically, permanently locking customer funds"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": ["gate.ledger.hold_capture_invariant"]
+    },
+    "penny-remainder-allocation": {
+      "code": "0x1602",
+      "bitIndex": 169,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": ["fixed-scale-monetary"],
+      "invariant": "Pro-rata tax, discount, and fee splits use deterministic Banker's Half-Even rounding paired with Largest-Remainder allocation so `sum(allocated_parts) == total_amount` holds to the exact minor unit.",
+      "subtleFailureModes": [
+        "Rounding 3 split line items of `$10.00 / 3` independently to `$3.33` each so `$0.01` vanishes and breaks invoice total conservation",
+        "Using biased round-half-up across millions of ledger interest calculations, introducing systematic directional balance drift"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": ["gate.ledger.exact_remainder_sum"]
+    },
+    "srm-chisquare-pregate": {
+      "code": "0x1603",
+      "bitIndex": 170,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Randomized A/B experiments evaluate a chi-square Sample Ratio Mismatch (`SRM`, `p < 0.001`) gate before computing treatment lift; any assignment skew automatically quarantines downstream causal claims as invalid.",
+      "subtleFailureModes": [
+        "Celebrating a +8% conversion lift on a 50/50 split where control had 50,000 users and treatment had 46,200 due to crash-induced telemetry drop on older devices",
+        "Re-hashing user bucket assignments mid-experiment without preserving sticky cohort exposure logs"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": ["gate.stats.srm_chisquare_pregate"]
+    },
+    "sequential-msprt-peeking-guard": {
+      "code": "0x1604",
+      "bitIndex": 171,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": ["srm-chisquare-pregate"],
+      "invariant": "Continuous experiment dashboards use always-valid sequential confidence sequences (`mSPRT` / alpha-spending boundaries) and Benjamini-Hochberg FDR correction across multi-metric panels rather than fixed-horizon p-value peeking.",
+      "subtleFailureModes": [
+        "Checking a fixed-sample `p < 0.05` t-test daily and stopping as soon as `p` dips below 0.05, inflating false-positive Type-I error rates above 25-30%",
+        "Testing 40 subgroup metrics simultaneously without multiple-hypothesis FDR correction and cherry-picking the two false positives"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": ["gate.stats.sequential_peeking_guard"]
+    },
+    "temporal-split-leakage-ban": {
+      "code": "0x1605",
+      "bitIndex": 172,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Forecasting, ML, and backtesting pipelines enforce strict causal forward-time train/validation splits (`t_train < t_embargo <= t_eval`), fitting scalers, imputers, and target encodings exclusively on past training folds.",
+      "subtleFailureModes": [
+        "Running random k-fold cross-validation on time-series or clustered user sessions, leaking future regime targets into past training windows",
+        "Computing feature standardization mean/variance across the entire dataset prior to train/test splitting"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": ["gate.stats.temporal_leakage_ban"]
+    },
+    "simpsons-paradox-stratification": {
+      "code": "0x1606",
+      "bitIndex": 173,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "jit_card",
+      "prereqs": ["srm-chisquare-pregate"],
+      "invariant": "Observational and funnel metrics stratify across known confounding mix-shift dimensions (platform, tenure cohort, traffic source, region) and cluster standard errors at the true randomization unit.",
+      "subtleFailureModes": [
+        "Misreading a surge in low-converting mobile top-of-funnel traffic as a product regression when conversion rose in both desktop and mobile cohorts individually",
+        "Bootstrapping event rows independently instead of clustering by user/tenant randomization unit (pseudoreplication)"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": []
+    },
+    "fx-triangulation-arbitrage-guard": {
+      "code": "0x1607",
+      "bitIndex": 174,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "jit_card",
+      "prereqs": ["fixed-scale-monetary", "double-entry-zero-sum-conservation"],
+      "invariant": "Multi-currency ledgers balance debits and credits independently within each native currency book, recording explicit FX conversion journal legs pinned to immutable timestamped rate quotes and realized/unrealized FX accounts.",
+      "subtleFailureModes": [
+        "Converting historical multi-currency ledger rows on the fly using today's spot FX rate, causing closed monthly trial balances to change retroactively",
+        "Rounding intermediate `A -> USD -> B` triangulation legs prematurely to 2 decimals instead of high-precision FX rate scale"
+      ],
+      "jitTriggerId": "JIT:LEDGER-STATS",
+      "compiledGateIds": []
+    },
+    "cohort-conservation-accounting": {
+      "code": "0x1608",
+      "bitIndex": 175,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": ["fixed-scale-monetary"],
+      "invariant": "SaaS revenue and user-growth pipelines verify stock-flow conservation equations (`EndingMRR == StartingMRR + New + Expansion + Reactivation - Contraction - Churn`) on every reporting window.",
+      "subtleFailureModes": [
+        "Silently dropping mid-month plan-upgrade prorations or paused subscriptions so dashboard MRR movements fail to sum to Ending MRR",
+        "Mutating historical cohort membership retroactively when a user upgrades their plan tier"
+      ],
+      "jitTriggerId": "JIT:METRICS-EVALS",
+      "compiledGateIds": ["gate.metrics.stock_flow_conservation"]
+    },
+    "semantic-kpi-single-source": {
+      "code": "0x1609",
+      "bitIndex": 176,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "hard_gate",
+      "prereqs": ["single-writer-authority"],
+      "invariant": "Business and AI evaluation KPIs (MRR, churn, active users, containment, latency percentiles) resolve through one canonical versioned semantic definition layer; inline KPI SQL/math duplication inside UI views is banned.",
+      "subtleFailureModes": [
+        "Writing slightly different SQL `WHERE status != 'trial'` filters across three dashboard endpoints so executive and billing views disagree",
+        "Averaging pre-computed daily p99 latency averages across days mathematically invalidly instead of merging HDR histograms / DDSketches"
+      ],
+      "jitTriggerId": "JIT:METRICS-EVALS",
+      "compiledGateIds": ["gate.metrics.ban_inline_ui_kpi_sql"]
+    },
+    "wcoj-agm-hypergraph-bound": {
+      "code": "0x160A",
+      "bitIndex": 177,
+      "family": "ledger-economic-and-causal-stats",
+      "modality": "jit_card",
+      "prereqs": ["amortized-complexity-ceiling", "rum-access-overhead-triangle"],
+      "invariant": "Cyclic relational, graph-pattern, and Datalog authorization queries evaluate via Worst-Case Optimal Join (`WCOJ` / Leapfrog Triejoin) variable-at-a-time intersection bounded by the fractional edge-cover AGM bound (`O(N^(3/2))` vs `Omega(N^2)` binary blowup).",
+      "subtleFailureModes": [
+        "Executing a cyclic 3-way permission triangle join via pairwise binary hash joins that materialize `O(N^2)` intermediate tuples before filtering down to 12 matches",
+        "Applying complex multi-way WCOJ machinery to simple acyclic star-schema foreign-key lookups where standard hash joins are already linear"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": []
+    },
+    "adt-cardinality-minimization": {
+      "code": "0x1700",
+      "bitIndex": 178,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Domain state uses closed Algebraic Data Types (`|A + B|` sum variants + tight product fields) so type cardinality matches valid domain inhabitants and illegal state combinations are unrepresentable at compile time.",
+      "subtleFailureModes": [
+        "Modeling mutually exclusive lifecycle phases as correlated boolean and nullable struct fields (`is_loading: bool, error: Option<E>, payload: Option<T>`) admitting impossible combinations",
+        "Passing `bool` mode flags across public APIs instead of self-documenting 2-variant enums"
+      ],
+      "jitTriggerId": "JIT:ADT-REFACTOR",
+      "compiledGateIds": ["gate.types.boolean_trap_signature"]
+    },
+    "parametricity-and-variance": {
+      "code": "0x1701",
+      "bitIndex": 179,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "By Wadler's Parametricity (Theorems for Free), polymorphic functions constrain implementation behavior by type signature alone while generic containers preserve sound covariance/contravariance/invariance across subtyping and lifetimes.",
+      "subtleFailureModes": [
+        "Accepting concrete `Any` or runtime reflection downcasts where a bounded generic or associated type proves invariant preservation statically",
+        "Making a mutable reference container improperly covariant in unsafe pointer wrappers, breaking type soundness"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": []
+    },
+    "linear-affine-ownership": {
+      "code": "0x1702",
+      "bitIndex": 180,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Resource handles, protocol session typestates, transactions, and exclusive mutation capabilities enforce affine/linear single-consumption ownership (`#[must_use]`, move-consuming transitions) preventing double-commit, use-after-close, or forgotten rollback.",
+      "subtleFailureModes": [
+        "Exposing `.commit(&mut self)` instead of move-consuming `commit(self)`, allowing callers to keep mutating a closed transaction",
+        "Cloning buffer wrappers redundantly (`redundant_clone`) instead of borrowing read-only slices"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": ["gate.types.typestate_linear_transition"]
+    },
+    "effect-purity-isolation": {
+      "code": "0x1703",
+      "bitIndex": 181,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Functional Core modules remain 100% deterministic pure data transformations (`(State, Input, Facts) -> (State, Vec<Effect>)`), isolating ambient wall clocks, filesystem I/O, randomness, and sockets strictly in the thin Imperative Shell.",
+      "subtleFailureModes": [
+        "Reading `env::var`, `SystemTime::now()`, or disk files deep inside a domain rule reducer, forcing brittle monkey-patched mocks in tests",
+        "Interleaving database mutations halfway through pure validation loops so partial failures leave half-committed side effects"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": ["gate.arch.functional_core_no_ambient_io"]
+    },
+    "totality-exhaustive-match": {
+      "code": "0x1704",
+      "bitIndex": 182,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "hard_gate",
+      "prereqs": ["adt-cardinality-minimization"],
+      "invariant": "Functions are total over their declared input types: pattern matches cover every enum variant explicitly (avoiding catch-all `_ =>` wildcards on domain enums so new variants trigger compile errors at every unhandled site) and ban partial `head`/`unwrap`/`index[0]` indexing.",
+      "subtleFailureModes": [
+        "Adding a new `AutonomyTier` or `NetworkMode` variant that silently falls through a catch-all `_ => allow()` wildcard arm",
+        "Indexing `&slice[0]` directly without pattern-matching `slice.first()`, panicking on empty inputs"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": ["gate.types.exhaustive_sum_match"]
+    },
+    "thompson-linear-automata": {
+      "code": "0x1705",
+      "bitIndex": 183,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Regular-expression, glob, and lexical scanners execute via non-backtracking Thompson NFA / Brzozowski-derivative / DFA state simulation guaranteeing strict `O(N)` linear time per input byte with zero catastrophic `O(2^N)` ReDoS backtracking.",
+      "subtleFailureModes": [
+        "Compiling user-supplied or nested-quantifier backtracking regexes (`(a+)+$`) that lock a worker CPU core for minutes on a 40-byte adversarial string",
+        "Running multi-pass regex replacements where a single single-pass DFA lexer recognizes tokens in `< 300us`"
+      ],
+      "jitTriggerId": "JIT:PARSER-STORAGE",
+      "compiledGateIds": ["gate.regex.linear_thompson_nfa_only"]
+    },
+    "modal-locality-uniqueness-axes": {
+      "code": "0x1706",
+      "bitIndex": 184,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "jit_card",
+      "prereqs": ["linear-affine-ownership", "zero-alloc-hotpath"],
+      "invariant": "Separate orthogonal modal ownership axes—`local` (non-escaping stack/arena borrow views), `unique` (single-alias in-place functional-but-in-place reuse), and `portable`/`uncontended` (cross-thread sendability)—to achieve zero-alloc functional clarity without lifetime infection.",
+      "subtleFailureModes": [
+        "Heap-boxing temporary view slices or closures that never escape the active stack frame",
+        "Allocating fresh tree nodes during a functional transform when unique single-reference ownership permits safe in-place reuse"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": []
+    },
+    "type-derivative-zipper-contexts": {
+      "code": "0x1707",
+      "bitIndex": 185,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "jit_card",
+      "prereqs": ["adt-cardinality-minimization", "linear-affine-ownership"],
+      "invariant": "Focal cursor navigation and local persistent edits over trees/ASTs use Huet/McBride 1-hole Type-Derivative Zippers (`dT(X)/dX`) or generational arena indices rather than cyclic `Rc<RefCell<Node>>` parent pointers.",
+      "subtleFailureModes": [
+        "Building doubly-linked mutable AST/UI trees with `Rc<RefCell<T>>` that leak reference cycles and trigger runtime `BorrowMutError` panics on re-entrant callbacks",
+        "Re-walking from the tree root in `O(depth)` on every sibling step instead of maintaining an ephemeral Red zipper spine"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": []
+    },
+    "algebraic-effect-handler-decoupling": {
+      "code": "0x1708",
+      "bitIndex": 186,
+      "family": "pl-theory-and-type-algebra",
+      "modality": "hard_gate",
+      "prereqs": ["effect-purity-isolation"],
+      "invariant": "Domain logic declares explicit capability/effect interfaces (`Clock`, `Fs`, `Net`, `Rng`) interpreted at the outer boundary by either real OS adapters or deterministic seeded simulation handlers (`SimFs`, power-cut fault injection) without DI-container reflection.",
+      "subtleFailureModes": [
+        "Building 5 layers of enterprise abstract-factory ceremony around functions that perform zero I/O effects",
+        "Testing crash-recovery logic only against happy-path OS temp dirs instead of swapping a deterministic two-tier power-cut `SimFs` effect handler"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": ["gate.arch.functional_core_no_ambient_io"]
+    },
+    "ousterhout-deep-module-ratio": {
+      "code": "0x1800",
+      "bitIndex": 187,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Modules justify cognitive and token rent only when `Interface Surface << Hidden Implementation Complexity`; shallow pass-through wrappers, 1-line delegation classes, and speculative single-impl interfaces are collapsed into deep cohesive modules.",
+      "subtleFailureModes": [
+        "Splitting a cohesive 60-line algorithm across `Manager`, `Service`, `Helper`, and `Impl` files whose combined signatures exceed the actual logic",
+        "Exposing internal representation details across 15 public struct methods so callers must orchestrate multi-step invariants manually"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": ["gate.arch.shallow_wrapper_ratio"]
+    },
+    "parnas-volatility-secret-hiding": {
+      "code": "0x1801",
+      "bitIndex": 188,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "jit_card",
+      "prereqs": [],
+      "invariant": "Following Parnas (1972), decompose modules around *design secrets likely to change* (wire codecs, OS FFI backends, cache eviction policies) rather than chronological execution flowchart steps.",
+      "subtleFailureModes": [
+        "Decomposing a pipeline into Step1Read, Step2Transform, Step3Write modules that all share and depend directly on the raw on-disk byte layout",
+        "Returning internal collection references via public getters that allow callers to mutate representation invariants directly"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": []
+    },
+    "connascence-rank-demotion": {
+      "code": "0x1802",
+      "bitIndex": 189,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "hard_gate",
+      "prereqs": ["parnas-volatility-secret-hiding"],
+      "invariant": "Cross-module coupling is systematically demoted down Page-Jones's Connascence hierarchy—replacing dynamic Connascence of Timing/Execution-Order/Value/Position/Meaning with static compiler-checked Connascence of Type and Name.",
+      "subtleFailureModes": [
+        "Requiring callers to invoke `init()` before `connect()` before `authenticate()` at runtime (Connascence of Execution) instead of encoding typestate return types",
+        "Sharing magic integer status codes across services without a single shared schema enum (Connascence of Meaning)"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": ["gate.arch.connascence_demotion_ratchet"]
+    },
+    "aha-knowledge-dry-separation": {
+      "code": "0x1803",
+      "bitIndex": 190,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "jit_card",
+      "prereqs": ["ousterhout-deep-module-ratio"],
+      "invariant": "Deduplicate authoritative domain knowledge immediately (single source of business invariants), but defer structural helper extraction until the Rule of Three (`>= 3` concrete call sites) confirms genuine shared evolution rather than incidental textual similarity.",
+      "subtleFailureModes": [
+        "Merging two 12-line functions from unrelated domains into one shared helper parameterized by 4 boolean flags (`if is_billing && !legacy_mode`)",
+        "Copy-pasting a 40-line security validation block into 4 handlers where fixing a bug in 3 leaves 1 exploitable"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": []
+    },
+    "scope-proportional-naming-entropy": {
+      "code": "0x1804",
+      "bitIndex": 191,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "jit_card",
+      "prereqs": ["working-memory-chunk-ceiling"],
+      "invariant": "Identifier length and semantic specificity scale strictly with lexical scope and trust risk: concise (`i`, `tx`, `acc`) inside 4-line closures, domain-exact and unit/trust-qualified (`idle_timeout_ms`, `unverified_webhook_body`) across module and public boundaries, and literally grep-able (zero dynamic string-concatenated symbol dispatch).",
+      "subtleFailureModes": [
+        "Naming an unvalidated HTTP input `user_permissions` instead of `untrusted_requested_scopes`, tricking readers into treating it as verified",
+        "Constructing event or metric identifiers dynamically via `'on_' + kind + '_handler'` so static `rg` and LSP find-references return zero hits"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": []
+    },
+    "locality-of-behavior-cohesion": {
+      "code": "0x1805",
+      "bitIndex": 192,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "jit_card",
+      "prereqs": ["ousterhout-deep-module-ratio", "working-memory-chunk-ceiling"],
+      "invariant": "Files follow Inverted-Pyramid Dual-Sympathy layout (module contract & public types at top -> high-level orchestrators -> private leaf helpers -> `#[cfg(test)]` unit tests) keeping tightly co-changing behavior local without action-at-a-distance implicit hooks.",
+      "subtleFailureModes": [
+        "Hiding critical side effects inside implicit ORM lifecycle decorators or global event-bus subscribers invisible at the call site",
+        "Burying public module contracts below 1,200 lines of private helper boilerplate"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": []
+    },
+    "separation-logic-frame-isolation": {
+      "code": "0x1806",
+      "bitIndex": 193,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "hard_gate",
+      "prereqs": ["linear-affine-ownership", "parnas-volatility-secret-hiding"],
+      "invariant": "By Reynolds & O'Hearn's Separation Logic Frame Rule (`{P} C {Q} => {P * R} C {Q * R}`), subsystems operate over disjoint owned state footprints (`*`), banning mutable global singletons and aliasing interior-mutability leaks so local proofs compose modularly.",
+      "subtleFailureModes": [
+        "Mutating hidden `static mut` / global ` LazyLock<Mutex<Map>>` state inside library functions so parallel tests and unrelated modules corrupt each other",
+        "Handing out mutable references or cloneable `Arc<Mutex<InternalState>>` handles that bypass the owning module's `check_rep()` invariant gate"
+      ],
+      "jitTriggerId": "JIT:CONCEPT-SYNC",
+      "compiledGateIds": ["gate.arch.no_mutable_global_singleton"]
+    },
+    "wysiwid-concept-sync-decoupling": {
+      "code": "0x1807",
+      "bitIndex": 194,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "hard_gate",
+      "prereqs": ["separation-logic-frame-isolation", "ousterhout-deep-module-ratio"],
+      "invariant": "Independent product capabilities are modeled as self-contained WYSIWID Concepts (`(State, Actions, OperationalPrinciple)`) with zero direct peer-Concept imports, composed exclusively at the top-level application layer via declarative event Synchronizations.",
+      "subtleFailureModes": [
+        "Importing `Billing`, `AuditLog`, and `EmailNotifier` directly inside `AuthSession::login`, creating a cyclic dependency web unable to be tested or reused independently",
+        "Splitting a single atomic representation invariant across two separate Concepts coordinated only by eventual async events"
+      ],
+      "jitTriggerId": "JIT:CONCEPT-SYNC",
+      "compiledGateIds": ["gate.arch.concept_peer_import_isolation"]
+    },
+    "learning-augmented-consistency-robustness": {
+      "code": "0x1808",
+      "bitIndex": 195,
+      "family": "abstraction-encapsulation-and-naming",
+      "modality": "hard_gate",
+      "prereqs": ["amortized-complexity-ceiling", "effect-purity-isolation"],
+      "invariant": "Every ML, bandit, or heuristic predictor deployed inside systems infrastructure pairs near-optimal good-prediction Consistency (`c -> 1`) with a proven deterministic worst-case Robustness bound (`r < inf`) enforced when predictions are adversarial or cold.",
+      "subtleFailureModes": [
+        "Allowing a learned cache policy, query optimizer hint, or SLM coordinator to violate correctness invariants or trigger unbounded latency under distribution shift",
+        "Coupling sub-millisecond deterministic control hooks to a mandatory multi-second external neural model call with no instant local fallback"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": ["gate.simplex.deterministic_robustness_fallback"]
+    },
+    "pqc-hybrid-kem-combiner": {
+      "code": "0x1900",
+      "bitIndex": 196,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": ["constant-time-secret-independence", "verified-crypto-primitive-delegation"],
+      "invariant": "Public-key key establishment combines NIST FIPS 203 ML-KEM-768/1024 with X25519 via a transcript-bound dual-PRF combiner (HKDF over both shared secrets and ciphertexts/public keys), banning classical-only RSA/ECDH and incompatible pre-standard draft Kyber (`0x6399`).",
+      "subtleFailureModes": [
+        "Combining X25519 and ML-KEM shared secrets via raw XOR or non-dual-PRF concatenation without binding both public keys/ciphertexts against KEM malleability",
+        "Deploying legacy classical-only X25519/RSA key exchange exposed to Harvest-Now-Decrypt-Later quantum recovery"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.pqc_hybrid_kem", "gate.crypto.ban_classical_only_pk"]
+    },
+    "fips203-implicit-rejection-preservation": {
+      "code": "0x1901",
+      "bitIndex": 197,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": ["constant-time-secret-independence", "verified-crypto-primitive-delegation"],
+      "invariant": "FIPS 203 ML-KEM decapsulation preserves IND-CCA2 implicit rejection end-to-end: decapsulators derive a deterministic pseudorandom fallback key from secret `z || ciphertext` in constant time without branching or surfacing decapsulation failure errors.",
+      "subtleFailureModes": [
+        "Wrapping ML-KEM decapsulation in an early-return error branch or timing difference distinguishable from symmetric AEAD MAC failure, creating a Fujisaki-Okamoto failure oracle",
+        "Zeroing or discarding the implicit-rejection secret seed `z` during key serialization"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.fips203_implicit_rejection"]
+    },
+    "ml-dsa-hedged-domain-separation": {
+      "code": "0x1902",
+      "bitIndex": 198,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": ["constant-time-secret-independence", "verified-crypto-primitive-delegation"],
+      "invariant": "Digital signatures pair Ed25519/Schnorr25519 with FIPS 204 ML-DSA-65 (or stateless FIPS 205 SLH-DSA-256s for cold root anchors) in hedged randomized mode with explicit non-empty context/domain-separation strings, forbidding software stateful LMS/XMSS.",
+      "subtleFailureModes": [
+        "Signing raw un-prefixed hashes across wire handshakes, AST patches, and token grants with the same key, enabling cross-protocol signature replay",
+        "Deploying stateful hash signatures (XMSS/LMS) in VM/container environments where snapshot rollback reuses a one-time state index and leaks the private key"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.mldsa_domain_sep_and_no_stateful_hbs"]
+    },
+    "constant-time-secret-independence": {
+      "code": "0x1903",
+      "bitIndex": 199,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Operations touching secret keys, nonces, MAC tags, or lattice polynomials execute with secret-independent instruction traces, memory addresses, and operand instructions—banning secret-dependent `if`/`match`, table lookups, and variable-time `/` or `%` hardware division (`KyberSlash`).",
+      "subtleFailureModes": [
+        "Comparing HMAC tags or Bearer tokens with standard short-circuiting `==` instead of constant-time byte comparison",
+        "Dividing lattice coefficients by modulus `q` using CPU integer `/` or `%` instructions whose cycle count leaks secret small coefficients (KyberSlash)"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.constant_time_no_secret_div_or_branch"]
+    },
+    "dmp-pointer-secret-blinding": {
+      "code": "0x1904",
+      "bitIndex": 200,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": ["constant-time-secret-independence"],
+      "invariant": "Cryptographic key structs and scalar buffers avoid co-locating pointer-shaped 64-bit secret values alongside dereferenced pointer arrays and enable hardware Data-Independent Timing (`DIT` / `PSTATE.DIT` / pointer-masking) to defeat Apple/ARM Data-Memory-Dependent Prefetcher (`GoFetch`) leaks.",
+      "subtleFailureModes": [
+        "Storing raw 64-bit secret scalars in the same cache-line array or struct layout scanned by hardware pointer-chasing prefetchers without `DIT` or multiplicative blinding",
+        "Assuming software constant-time C/Rust control flow alone prevents microarchitectural DMP cache-state side channels on modern ARM64 silicon"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.dmp_secret_pointer_isolation"]
+    },
+    "aead-nonce-misuse-resistance": {
+      "code": "0x1905",
+      "bitIndex": 201,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": ["constant-time-secret-independence", "verified-crypto-primitive-delegation"],
+      "invariant": "Symmetric encryption exclusively uses authenticated AEAD constructions (`ChaCha20-Poly1305`, `XChaCha20-Poly1305`, `AES-256-GCM-SIV`) binding context metadata in AAD, deriving monotonic per-direction sequence nonces or 192-bit random XChaCha nonces, and never releasing unverified plaintext before tag verification.",
+      "subtleFailureModes": [
+        "Generating random 96-bit AES-GCM nonces under a long-lived key past `2^32` messages or reusing a nonce after VM snapshot restore, catastrophically leaking the GHASH authentication key",
+        "Streaming decrypted chunks to a parser or caller before verifying the trailing Poly1305/GCM authentication tag"
+      ],
+      "jitTriggerId": "JIT:CRYPTO-SOUNDNESS",
+      "compiledGateIds": ["gate.crypto.aead_only_and_nonce_safety"]
+    },
+    "grover-256bit-symmetric-floor": {
+      "code": "0x1906",
+      "bitIndex": 202,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Long-lived symmetric keys, KDF outputs, and content-addressed integrity digests enforce a 256-bit floor (`AES-256`, `ChaCha20`, `SHA-256`/`SHA-3`/`BLAKE3`, `>= 256`-bit CSPRNG entropy) maintaining >= 128-bit post-quantum security under Grover's quadratic search bound (`O(2^(n/2))`) and banning MD5/SHA-1/128-bit long-term keys.",
+      "subtleFailureModes": [
+        "Deriving a 256-bit AES key from a 64-bit timestamp seed or non-cryptographic PRNG (`rand::thread_rng` non-CSPRNG / `Math.random`)",
+        "Using raw SHA-1 or 64-bit truncated hashes for security-critical content-addressed object verification"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.grover_256bit_floor"]
+    },
+    "crypto-agility-cbom-inventory": {
+      "code": "0x1907",
+      "bitIndex": 203,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": ["verified-crypto-primitive-delegation", "grover-256bit-symmetric-floor"],
+      "invariant": "Wire headers and stored envelopes version cipher suites via explicit algorithm OIDs/multicodec tags (forbidding client-controlled `alg: none` or downgrade negotiation) and compile into an auditable CycloneDX 1.6 Cryptographic Bill of Materials (`interlinked cbom`).",
+      "subtleFailureModes": [
+        "Hardcoding raw key byte lengths (`[u8; 32]`) directly into unversioned persistent formats with no algorithm discriminator for PQC key-size rotation",
+        "Honorably dispatching the `alg` header field from an unverified incoming JWT token, enabling symmetric/asymmetric key-confusion attacks"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.versioned_suite_and_cbom"]
+    },
+    "merkle-cert-size-amortization": {
+      "code": "0x1908",
+      "bitIndex": 204,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "jit_card",
+      "prereqs": ["grover-256bit-symmetric-floor"],
+      "invariant": "High-rate handshakes and repository checkpoints amortize multi-kilobyte PQC signature chains (`ML-DSA-65` `3.3 KB`, `SLH-DSA` `7.8-29 KB`) using Merkle tree inclusion proofs (MTCs), cached key-ID pre-distribution, or Merkle Mountain Ranges.",
+      "subtleFailureModes": [
+        "Transmitting a full 15KB 3-certificate post-quantum chain inside every UDP initial datagram, tripping path MTU drops and anti-amplification limits",
+        "Computing Merkle internal nodes without `0x00` leaf vs `0x01` interior domain-separation prefixes, enabling second-preimage tree-height attacks"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": []
+    },
+    "verified-crypto-primitive-delegation": {
+      "code": "0x1909",
+      "bitIndex": 205,
+      "family": "cryptographic-assurance-and-post-quantum-safety",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Application modules never hand-roll ad-hoc ciphers, elliptic/lattice arithmetic, or custom password hashes (`Argon2id` required for passwords), delegating exclusively to KAT-verified (NIST ACVP / Wycheproof) constant-time cryptographic modules.",
+      "subtleFailureModes": [
+        "Inventing custom XOR/stream obfuscation or bespoke HMAC constructions (`SHA256(secret || msg)` vulnerable to length extension) inside application handlers",
+        "Shipping a clean-room cryptographic primitive without exhaustive NIST ACVP positive and Wycheproof adversarial edge-case test vectors"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": ["gate.crypto.no_custom_unverified_crypto"]
+    },
+    "sans-io-bounded-state-automaton": {
+      "code": "0x1A00",
+      "bitIndex": 206,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": [],
+      "invariant": "Wire protocol engines implement pure Sans-I/O finite state machines (`handle_bytes / poll_transmit / handle_timeout`) completely decoupled from OS sockets/timers, enforcing hard pre-auth state-table memory caps and deterministic fuzz/Stateright model-checking.",
+      "subtleFailureModes": [
+        "Coupling packet framing and handshake state directly to live async TCP/UDP sockets so reorder, split-byte, and retransmit edge cases cannot be deterministically fuzz-tested",
+        "Allocating per-peer session state on the first unverified UDP packet, allowing spoofed-IP floods to exhaust server memory"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.protocol.sans_io_preauth_cap"]
+    },
+    "quic-udp-3x-anti-amplification": {
+      "code": "0x1A01",
+      "bitIndex": 207,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["sans-io-bounded-state-automaton"],
+      "invariant": "UDP/QUIC responders never transmit more than `3x` the bytes received from an unvalidated peer address (RFC 9000 Section 8.1), gating large PQC handshake flights behind stateless AEAD `RetryCookie` return-routability validation.",
+      "subtleFailureModes": [
+        "Replying to a 1,200-byte spoofed UDP ClientHello with an 8,500-byte ML-KEM + ML-DSA certificate flight before verifying source IP ownership, turning nodes into 7x DDoS reflection amplifiers",
+        "Deadlocking a PQC QUIC handshake when the server hits the 3x anti-amplification cap without arming client loss-recovery probes"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.protocol.udp_3x_anti_amplification"]
+    },
+    "pqc-mtu-fragmentation-budget": {
+      "code": "0x1A02",
+      "bitIndex": 208,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "jit_card",
+      "prereqs": ["sans-io-bounded-state-automaton"],
+      "invariant": "Datagram transports segment multi-kilobyte PQC KEM/signature payloads cleanly within the `1,200`-byte minimum QUIC/IPv6 UDP payload floor (setting `IP_DONTFRAGMENT`) rather than relying on fragile IP-layer fragmentation dropped by enterprise middleboxes.",
+      "subtleFailureModes": [
+        "Sending a 4,600-byte single UDP datagram for a hybrid PQ handshake that works on localhost `lo` (64KB MTU) and drops 100% across WAN NATs/firewalls",
+        "Allowing unbounded reassembly buffers for out-of-order handshake fragments from unauthenticated peers"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": []
+    },
+    "tls-0rtt-replay-idempotency-fence": {
+      "code": "0x1A03",
+      "bitIndex": 209,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["sans-io-bounded-state-automaton", "idempotency-convergence"],
+      "invariant": "TLS 1.3 / QUIC `0-RTT` early data is restricted strictly to side-effect-free or token-fenced idempotent reads; state-mutating RPCs reject `0-RTT` (`425 Too Early`) until `1-RTT` forward-secret handshake completion.",
+      "subtleFailureModes": [
+        "Accepting non-idempotent payment, grant, or mutation RPCs over TLS 0-RTT early data where a passive network attacker can replay the captured packet across load-balanced nodes",
+        "Retrying a rejected `425 Too Early` request automatically without waiting for full 1-RTT handshake confirmation"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.protocol.ban_mutating_0rtt"]
+    },
+    "ifc-taint-noninterference-lattice": {
+      "code": "0x1A04",
+      "bitIndex": 210,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate", "deny-by-default-authz"],
+      "invariant": "Information-Flow Control tracks dual Confidentiality (`HighSecret -> PublicSink` forbidden without redaction) and Integrity (`UntrustedInput -> PrivilegedExec/SQL/PromptSink` forbidden without typed context-exact sanitization/quarantine) across call cones, breaking the agent Lethal Trifecta.",
+      "subtleFailureModes": [
+        "Feeding untrusted GitHub PR comments or web scrape text into an agent session holding private repo credentials and outbound network/shell execution (Lethal Trifecta exfiltration)",
+        "Applying HTML escaping to untrusted input and then passing that string into a shell `Command` or SQL sink expecting a different grammar sanitizer"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.compositional_sec.ifc_taint_lattice"]
+    },
+    "capability-pinned-toctou-immunity": {
+      "code": "0x1A05",
+      "bitIndex": 211,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["parse-dont-validate", "deny-by-default-authz"],
+      "invariant": "Filesystem and network security checks bind directly to pinned kernel/socket capability resources (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` dirfds, Windows reparse-checked handles, pre-validated pinned socket IP dialers) rather than check-then-use string paths or hostnames.",
+      "subtleFailureModes": [
+        "Validating `path.canonicalize().starts_with(workspace)` and then calling `fs::write(path)` milliseconds later after an attacker swaps a path component to a symlink pointing outside the root",
+        "Resolving a webhook URL hostname during SSRF validation (returning a public IP) and re-resolving DNS inside the HTTP client (rebinding to `169.254.169.254` or `127.0.0.1`)"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.compositional_sec.capability_pinned_no_toctou"]
+    },
+    "uniform-error-oracle-masking": {
+      "code": "0x1A06",
+      "bitIndex": 212,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["constant-time-secret-independence", "deny-by-default-authz"],
+      "invariant": "Authentication, decryption, and tenant-lookup failures collapse internal failure branches onto uniform external status codes, response payload lengths, and constant-work execution paths (running dummy Argon2/HMAC work on unknown principals) to eliminate timing and enumeration oracles.",
+      "subtleFailureModes": [
+        "Returning `404 User Not Found` in `0.4ms` versus `401 Wrong Password` after `85ms` of Argon2id hashing, allowing trivial account enumeration",
+        "Returning distinct HTTP 400 vs 500 error codes for padding error versus MAC verification failure"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.compositional_sec.uniform_error_oracle"]
+    },
+    "cross-section-parser-canonical-parity": {
+      "code": "0x1A07",
+      "bitIndex": 213,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["langsec-full-grammar-recognition"],
+      "invariant": "Across multi-module call chains (`Gateway -> PolicyGuard -> Executor`), upstream guards and downstream executors share one exact parser grammar tag or pass immutable pre-tokenized argv/AST structs so cross-section parser differentials cannot smuggle payloads.",
+      "subtleFailureModes": [
+        "Checking a command string in policy guard via naive whitespace splitting while passing the raw string to `sh -c` or `cmd.exe`, enabling subshell/quote smuggling",
+        "Validating URL host ACLs with a lenient RFC 3986 parser while the upstream HTTP client follows backslash or `@`-userinfo authority confusion"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.compositional_sec.parser_canonical_parity"]
+    },
+    "cancel-safe-async-frame-boundary": {
+      "code": "0x1A08",
+      "bitIndex": 214,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["sans-io-bounded-state-automaton", "linear-affine-ownership"],
+      "invariant": "Async futures polled inside `select!` or timeout branches must be cancel-safe at every `.await` point—reading into persistent ring buffers and committing state mutations atomically only after complete frame assembly rather than dropping half-read stream bytes on cancellation.",
+      "subtleFailureModes": [
+        "Calling non-cancel-safe `read_exact(&mut buf)` inside a `tokio::select!` arm so a winning timer branch drops partial frame header bytes and permanently desynchronizes the TCP/stdio framing stream",
+        "Mutating shared session state before an `.await` point without a drop-rollback guard when the future cancels mid-flight"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.compositional_sec.cancel_safe_boundary"]
+    },
+    "biabductive-relational-contract-check": {
+      "code": "0x1A09",
+      "bitIndex": 215,
+      "family": "network-protocol-soundness-and-compositional-security",
+      "modality": "hard_gate",
+      "prereqs": ["ifc-taint-noninterference-lattice", "capability-pinned-toctou-immunity"],
+      "invariant": "Cross-module call and dataflow boundaries must satisfy bi-abductive relational security contracts: caller tainted outputs must match callee sanitization preconditions, parser grammars must match canonical encodings, and async call sites must verify frame cancel-safety.",
+      "subtleFailureModes": [
+        "Sanitizing input against SQL injection in module A while passing un-escaped data into a command or template sink across a module B boundary",
+        "Composing two individually unit-tested functions where caller A drops a capability handle and passes a raw path string to callee B expecting a TOCTOU-pinned resource"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": ["gate.compositional_sec.relational_contract", "gate.compositional_sec.cancel_safe_boundary"]
+    }
+  }
+}

@@ -12,7 +12,9 @@ use interlinked_sandbox::{ExecRequest, run_sandboxed};
 
 use super::{fail_err, fail_usage, next_flag_val, parse_csv, parse_target_json, resolve_target};
 use crate::catalog::{ApplyOptions, run_apply, run_budget, run_inspect, run_upgrade};
-use crate::init::{InitOptions, detect_packs, gate_status_label, parse_shims_flag, run_init};
+use crate::init::{
+    InitOptions, detect_packs, gate_status_label, parse_posture_flag, parse_shims_flag, run_init,
+};
 
 pub(crate) fn cmd_init(args: &[String]) -> i32 {
     let mut target: Option<String> = None;
@@ -25,6 +27,7 @@ pub(crate) fn cmd_init(args: &[String]) -> i32 {
         compile_gates: false,
         force: false,
         stealth: false,
+        posture: None,
         emit_agents: None,
         emit_commands: None,
     };
@@ -91,6 +94,13 @@ fn apply_init_flag(
         "--compile-gates" => opts.compile_gates = true,
         "--force" => opts.force = true,
         "--stealth" => opts.stealth = true,
+        "--posture" => {
+            let p = parse_posture_flag(next_flag_val(args, i, "--posture")?)?;
+            if p == "stealth" {
+                opts.stealth = true;
+            }
+            opts.posture = Some(p);
+        }
         "--emit-agents" => opts.emit_agents = Some(true),
         "--emit-commands" => opts.emit_commands = Some(true),
         "-y" | "--yes" => {}
@@ -124,6 +134,7 @@ pub(crate) fn cmd_apply(args: &[String]) -> i32 {
         shims: None,
         force: false,
         stealth: false,
+        posture: None,
         emit_agents: None,
         emit_commands: None,
     };
@@ -166,6 +177,13 @@ fn apply_catalog_flag(
         "--shims" => opts.shims = Some(parse_shims_flag(next_flag_val(args, i, "--shims")?)),
         "--force" => opts.force = true,
         "--stealth" => opts.stealth = true,
+        "--posture" => {
+            let p = parse_posture_flag(next_flag_val(args, i, "--posture")?)?;
+            if p == "stealth" {
+                opts.stealth = true;
+            }
+            opts.posture = Some(p);
+        }
         "--emit-agents" => opts.emit_agents = Some(true),
         "--emit-commands" => opts.emit_commands = Some(true),
         "-y" | "--yes" => {}
@@ -243,28 +261,24 @@ pub(crate) fn cmd_check_update(args: &[String]) -> i32 {
     let ok = !strict || status == "UP_TO_DATE";
 
     if as_json {
-        let mut m = BTreeMap::new();
-        m.insert("ok".to_string(), JsonValue::Bool(ok));
-        m.insert("status".to_string(), JsonValue::Str(status.to_string()));
-        m.insert(
-            "updateAvailable".to_string(),
-            JsonValue::Bool(update_available),
-        );
-        m.insert(
-            "installedVersion".to_string(),
-            installed.map_or(JsonValue::Null, JsonValue::Str),
-        );
-        m.insert("availableVersion".to_string(), JsonValue::Str(available));
-        m.insert(
-            "target".to_string(),
-            JsonValue::Str(root.to_string_lossy().replace('\\', "/")),
-        );
-        println!("{}", JsonValue::Object(m).to_pretty_string().trim_end());
+        let out = j_map([
+            ("ok", JsonValue::Bool(ok)),
+            ("status", JsonValue::Str(status.to_string())),
+            ("updateAvailable", JsonValue::Bool(update_available)),
+            (
+                "installedVersion",
+                installed.map_or(JsonValue::Null, JsonValue::Str),
+            ),
+            ("availableVersion", JsonValue::Str(available)),
+            (
+                "target",
+                JsonValue::Str(root.to_string_lossy().replace('\\', "/")),
+            ),
+        ]);
+        println!("{}", out.to_pretty_string().trim_end());
     } else {
-        println!(
-            "interlinked check-update: {status} (installed={}, available={available})",
-            installed.as_deref().unwrap_or("none")
-        );
+        let inst = installed.as_deref().unwrap_or("none");
+        println!("interlinked check-update: {status} (installed={inst}, available={available})");
     }
 
     if ok { 0 } else { 1 }
@@ -380,24 +394,22 @@ pub(crate) fn cmd_compile_gates(args: &[String]) -> i32 {
                 let items: Vec<JsonValue> = gates
                     .iter()
                     .map(|g| {
-                        let mut m = BTreeMap::new();
-                        m.insert("path".to_string(), JsonValue::Str(g.rel_path.clone()));
-                        m.insert(
-                            "kind".to_string(),
-                            JsonValue::Str(g.kind.as_str().to_string()),
-                        );
-                        m.insert(
-                            "status".to_string(),
-                            JsonValue::Str(gate_status_label(g.status).to_string()),
-                        );
-                        JsonValue::Object(m)
+                        j_map([
+                            ("path", JsonValue::Str(g.rel_path.clone())),
+                            ("kind", JsonValue::Str(g.kind.as_str().to_string())),
+                            (
+                                "status",
+                                JsonValue::Str(gate_status_label(g.status).to_string()),
+                            ),
+                        ])
                     })
                     .collect();
-                let mut out = BTreeMap::new();
-                out.insert("ok".to_string(), JsonValue::Bool(true));
-                out.insert("dryRun".to_string(), JsonValue::Bool(dry_run));
-                out.insert("gates".to_string(), JsonValue::Array(items));
-                println!("{}", JsonValue::Object(out).to_pretty_string().trim_end());
+                let out = j_map([
+                    ("ok", JsonValue::Bool(true)),
+                    ("dryRun", JsonValue::Bool(dry_run)),
+                    ("gates", JsonValue::Array(items)),
+                ]);
+                println!("{}", out.to_pretty_string().trim_end());
             } else {
                 for g in &gates {
                     println!("{:<20} {}", g.rel_path, gate_status_label(g.status));
@@ -537,29 +549,32 @@ fn dispatch_autonomy_action(
     }
 }
 
-fn autonomy_json(cfg: &RepoConfig) -> JsonValue {
+fn j_map<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
     let mut m = BTreeMap::new();
-    m.insert(
-        "level".to_string(),
-        JsonValue::Int(i64::from(cfg.level.as_u8())),
-    );
-    m.insert(
-        "profile".to_string(),
-        JsonValue::Str(cfg.level.profile_name().to_string()),
-    );
-    m.insert(
-        "stopGate".to_string(),
-        JsonValue::Str(cfg.stop_gate.as_str().to_string()),
-    );
-    m.insert(
-        "allow".to_string(),
-        JsonValue::Array(cfg.allow.iter().cloned().map(JsonValue::Str).collect()),
-    );
-    m.insert(
-        "deny".to_string(),
-        JsonValue::Array(cfg.deny.iter().cloned().map(JsonValue::Str).collect()),
-    );
+    for (k, v) in entries {
+        m.insert(k.to_string(), v);
+    }
     JsonValue::Object(m)
+}
+
+fn str_arr(items: &[String]) -> JsonValue {
+    JsonValue::Array(items.iter().cloned().map(JsonValue::Str).collect())
+}
+
+fn autonomy_json(cfg: &RepoConfig) -> JsonValue {
+    j_map([
+        ("level", JsonValue::Int(i64::from(cfg.level.as_u8()))),
+        (
+            "profile",
+            JsonValue::Str(cfg.level.profile_name().to_string()),
+        ),
+        (
+            "stopGate",
+            JsonValue::Str(cfg.stop_gate.as_str().to_string()),
+        ),
+        ("allow", str_arr(&cfg.allow)),
+        ("deny", str_arr(&cfg.deny)),
+    ])
 }
 
 fn autonomy_show(root: &Path, as_json: bool) -> i32 {

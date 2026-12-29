@@ -7,7 +7,15 @@ use std::ffi::c_void;
 use std::io;
 use std::mem::size_of;
 use std::os::windows::io::RawHandle;
+use std::os::windows::process::CommandExt;
+use std::process::Command;
 use std::ptr;
+
+use interlinked_core::config::SandboxMode;
+
+use crate::net_isolation::{
+    is_windows_batch_program, resolve_windows_batch_shim, validate_windows_batch_shim,
+};
 
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const STILL_ACTIVE: u32 = 259;
@@ -215,4 +223,132 @@ pub(crate) fn is_pid_alive(pid: u32) -> bool {
     // `PROCESS_QUERY_LIMITED_INFORMATION`, and `&raw mut exit_code` points to valid `u32` storage.
     let ok = unsafe { GetExitCodeProcess(handle.0, &raw mut exit_code) };
     ok != 0 && exit_code == STILL_ACTIVE
+}
+
+/// Builds a Windows [`Command`], wrapping `.cmd` and `.bat` targets cleanly via
+/// [`resolve_windows_batch_shim`] (`cmd.exe /d /s /c ...`) while rejecting
+/// `cmd.exe` metacharacter injection payloads (`CVE-2024-24576`).
+pub(crate) fn build_command(
+    program: &str,
+    args: &[String],
+    sandbox: SandboxMode,
+    scrub_secrets: bool,
+) -> io::Result<(Command, String)> {
+    validate_windows_batch_shim(program, args)
+        .map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
+
+    let (resolved_prog, resolved_args) = resolve_windows_batch_shim(program, args);
+    let mut cmd = Command::new(&resolved_prog);
+    if is_windows_batch_program(program) && resolved_args.len() == 4 {
+        cmd.args(&resolved_args[..3]);
+        cmd.raw_arg(&resolved_args[3]);
+    } else {
+        cmd.args(&resolved_args);
+    }
+
+    let enforcement = match sandbox {
+        SandboxMode::Off => "none",
+        SandboxMode::JobOnly | SandboxMode::WorkspaceRw | SandboxMode::StrictNoNet => {
+            if scrub_secrets {
+                "windows-job-object+env-scrub"
+            } else {
+                "windows-job-object"
+            }
+        }
+    };
+    Ok((cmd, enforcement.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExecRequest, NetworkMode, run_sandboxed_with_network};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TempWorkspace(PathBuf);
+
+    impl TempWorkspace {
+        fn new(tag: &str) -> Self {
+            let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "interlinked win sandbox {tag} {} {seq}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempWorkspace {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn executes_cmd_and_bat_shims_with_spaces_and_nul_stdio_inside_job_object() {
+        let ws = TempWorkspace::new("batch shim");
+        let cmd_script = ws.path().join("shim runner.cmd");
+        fs::write(
+            &cmd_script,
+            "@echo off\r\necho hidden > \\\\.\\NUL\r\necho arg1=%~1\r\necho arg2=%~2\r\n",
+        )
+        .unwrap();
+
+        let req = ExecRequest {
+            program: cmd_script.to_string_lossy().into_owned(),
+            args: vec!["hello world".to_string(), "--flag=ok".to_string()],
+            cwd: ws.path().to_path_buf(),
+            sandbox: SandboxMode::WorkspaceRw,
+            timeout_secs: 10,
+            scrub_secrets: true,
+        };
+
+        let res = run_sandboxed_with_network(&req, NetworkMode::LoopbackOnly).unwrap();
+        assert_eq!(res.exit_code, 0, "stderr: {:?}", res.stderr);
+        assert!(
+            res.stdout.contains("arg1=hello world"),
+            "stdout: {:?}",
+            res.stdout
+        );
+        assert!(
+            res.stdout.contains("arg2=--flag=ok"),
+            "stdout: {:?}",
+            res.stdout
+        );
+        assert!(!res.stdout.contains("hidden"));
+        assert_eq!(res.enforcement, "windows-job-object+env-scrub");
+    }
+
+    #[test]
+    fn rejects_batch_shim_metacharacter_injection_before_spawning() {
+        let ws = TempWorkspace::new("batch inject");
+        let bat_script = ws.path().join("safe.bat");
+        fs::write(&bat_script, "@echo off\r\necho ok\r\n").unwrap();
+
+        let req = ExecRequest {
+            program: bat_script.to_string_lossy().into_owned(),
+            args: vec!["clean & echo INJECTED".to_string()],
+            cwd: ws.path().to_path_buf(),
+            sandbox: SandboxMode::StrictNoNet,
+            timeout_secs: 10,
+            scrub_secrets: true,
+        };
+
+        let err = run_sandboxed_with_network(&req, NetworkMode::None)
+            .expect_err("batch metacharacters must be rejected");
+        assert!(
+            err.to_string().contains("metacharacters"),
+            "unexpected error: {err}"
+        );
+    }
 }

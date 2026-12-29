@@ -1,0 +1,22 @@
+{
+  "id": "security-threat-modeling",
+  "name": "STRIDE Threat Modeling & Multi-Tenant Isolation",
+  "description": "Deny-by-default domain/storage authz, principal tenant_id binding, capability-pinned TOCTOU defense, and boundary witness parsing.",
+  "primitives": [
+    "parse-dont-validate",
+    "tenant-principal-binding",
+    "deny-by-default-authz",
+    "ifc-taint-noninterference-lattice",
+    "capability-pinned-toctou-immunity"
+  ],
+  "jitMicroCard": "[JIT:THREAT-AUTHZ] Enforce deny-by-default authz at storage; bind queries and caches to principal tenant_id; parse boundary types.",
+  "files": [
+    {
+      "source": "templates/domains/security-threat-modeling/skills/stride-trust-boundaries/SKILL.md",
+      "target": ".agents/skills/stride-trust-boundaries/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Skill: [`stride-trust-boundaries`](./skills/stride-trust-boundaries/SKILL.md) — STRIDE and tenant authz."
+  ]
+}

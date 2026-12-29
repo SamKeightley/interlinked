@@ -8,10 +8,17 @@
 
 mod cards;
 mod matcher;
+pub mod semantic_scanner;
+pub mod stale_epoch_and_domain_cards;
 
 use cards::ALL_CARDS;
 pub use cards::JitCard;
 pub use matcher::{JitInput, match_cards};
+pub use semantic_scanner::{
+    DEFAULT_COOLDOWN_TURNS, MAX_REFLEXIVE_CARDS, SEMANTIC_HAZARD_CARDS, SemanticHazardCard,
+    WatermarkState, scan_semantic_hazards, select_reflexive_cards, strip_comments_preserve_code,
+};
+pub use stale_epoch_and_domain_cards::{DOMAIN_AND_EPOCH_CARDS, scan_domain_and_epoch_hazards};
 use std::fmt::Write as _;
 
 /// Returns all registered JIT micro-cards in deterministic priority order.
@@ -33,6 +40,24 @@ pub fn format_injection(cards: &[JitCard]) -> String {
     for card in cards {
         let _ = writeln!(out, "[{}] {}", card.id, card.title);
         for line in card.lines {
+            let _ = writeln!(out, "- {line}");
+        }
+    }
+    out
+}
+
+/// Formats reflexive semantic/domain [`SemanticHazardCard`]s into a compact
+/// `[interlinked:jit]` micro-block. Returns an empty string when `cards` is empty.
+#[must_use]
+pub fn format_reflexive_injection(cards: &[&SemanticHazardCard]) -> String {
+    if cards.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::from("[interlinked:jit]\n");
+    for card in cards {
+        let _ = writeln!(out, "[{}]", card.tag);
+        for line in card.payload {
             let _ = writeln!(out, "- {line}");
         }
     }
@@ -654,5 +679,26 @@ pub fn bad_after() -> i32 {
             ..JitInput::default()
         };
         assert!(match_cards(&input, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn reflexive_exports_and_formatting_integrate_with_baseline_catalog() {
+        // Baseline 13-card catalog remains intact
+        assert_eq!(list_all_cards().len(), 13);
+        assert_eq!(format_reflexive_injection(&[]), "");
+
+        let mut state = WatermarkState::new();
+        let selected = select_reflexive_cards(
+            Some("migrations/010_tenants.sql"),
+            "CREATE TABLE org_secrets (id uuid primary key);\n// avoid unsafe",
+            &mut state,
+            &[],
+        );
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].tag, "JIT:VIBE-AUTHZ-RLS");
+        assert_eq!(selected[0].primitive_code, 0x0201);
+
+        let rendered = format_reflexive_injection(&selected);
+        assert!(rendered.starts_with("[interlinked:jit]\n[JIT:VIBE-AUTHZ-RLS]\n- "));
     }
 }

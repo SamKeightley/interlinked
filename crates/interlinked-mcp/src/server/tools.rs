@@ -1,4 +1,4 @@
-//! MCP Tools (`tools/list` & `tools/call` — 14 deterministic read-only tools).
+//! MCP Tools (`tools/list` & `tools/call` — 20 deterministic tools).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -8,7 +8,13 @@ use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::receipt::Receipt;
 use interlinked_core::registry::Registry;
 use interlinked_core::util::canonicalize_confined;
+#[cfg(test)]
+use interlinked_cortex::token_budget::estimate_bpe_tokens;
 
+use crate::drongo_tools::{
+    DrongoToolError, interlinked_fault_localize, interlinked_get_shard, interlinked_hotspots,
+    interlinked_query_symbol_contract, interlinked_submit_ast_patch, interlinked_transition,
+};
 use crate::{distill, doctor, map, scan, verify};
 
 use super::diff_oracle::{ToolCallError, tool_check_diff};
@@ -96,19 +102,19 @@ pub(super) fn build_tools_list() -> JsonValue {
         ),
         tool_spec(
             "interlinked_check_diff",
-            "Stateless cloud-agent preflight check on a unified diff or raw code snippet: evaluates 13 JIT hazard micro-cards, unresolved {{UPPER_SNAKE_CASE}} placeholders, and hardcoded secret prefixes.",
+            "Stateless preflight check on a unified diff or snippet for 13 JIT hazard micro-cards, {{UPPER_SNAKE_CASE}} placeholders, and secret prefixes.",
             object_schema(
                 &[
                     ("diff", "string", "Unified diff text to evaluate."),
                     (
                         "content",
                         "string",
-                        "Raw file snippet to evaluate when a unified diff is not available.",
+                        "Raw snippet when unified diff is unavailable.",
                     ),
                     (
                         "path",
                         "string",
-                        "Target virtual file path for language/extension hazard matching (default 'snippet.rs').",
+                        "Virtual file path for language matching (default snippet.rs).",
                     ),
                 ],
                 &[],
@@ -116,18 +122,14 @@ pub(super) fn build_tools_list() -> JsonValue {
         ),
         tool_spec(
             "interlinked_scan_skills",
-            "Scan an inline skill/rule Markdown snippet or confined repository path for hidden bidi Unicode, remote pipe-to-shell, prompt-injection overrides, encoded payload exec, and credential exfiltration.",
+            "Scan inline skill/rule Markdown or a confined repo path for BiDi Unicode, pipe-to-shell, prompt injection, encoded exec, and exfil.",
             object_schema(
                 &[
-                    (
-                        "content",
-                        "string",
-                        "Optional inline Markdown/script snippet to scan statelessly.",
-                    ),
+                    ("content", "string", "Optional inline snippet to scan."),
                     (
                         "path",
                         "string",
-                        "Optional repository-relative file or directory path to scan (defaults to '.' when content is omitted).",
+                        "Optional confined repo path to scan (default '.').",
                     ),
                 ],
                 &[],
@@ -135,22 +137,150 @@ pub(super) fn build_tools_list() -> JsonValue {
         ),
         tool_spec(
             "interlinked_catalog",
-            "Browse and filter the interlinked catalog (18 stack packs, 37 domain packs, 23 presets, core files, and agent shims) with counts, descriptions, and detection metadata.",
+            "Browse and filter the interlinked catalog (19 stack packs, 44 domain packs, 23 presets, core files, and shims).",
             object_schema(
                 &[
                     (
                         "section",
                         "string",
-                        "Catalog section: 'all' (default), 'packs', 'domains', 'presets', 'core', or 'shims'.",
+                        "Section: all (default), packs, domains, presets, core, or shims.",
                     ),
                     (
                         "query",
                         "string",
-                        "Optional case-insensitive substring filter across IDs, names, descriptions, and purposes.",
+                        "Optional case-insensitive substring filter.",
                     ),
                 ],
                 &[],
             ),
+        ),
+        tool_spec_annotated(
+            "interlinked_hotspots",
+            "Rank repository hotspot files by git churn, bugfix density, and branch complexity.",
+            object_schema(
+                &[
+                    ("days", "integer", "History window in days (default 90)."),
+                    ("limit", "integer", "Max hotspots to return (default 20)."),
+                ],
+                &[],
+            ),
+            true,
+            false,
+        ),
+        tool_spec_annotated(
+            "interlinked_fault_localize",
+            "Rank suspicious symbols from pass/fail test spectra using Bayesian Ochiai SBFL.",
+            fault_localize_schema(),
+            true,
+            false,
+        ),
+        tool_spec_annotated(
+            "interlinked_query_symbol_contract",
+            "Extract Drongo CST symbol contracts (SymbolId, kind, hashes, caps, callees) without bodies.",
+            object_schema(
+                &[
+                    ("path", "string", "Confined repo-relative source path."),
+                    (
+                        "symbol",
+                        "string",
+                        "Optional SymbolId hex, Parent::name, or name filter.",
+                    ),
+                ],
+                &["path"],
+            ),
+            true,
+            false,
+        ),
+        tool_spec_annotated(
+            "interlinked_get_shard",
+            "Fetch surgical CST symbol source + contract shard by name or SymbolId without loading the full file.",
+            object_schema(
+                &[
+                    ("path", "string", "Confined repo-relative source path."),
+                    (
+                        "symbol",
+                        "string",
+                        "Target SymbolId hex, Parent::name, or symbol name.",
+                    ),
+                    (
+                        "include_callees",
+                        "boolean",
+                        "Include in-file callee contracts (default false).",
+                    ),
+                ],
+                &["path", "symbol"],
+            ),
+            true,
+            false,
+        ),
+        tool_spec_annotated(
+            "interlinked_submit_ast_patch",
+            "Splice a symbol replacement by SymbolId or name under DRG-01/02, autonomy policy, and typestate guards.",
+            object_schema(
+                &[
+                    ("path", "string", "Confined repo-relative source path."),
+                    (
+                        "target",
+                        "string",
+                        "Target SymbolId hex, Parent::name, or unique name.",
+                    ),
+                    ("replacement", "string", "Replacement declaration source."),
+                    (
+                        "expected_body_hash",
+                        "string",
+                        "Optional 64-hex BodyHash precondition.",
+                    ),
+                    (
+                        "write",
+                        "boolean",
+                        "Persist atomically if policy/typestate allows (default false).",
+                    ),
+                ],
+                &["path", "target", "replacement"],
+            ),
+            false,
+            false,
+        ),
+        tool_spec_annotated(
+            "interlinked_transition",
+            "Transition .agents/.state.json SessionTypestate phase, AntiVibeMatrix cells, or reset_to_red safely.",
+            object_schema(
+                &[
+                    (
+                        "phase",
+                        "string",
+                        "Target SessionPhase (framing, awaiting-red, awaiting-green, mutation-verify, verified, refactor-pure, diverge, converge, stateless).",
+                    ),
+                    (
+                        "anti_vibe",
+                        "object",
+                        "4-cell matrix (piiClass, residency, tenantRlsBinding, storeComplianceGate).",
+                    ),
+                    (
+                        "reset_to_red",
+                        "string",
+                        "Audited reason to clear test locks and reset to awaiting-red.",
+                    ),
+                    (
+                        "red_test_failed",
+                        "boolean",
+                        "Confirm failing red test before awaiting-green.",
+                    ),
+                    (
+                        "all_tests_green",
+                        "boolean",
+                        "Confirm green tests before mutation-verify.",
+                    ),
+                    (
+                        "surviving_mutants",
+                        "integer",
+                        "Surviving diff mutants count (0 for verified).",
+                    ),
+                ],
+                &[],
+            ),
+            false,
+            false,
         ),
     ];
 
@@ -192,6 +322,24 @@ pub(super) fn handle_tools_call(
             tool_scan_skills(repo_root, args).map_err(ToolCallError::Execution)
         }
         "interlinked_catalog" => tool_catalog(registry, args),
+        "interlinked_hotspots" => {
+            interlinked_hotspots(repo_root, args).map_err(map_drongo_tool_err)
+        }
+        "interlinked_fault_localize" => {
+            interlinked_fault_localize(args).map_err(map_drongo_tool_err)
+        }
+        "interlinked_query_symbol_contract" => {
+            interlinked_query_symbol_contract(repo_root, args).map_err(map_drongo_tool_err)
+        }
+        "interlinked_get_shard" => {
+            interlinked_get_shard(repo_root, args).map_err(map_drongo_tool_err)
+        }
+        "interlinked_submit_ast_patch" => {
+            interlinked_submit_ast_patch(repo_root, args).map_err(map_drongo_tool_err)
+        }
+        "interlinked_transition" => {
+            interlinked_transition(repo_root, args).map_err(map_drongo_tool_err)
+        }
         _ => return rpc_error(req_id, -32602, &format!("Unknown tool: {name}")),
     };
 
@@ -827,6 +975,31 @@ fn tool_spec(name: &str, description: &str, input_schema: JsonValue) -> JsonValu
     JsonValue::Object(m)
 }
 
+fn tool_spec_annotated(
+    name: &str,
+    description: &str,
+    input_schema: JsonValue,
+    read_only_hint: bool,
+    destructive_hint: bool,
+) -> JsonValue {
+    let mut ann = BTreeMap::new();
+    ann.insert("readOnlyHint".to_string(), JsonValue::Bool(read_only_hint));
+    ann.insert(
+        "destructiveHint".to_string(),
+        JsonValue::Bool(destructive_hint),
+    );
+
+    let mut m = BTreeMap::new();
+    m.insert("name".to_string(), JsonValue::Str(name.to_string()));
+    m.insert(
+        "description".to_string(),
+        JsonValue::Str(description.to_string()),
+    );
+    m.insert("inputSchema".to_string(), input_schema);
+    m.insert("annotations".to_string(), JsonValue::Object(ann));
+    JsonValue::Object(m)
+}
+
 fn empty_schema() -> JsonValue {
     object_schema(&[], &[])
 }
@@ -903,4 +1076,140 @@ fn matrix_schema() -> JsonValue {
         ],
         &["parameters"],
     )
+}
+
+fn fault_localize_schema() -> JsonValue {
+    let mut run_item = BTreeMap::new();
+    run_item.insert("type".to_string(), JsonValue::Str("object".to_string()));
+
+    let mut runs_prop = BTreeMap::new();
+    runs_prop.insert("type".to_string(), JsonValue::Str("array".to_string()));
+    runs_prop.insert("items".to_string(), JsonValue::Object(run_item));
+    runs_prop.insert(
+        "description".to_string(),
+        JsonValue::Str("Test runs with test_name, passed, and touched_symbols.".to_string()),
+    );
+
+    let mut top_k_prop = BTreeMap::new();
+    top_k_prop.insert("type".to_string(), JsonValue::Str("integer".to_string()));
+    top_k_prop.insert(
+        "description".to_string(),
+        JsonValue::Str("Max ranked suspects to return (default 10).".to_string()),
+    );
+
+    let mut priors_prop = BTreeMap::new();
+    priors_prop.insert("type".to_string(), JsonValue::Str("object".to_string()));
+    priors_prop.insert(
+        "description".to_string(),
+        JsonValue::Str("Optional symbol-to-prior weight map in [0, 1].".to_string()),
+    );
+
+    let mut props = BTreeMap::new();
+    props.insert("runs".to_string(), JsonValue::Object(runs_prop));
+    props.insert("top_k".to_string(), JsonValue::Object(top_k_prop));
+    props.insert("priors".to_string(), JsonValue::Object(priors_prop));
+
+    let mut schema = BTreeMap::new();
+    schema.insert("type".to_string(), JsonValue::Str("object".to_string()));
+    schema.insert("properties".to_string(), JsonValue::Object(props));
+    schema.insert(
+        "required".to_string(),
+        JsonValue::Array(vec![JsonValue::Str("runs".to_string())]),
+    );
+    JsonValue::Object(schema)
+}
+
+fn map_drongo_tool_err(err: DrongoToolError) -> ToolCallError {
+    match err {
+        DrongoToolError::InvalidParams(msg) => ToolCallError::InvalidParams(msg),
+        DrongoToolError::Execution(msg) => ToolCallError::Execution(msg),
+    }
+}
+
+/// Measures the conservative BPE token footprint of the registered MCP tool catalog:
+/// `(total_wire_tokens, max_single_description_tokens)`.
+#[cfg(test)]
+pub(super) fn measure_tool_catalog_bpe_tokens() -> (usize, usize) {
+    let catalog = build_tools_list();
+    let total_wire = estimate_bpe_tokens(&catalog.to_compact_string());
+    let max_desc = catalog
+        .get("tools")
+        .and_then(JsonValue::as_array)
+        .map_or(0, |tools| {
+            tools
+                .iter()
+                .filter_map(|t| t.get("description").and_then(JsonValue::as_str))
+                .map(estimate_bpe_tokens)
+                .max()
+                .unwrap_or(0)
+        });
+    (total_wire, max_desc)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    const EXPECTED_TOOL_COUNT: usize = 20;
+    const MCP_CATALOG_AMBIENT_TOKEN_CEILING: usize = 3_000;
+    const MCP_PER_TOOL_DESCRIPTION_CEILING: usize = 180;
+
+    #[test]
+    fn mcp_tool_catalog_enforces_ambient_bpe_token_ceiling() {
+        let catalog = build_tools_list();
+        let tools = catalog.get("tools").and_then(JsonValue::as_array).unwrap();
+        assert_eq!(tools.len(), EXPECTED_TOOL_COUNT);
+
+        let mut combined_schema_and_desc_tokens = 0usize;
+        for tool in tools {
+            let name = tool.get("name").and_then(JsonValue::as_str).unwrap();
+            let desc = tool.get("description").and_then(JsonValue::as_str).unwrap();
+            let schema = tool.get("inputSchema").unwrap();
+
+            let desc_tokens = estimate_bpe_tokens(desc);
+            assert!(
+                desc_tokens <= MCP_PER_TOOL_DESCRIPTION_CEILING,
+                "tool '{name}' description estimated at {desc_tokens} BPE tokens (exceeds {MCP_PER_TOOL_DESCRIPTION_CEILING})"
+            );
+
+            combined_schema_and_desc_tokens += estimate_bpe_tokens(name)
+                + desc_tokens
+                + estimate_bpe_tokens(&schema.to_compact_string());
+        }
+
+        let (full_wire_tokens, max_desc_tokens) = measure_tool_catalog_bpe_tokens();
+        assert!(max_desc_tokens <= MCP_PER_TOOL_DESCRIPTION_CEILING);
+        assert!(
+            combined_schema_and_desc_tokens <= MCP_CATALOG_AMBIENT_TOKEN_CEILING,
+            "combined MCP tool descriptions/schemas estimated at {combined_schema_and_desc_tokens} tokens (exceeds {MCP_CATALOG_AMBIENT_TOKEN_CEILING})"
+        );
+        assert!(
+            full_wire_tokens <= MCP_CATALOG_AMBIENT_TOKEN_CEILING,
+            "serialized tools/list catalog estimated at {full_wire_tokens} tokens (exceeds {MCP_CATALOG_AMBIENT_TOKEN_CEILING})"
+        );
+
+        check_tool_annotations(tools, "interlinked_get_shard", true, false);
+        check_tool_annotations(tools, "interlinked_query_symbol_contract", true, false);
+        check_tool_annotations(tools, "interlinked_submit_ast_patch", false, false);
+        check_tool_annotations(tools, "interlinked_transition", false, false);
+    }
+
+    fn check_tool_annotations(
+        tools: &[JsonValue],
+        name: &str,
+        expected_ro: bool,
+        expected_destructive: bool,
+    ) {
+        let tool = tools
+            .iter()
+            .find(|t| t.get("name").and_then(JsonValue::as_str) == Some(name))
+            .unwrap();
+        let ann = tool.get("annotations").unwrap();
+        assert_eq!(ann.get("readOnlyHint"), Some(&JsonValue::Bool(expected_ro)));
+        assert_eq!(
+            ann.get("destructiveHint"),
+            Some(&JsonValue::Bool(expected_destructive))
+        );
+    }
 }

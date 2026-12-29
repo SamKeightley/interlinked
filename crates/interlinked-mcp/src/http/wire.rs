@@ -19,6 +19,7 @@ const DRAIN_THRESHOLD: usize = 4096;
 pub(super) struct ParsedRequest {
     pub(super) method: String,
     pub(super) path: String,
+    pub(super) query: Option<String>,
     pub(super) headers: Vec<(String, String)>,
     pub(super) body: Vec<u8>,
 }
@@ -75,7 +76,7 @@ pub(super) fn read_http_request(
         .map_err(|_| ReadRequestError::BadRequest("non-UTF-8 HTTP headers"))?;
 
     let mut lines = hdr_text.lines();
-    let (method, path, version) = parse_request_line(lines.next())?;
+    let (method, path, query, version) = parse_request_line(lines.next())?;
     let parsed_hdrs = parse_header_lines(lines, version)?;
 
     let mut leftover = buf.get(body_start..).unwrap_or(&[]).to_vec();
@@ -90,6 +91,7 @@ pub(super) fn read_http_request(
     Ok(ParsedRequest {
         method,
         path,
+        query,
         headers: parsed_hdrs.headers,
         body,
     })
@@ -139,7 +141,7 @@ fn read_raw_headers(
 
 fn parse_request_line(
     first_line: Option<&str>,
-) -> Result<(String, String, &'static str), ReadRequestError> {
+) -> Result<(String, String, Option<String>, &'static str), ReadRequestError> {
     let req_line = first_line
         .ok_or(ReadRequestError::BadRequest("missing request line"))?
         .trim_end_matches('\r');
@@ -162,12 +164,11 @@ fn parse_request_line(
         "HTTP/1.0" => "HTTP/1.0",
         _ => return Err(ReadRequestError::BadRequest("unsupported HTTP version")),
     };
-    let path = raw_target
-        .split('?')
-        .next()
-        .unwrap_or(raw_target)
-        .to_string();
-    Ok((method, path, version))
+    let (path, query) = match raw_target.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q.to_string())),
+        None => (raw_target.to_string(), None),
+    };
+    Ok((method, path, query, version))
 }
 
 struct HeaderScan {

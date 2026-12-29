@@ -663,6 +663,7 @@ fn materialize_arm_fixture(
                 shims: None,
                 force: true,
                 stealth: false,
+                posture: None,
                 emit_agents: Some(false),
                 emit_commands: Some(false),
             };

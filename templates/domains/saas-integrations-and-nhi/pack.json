@@ -1,0 +1,22 @@
+{
+  "id": "saas-integrations-and-nhi",
+  "name": "Single-Writer SaaS Sync & Non-Human Identity Governance",
+  "description": "Single-writer field ownership, causal event ID echo-loop prevention, HMAC webhook dedup, and least-privilege NHI token rotation.",
+  "primitives": [
+    "single-writer-authority",
+    "idempotency-convergence",
+    "causal-event-lineage",
+    "least-privilege-nhi-scoping",
+    "capability-expiry"
+  ],
+  "jitMicroCard": "[JIT:SAAS-NHI] Assign one Source-of-Truth owner per field; stamp causal IDs to stop echo loops; verify HMACs and scope NHI key TTLs.",
+  "files": [
+    {
+      "source": "templates/domains/saas-integrations-and-nhi/skills/webhook-sync-and-authority/SKILL.md",
+      "target": ".agents/skills/webhook-sync-and-authority/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Skill: [`webhook-sync-and-authority`](./skills/webhook-sync-and-authority/SKILL.md) — SaaS sync & NHI TTL."
+  ]
+}

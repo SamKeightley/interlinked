@@ -1,0 +1,588 @@
+{
+  "schemaVersion": "1.2.0",
+  "pillars": [
+    {
+      "index": 1,
+      "id": "data-types-modal-ownership-and-memory-topology",
+      "name": "Data Types, Modal Ownership & Memory Topology",
+      "theoreticalBasis": "Wadler (1989) Theorems for Free; Huet (1997) & McBride (2001) Type-Derivative Zippers (dT/dX); Lorenzen et al. (ICFP 2023) FP^2 FIP; Jane Street OxCaml (ICFP 2024-2026) Modal Axes",
+      "causalWhy": "Product fields multiply states (|A x B| = |A| * |B|) while Sum types add valid cases (|A + B|); dT(X)/dX yields cycle-free O(1) 1-hole focal cursors without Rc<RefCell<T>>; modal locality/uniqueness axes and SoA arenas saturate 64B cache lines (~0.5ns L1 vs ~100ns DRAM miss).",
+      "antiDogmaBoundary": "Skip SoA, generational arenas, or Zipper state machines on cold configuration ASTs (N < 64) where owned recursive enums fit inside L1/L2 cache."
+    },
+    {
+      "index": 2,
+      "id": "algorithmic-paradigms-and-learning-augmented-bounds",
+      "name": "Algorithmic Paradigms & Learning-Augmented Bounds",
+      "theoreticalBasis": "Tarjan (1985) Amortized Potential Phi(D); Lorenzen (ICALP 2026) Persistent Credits; Frigo et al. (1999) Cache-Oblivious O(log_B N); SETH/OV/3SUM; Mitzenmacher & Vassilvitskii (CACM 2022-2026) Algorithms with Predictions",
+      "causalWhy": "Reductions to DAG reachability, 2-SAT, matroids, or monoid folds replace ad-hoc O(N^2) loops; Kingman VUT queuing bounds tail latency below rho <= 0.80; learning-augmented Simplex envelopes pair c(lambda) -> 1 Consistency with deterministic worst-case r(lambda) Robustness.",
+      "antiDogmaBoundary": "For small bounded collections (N <= 32), flat contiguous Vec linear/binary scans beat O(1) hash maps and complex trees via zero hashing and hardware prefetching."
+    },
+    {
+      "index": 3,
+      "id": "encapsulation-separation-logic-and-concept-modularity",
+      "name": "Encapsulation, Separation Logic & WYSIWID Concept Modularity",
+      "theoreticalBasis": "Parnas (1972) Volatility Hiding; Ousterhout Deep Modules; Page-Jones Connascence; Reynolds (2002) & O'Hearn (CACM 2019) Separation Logic Frame Rule; Meng & Jackson (SPLASH Onward! 2025/2026) WYSIWID",
+      "causalWhy": "Without disjoint heap separation P * R, proving {P} C {Q} scales at O(N^2) global alias cost; the Frame Rule {P * R} C {Q * R} confines blast radius when Interface << Hidden Mechanics, and zero-peer-import WYSIWID Concepts localize domain reasoning.",
+      "antiDogmaBoundary": "Do not split co-mutating sub-states sharing synchronous Representation Invariants (check_rep) across separate Concepts, nor extract DRY helpers before 3 evolutionary pressures (AHA)."
+    },
+    {
+      "index": 4,
+      "id": "algebraic-design-patterns-and-effect-handlers",
+      "name": "Algebraic Design Patterns & Modal Effect Handlers",
+      "theoreticalBasis": "Wadler (1998) Expression Problem; Gibbons & Oliveira (2009) Datatype-Generic Origami Fix(F); Oliveira & Cook (2012) Object Algebras; Plotkin & Pretnar Algebraic Effects; Tang et al. (OOPSLA 2025) Modal Effect Types",
+      "causalWhy": "GoF patterns reduce to recursion schemes over Fix(F) and Expression-Problem axes (fixed variants + open ops -> Sum ADT; open variants + fixed ops -> Trait vtable). Explicit effect handlers decouple pure Functional Core transformations from OS/DST interpreters.",
+      "antiDogmaBoundary": "Reject multi-file Factory/Manager/Finally-Tagless type gymnastics when a pure constructor function, closure, or 2-method capability trait suffices."
+    },
+    {
+      "index": 5,
+      "id": "naming-neuro-cognition-and-dual-sympathy-craft",
+      "name": "Naming, Neuro-Cognitive Load & Dual-Sympathy Physics",
+      "theoreticalBasis": "Sweller (1988) Cognitive Load; Cowan (2001) 4 +- 1 Chunks; Hofmeister et al. (SANER 2017) Semantic Priming; Fakhoury et al. fNIRS Neuroimaging; Tornhill & Borg (Code Red & IEEE ICSME 2024)",
+      "causalWhy": "Low-Code-Health modules suffer 15x more defects and >= 30% higher AI edit defect risk. Scope-proportional identifier entropy, unit/trust boundary qualification, De Morgan guard flattening, and Inverted-Pyramid layout optimize human working memory and LLM grep windows jointly.",
+      "antiDogmaBoundary": "Inside 3-4 line local closures where enclosing types establish context, concise bindings (i, acc, tx) outperform 35-char verbose Java-style identifiers."
+    },
+    {
+      "index": 6,
+      "id": "multi-scale-refactoring-and-equality-saturation",
+      "name": "Multi-Scale Refactoring, Bisimulation & Equality Saturation",
+      "theoreticalBasis": "Opdyke (1992) & Roberts (1999) Precondition Hoare Calculus; Milner (1989) Observational Bisimulation; Willsey et al. (POPL 2021) egg; Zhang et al. (PLDI 2023) egglog",
+      "causalWhy": "Greedy sequential rewrites hit the Phase-Ordering Trap. Non-destructive congruence reasoning and Feathers adapter seams extract minimum Churn x ConnascenceRank x Latency morphisms verified under Milner bisimulation Obs(P(x)) == Obs(P'(x)).",
+      "antiDogmaBoundary": "Never refactor stable zero-churn legacy files (Churn == 0 implies zero technical-debt interest) and never mix structural moves with behavioral changes in one commit."
+    },
+    {
+      "index": 7,
+      "id": "machine-roofline-crash-and-incremental-automata-sympathy",
+      "name": "Machine, Roofline, ALICE Crash-Consistency & Red-Green Automata",
+      "theoreticalBasis": "Williams, Waterman & Patterson (CACM 2009) Roofline Model; Pillai et al. (OSDI 2014) ALICE Crash Consistency; Thompson (1968) Linear NFA & Brzozowski Derivatives; Salsa/Rowan Red-Green CSTs",
+      "causalWhy": "ALU micro-tuning yields ~0 lift left of the Roofline bandwidth ridge. Crash atomicity demands write_all(tmp) -> tmp.sync_all() -> rename(tmp, dst) -> parent_dir.sync_all(). Thompson NFAs defeat O(2^N) ReDoS; Red-Green CSTs incrementally re-parse broken buffers in <1ms.",
+      "antiDogmaBoundary": "Omit per-file fsync on regenerable scratch caches (or batch via group-commit WAL) and skip manual SIMD intrinsics outside profiled hot paths."
+    },
+    {
+      "index": 8,
+      "id": "higher-order-blame-error-algebra-and-delta-debugging",
+      "name": "Higher-Order Blame Calculus, Midori Error Algebra & ddmin",
+      "theoreticalBasis": "Meyer DbC; Findler & Felleisen (ICFP 2002) & Findler-Blume Higher-Order Contract Blame; Duffy Midori Error Model; Zeller (2002) Delta Debugging (ddmin)",
+      "causalWhy": "Callbacks and tool boundaries require contravariant/covariant blame polarity. Midori bifurcates recoverable domain contingencies (Result<T, E>) from programmer invariant bugs (fail-fast abort). Zeller's ddmin isolates 1-minimal failure slices in O(log N) oracle runs.",
+      "antiDogmaBoundary": "Avoid 15-variant granular error enums for private internal helpers that never branch programmatically before reaching a single outer CLI or HTTP boundary."
+    },
+    {
+      "index": 9,
+      "id": "concurrency-relaxed-memory-and-coordination-avoidance",
+      "name": "Concurrency, Promising Relaxed Memory & I-Confluence",
+      "theoreticalBasis": "Lamport Happens-Before; Herlihy & Wing Linearizability; Kang et al. (POPL 2017) & Lee et al. (PLDI 2020) Promising 2.0; Bailis et al. (PVLDB 2014) I-Confluence; Smith (2018) Trio Nurseries",
+      "causalWhy": "On ARMv8/RISC-V/LLVM, Ordering::Relaxed permits observing ready == true alongside uninitialized payload memory; publication demands Release/Acquire. Linear coordination-free distributed scaling holds iff operations are I-confluent; lexical nurseries eliminate leaked background tasks.",
+      "antiDogmaBoundary": "Prefer a single-threaded event loop or coarse Mutex over custom lock-free atomics when measured lock contention is < 1-2% of wall time."
+    },
+    {
+      "index": 10,
+      "id": "access-physics-incorrectness-and-langsec",
+      "name": "Access Physics (RUM/WCOJ), Incorrectness Logic & LangSec",
+      "theoreticalBasis": "Athanassoulis & Idreos (EDBT 2016) RUM Conjecture; Ngo, Porat, Re & Rudra WCOJ AGM Bound; O'Hearn (POPL 2019) Incorrectness Logic; Sassaman, Patterson & Bratus LangSec",
+      "causalWhy": "Storage structures obey Read x Update x Memory lower bounds, and cyclic relational joins require variable-at-a-time WCOJ to meet O(N^(3/2)) AGM bounds. Incorrectness Logic proves true-positive bug reachability via concrete witnesses; LangSec kills shotgun-parser weird machines.",
+      "antiDogmaBoundary": "Use standard pairwise hash joins on acyclic star/snowflake OLAP schemas where foreign-key cardinality already bounds intermediate rows linearly."
+    },
+    {
+      "index": 11,
+      "id": "post-quantum-crypto-agility-and-side-channel-immunity",
+      "name": "Post-Quantum Hybrid Cryptography & Constant-Time Hardware Sympathy",
+      "theoreticalBasis": "NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA); Dual-PRF Hybrid KEM Combiners; Bernstein/Tamvakis KyberSlash; Chen et al. (2024) GoFetch DMP; Grover 2^(n/2) Bound",
+      "causalWhy": "Harvest-Now-Decrypt-Later defeats classical ECDH/RSA; hybrid ML-KEM-768/1024 + X25519 dual-PRF combiners hold if either assumption stands. Branching on ML-KEM decapsulation breaks IND-CCA2 implicit rejection, secret division leaks lattice keys, and ARM DMP dereferences co-located secrets.",
+      "antiDogmaBoundary": "Never hand-roll lattice or hash crypto primitives in application code and avoid multi-KB PQC certificate chains over local OS-authenticated IPC pipes."
+    },
+    {
+      "index": 12,
+      "id": "sans-io-protocol-automata-and-compositional-security",
+      "name": "Sans-I/O Protocol Automata & Bi-Abductive Compositional Security",
+      "theoreticalBasis": "Sans-I/O State Machines; RFC 9000 QUIC 3x Anti-Amplification; RFC 8446 0-RTT Replay Bounds; Goguen & Meseguer IFC Noninterference; Calcagno & O'Hearn Bi-Abduction (SectionScrutiny)",
+      "causalWhy": "Individually clean modules compose into vulnerabilities via proxy-vs-handler parser differentials, path/DNS TOCTOU races, HTTP error/timing oracles, or non-cancel-safe select! half-read frames. Bi-abductive RelationalSectionSummary verifies call cones in <2ms.",
+      "antiDogmaBoundary": "Do not impose network framing, TLV serialization, or async cancellation state machines onto purely synchronous in-memory domain functions."
+    }
+  ],
+  "specializations": {
+    "replace-primitive-and-boolean-flags-with-adt": {
+      "pillar": "data-types-modal-ownership-and-memory-topology",
+      "composedOf": [
+        "0x1700:adt-cardinality-minimization",
+        "0x1704:totality-exhaustive-match",
+        "0x1802:connascence-rank-demotion",
+        "0x0300:observational-bisimulation"
+      ],
+      "theoreticalBasis": "Algebraic Data Type Cardinality (|A + B| vs |A x B|) + Wadler (1989) Parametricity + Page-Jones Connascence Demotion",
+      "causalWhy": "A struct holding `(is_loading: bool, is_error: bool, data: Option<T>, err: Option<E>)` admits 16 state combinations where 12 are illegal, forcing defensive checks across every caller (Connascence of Meaning). Refactoring to a 3-variant closed Sum Type reduces inhabitants to the 3 valid states and lets the compiler prove exhaustive handling.",
+      "antiDogmaBoundary": "Do not wrap independent orthogonal configuration toggles (e.g., `enable_ansi_color` and `follow_symlinks`) into an artificial Cartesian state enum when all 2^k combinations are genuinely valid.",
+      "astSmellSignals": [
+        "correlated_bool_or_option_fields >= 3",
+        "fn_signature_bool_mode_params >= 2"
+      ],
+      "jitTriggerId": "JIT:ADT-REFACTOR",
+      "compiledGateIds": [
+        "gate.types.boolean_trap_signature",
+        "gate.types.exhaustive_sum_match"
+      ]
+    },
+    "zipper-and-soa-arena-over-pointer-graphs": {
+      "pillar": "data-types-modal-ownership-and-memory-topology",
+      "composedOf": [
+        "0x1707:type-derivative-zipper-contexts",
+        "0x1706:modal-locality-uniqueness-axes",
+        "0x0404:cache-line-sympathy",
+        "0x0403:zero-alloc-hotpath"
+      ],
+      "theoreticalBasis": "Huet (1997) & McBride (2001) Type-Derivative 1-Hole Zippers (dT/dX) + OxCaml Modal Locality/Uniqueness + Cache-Line Structure-of-Arrays",
+      "causalWhy": "Doubly-linked pointer graphs (`Rc<RefCell<Node>>`) scatter nodes across cold heap pages (~100ns DRAM stall per hop), leak reference cycles, and panic on re-entrant borrows. Generational SoA slabs and ephemeral 1-hole Red/Zipper cursors deliver O(1) focal edits, O(1) bulk arena drop, and contiguous L1 SIMD/prefetch streaming.",
+      "antiDogmaBoundary": "Skip SoA slabs and generational index handles on small cold configuration trees (N < 64 nodes) parsed once at startup where standard owned `Box` or `Vec` enums are clearer.",
+      "astSmellSignals": [
+        "rc_refcell_cyclic_parent_pointer",
+        "per_node_box_alloc_in_hot_traversal"
+      ],
+      "jitTriggerId": "JIT:MEMORY-CONCURRENCY",
+      "compiledGateIds": [
+        "gate.perf.hotpath_zero_alloc"
+      ]
+    },
+    "simplex-learning-augmented-fallback-envelope": {
+      "pillar": "algorithmic-paradigms-and-learning-augmented-bounds",
+      "composedOf": [
+        "0x1808:learning-augmented-consistency-robustness",
+        "0x0400:amortized-complexity-ceiling",
+        "0x1506:control-barrier-safety-simplex"
+      ],
+      "theoreticalBasis": "Mitzenmacher & Vassilvitskii (CACM 2022-2026) Learning-Augmented Consistency/Robustness + Sha Simplex Runtime Assurance",
+      "causalWhy": "Heuristic predictors, ML routers, and learned caches optimize average-case efficiency when predictions match training distributions (`c -> 1`) but can degrade unboundedly under adversarial skew or cold start. Wrapping learned guidance inside a deterministic Simplex safety/complexity monitor bounds worst-case cost (`r < inf`) unconditionally.",
+      "antiDogmaBoundary": "Do not add learned bandit or heuristic predictors when an exact closed-form deterministic algorithm already executes within sub-millisecond budget.",
+      "astSmellSignals": [
+        "heuristic_or_ml_dispatch_without_timeout_or_deterministic_fallback",
+        "unbounded_scan_on_cache_miss_path"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": [
+        "gate.simplex.deterministic_robustness_fallback",
+        "gate.perf.scaling_ratio_bound"
+      ]
+    },
+    "kingman-littles-law-bounded-backpressure": {
+      "pillar": "algorithmic-paradigms-and-learning-augmented-bounds",
+      "composedOf": [
+        "0x0401:kingman-utilization-knee",
+        "0x0405:littles-law-concurrency-bound",
+        "0x0402:backpressure-load-shed",
+        "0x0407:jittered-exponential-backoff"
+      ],
+      "theoreticalBasis": "Little's Law (L = lambda * W) + Kingman (1961) VUT Queue Approximation + Full-Jitter Retry Token Budgets",
+      "causalWhy": "Above rho > 0.80 utilization, queuing delay explodes hyperbolically as `rho / (1 - rho)` scaled by arrival and service-time variance. Unbounded channels convert transient downstream slowdowns into OOM crashes, while unjittered retries synchronize thundering herds.",
+      "antiDogmaBoundary": "For strictly bounded in-memory batch transforms with deterministic finite input slices and zero external I/O, simple sequential slice iteration avoids channel/semaphore overhead completely.",
+      "astSmellSignals": [
+        "unbounded_channel_constructor",
+        "retry_loop_without_jitter_or_attempt_cap"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": [
+        "gate.capacity.ban_unbounded_queue",
+        "gate.resilience.jittered_retry_budget"
+      ]
+    },
+    "wysiwid-concept-synchronization-decoupling": {
+      "pillar": "encapsulation-separation-logic-and-concept-modularity",
+      "composedOf": [
+        "0x1806:separation-logic-frame-isolation",
+        "0x1807:wysiwid-concept-sync-decoupling",
+        "0x1800:ousterhout-deep-module-ratio",
+        "0x1801:parnas-volatility-secret-hiding"
+      ],
+      "theoreticalBasis": "Reynolds & O'Hearn Separation Logic Frame Rule (CACM 2019) + Meng & Jackson WYSIWID Concepts & Synchronizations (SPLASH Onward! 2025/2026)",
+      "causalWhy": "When domain modules import and invoke peer modules directly to enforce cross-cutting product rules, local edits break distant invariants (violating disjoint heap separation P * R) and exceed human/LLM working-memory windows. Isolating each domain capability as a zero-peer-import Concept state machine coordinated via declarative event Synchronizations localizes reasoning and model-checking.",
+      "antiDogmaBoundary": "Keep tightly coupled sub-states that must mutate atomically within a single Representation Invariant inside one deep Concept rather than splitting them across asynchronous event rules.",
+      "astSmellSignals": [
+        "cyclic_peer_domain_module_imports",
+        "shallow_passthrough_wrapper_ratio > 0.5"
+      ],
+      "jitTriggerId": "JIT:CONCEPT-SYNC",
+      "compiledGateIds": [
+        "gate.arch.concept_peer_import_isolation"
+      ]
+    },
+    "deep-module-collapse-over-shallow-wrappers": {
+      "pillar": "encapsulation-separation-logic-and-concept-modularity",
+      "composedOf": [
+        "0x1800:ousterhout-deep-module-ratio",
+        "0x1801:parnas-volatility-secret-hiding",
+        "0x1803:aha-knowledge-dry-separation"
+      ],
+      "theoreticalBasis": "Ousterhout (2018) Deep Modules + Parnas (1972) Information Hiding + Sandi Metz / Kent Dodds AHA Rule of Three",
+      "causalWhy": "Every module boundary charges interface-comprehension and context-window token rent; shallow pass-through wrappers (`Controller -> Service -> Manager -> Repository`) multiply cognitive surface while hiding zero volatility, whereas premature 2-site DRY helpers entangle unrelated domains via boolean mode flags.",
+      "antiDogmaBoundary": "Preserve thin boundary adapters at genuine external OS FFI, network wire-protocol, or untrusted-deserialization seams where isolating unsafe/external volatility is the primary invariant.",
+      "astSmellSignals": [
+        "single_impl_trait_without_test_seam",
+        "passthrough_delegation_fn_body_lines <= 3"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": [
+        "gate.arch.shallow_wrapper_ratio"
+      ]
+    },
+    "functional-core-algebraic-effect-boundary": {
+      "pillar": "algebraic-design-patterns-and-effect-handlers",
+      "composedOf": [
+        "0x1708:algebraic-effect-handler-decoupling",
+        "0x1703:effect-purity-isolation",
+        "0x0D04:deterministic-replay-lockstep"
+      ],
+      "theoreticalBasis": "Plotkin & Pretnar Algebraic Effect Handlers + Tang et al. (OOPSLA 2025) Modal Effect Types + Gary Bernhardt Functional Core / Imperative Shell",
+      "causalWhy": "Embedding ambient syscalls (`SystemTime::now()`, disk writes, sockets) inside domain logic makes state transitions non-deterministic and forces fragile mock-heavy tests. Returning explicit `Effect` values (or interpreting narrow capability traits) lets identical pure domain reducers run in production and under seeded deterministic fault-injection (`SimFs` / network nemesis).",
+      "antiDogmaBoundary": "Do not erect multi-layered abstract-factory or free-monad interpreter ceremony around simple CLI tools or leaf utilities that have no branching domain state machine.",
+      "astSmellSignals": [
+        "ambient_wallclock_or_fs_io_inside_domain_reducer",
+        "mock_framework_patching_private_internals"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": [
+        "gate.arch.functional_core_no_ambient_io"
+      ]
+    },
+    "expression-problem-adt-vs-trait-dispatch": {
+      "pillar": "algebraic-design-patterns-and-effect-handlers",
+      "composedOf": [
+        "0x1700:adt-cardinality-minimization",
+        "0x1704:totality-exhaustive-match",
+        "0x1701:parametricity-and-variance"
+      ],
+      "theoreticalBasis": "Wadler (1998) Expression Problem + Gibbons & Oliveira (2009) Origami Recursion Schemes + Oliveira & Cook (2012) Object Algebras",
+      "causalWhy": "Choosing `Box<dyn Trait>` OO hierarchies when the set of data variants is closed forfeits compiler-checked exhaustive pattern matching, increases pointer chasing, and scatters one operation across N files; conversely, closed enums break open plugin extensibility. Aligning dispatch directly to the open axis (closed variants -> Sum enum; open third-party plugins -> capability Trait) minimizes boilerplate and defects.",
+      "antiDogmaBoundary": "Avoid Visitor-pattern double-dispatch classes in languages with native algebraic Sum enums and exhaustive `match` expressions.",
+      "astSmellSignals": [
+        "visitor_boilerplate_over_closed_ast",
+        "box_dyn_trait_with_ <= 2_in_tree_impls"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": [
+        "gate.types.exhaustive_sum_match"
+      ]
+    },
+    "scope-proportional-trust-and-unit-naming": {
+      "pillar": "naming-neuro-cognition-and-dual-sympathy-craft",
+      "composedOf": [
+        "0x1804:scope-proportional-naming-entropy",
+        "0x0503:dimensional-unit-newtypes",
+        "0x0200:parse-dont-validate"
+      ],
+      "theoreticalBasis": "Hofmeister et al. (SANER 2017) Semantic Identifier Priming + Dimensional Newtype Algebra + Dual-Sympathy Grep-ability Law",
+      "causalWhy": "Unqualified boundary identifiers (`timeout`, `offset`, `user_input`) force humans and LLMs to scan transitive callers to infer units (`ms` vs `s`), coordinate spaces (`utf8` vs `utf16`), and trust state (`unverified` vs `canonical`). Encoding unit/trust provenance in boundary names and newtypes while forbidding string-concatenated dynamic symbol names guarantees O(1) local comprehension and 100% literal `rg` recall.",
+      "antiDogmaBoundary": "Keep short conventional names (`i`, `k`, `v`, `tx`, `buf`) inside tight 3-5 line closures and loops where surrounding type signatures already establish unambiguous context.",
+      "astSmellSignals": [
+        "bare_numeric_duration_or_offset_param_at_pub_boundary",
+        "dynamic_string_concat_event_or_handler_lookup"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": [
+        "gate.numerics.unit_newtype_boundary"
+      ]
+    },
+    "inverted-pyramid-guard-clause-flattening": {
+      "pillar": "naming-neuro-cognition-and-dual-sympathy-craft",
+      "composedOf": [
+        "0x1805:locality-of-behavior-cohesion",
+        "0x1000:working-memory-chunk-ceiling",
+        "0x0803:hotspot-churn-roi"
+      ],
+      "theoreticalBasis": "Cowan (2001) 4 +- 1 Working-Memory Chunk Ceiling + Fakhoury et al. fNIRS Cognitive Load + Tornhill & Borg (IEEE ICSME 2024) Code Health Defect Multiplier",
+      "causalWhy": "Deeply nested arrow conditionals (`>= 4` indent levels) and >8-parameter positional signatures overflow human working-memory chunks and raise AI edit defect rates by >= 30%. Flattening preconditions via early-return De Morgan guard clauses, extracting <= 15 cognitive-complexity helpers, and placing public contracts at the top of files keeps control flow linear.",
+      "antiDogmaBoundary": "Do not fragment a linear 25-line mathematical formula into 6 tiny single-use helper functions that force readers to jump up and down the file to reconstruct one equation.",
+      "astSmellSignals": [
+        "fn_cognitive_complexity > 15",
+        "fn_positional_param_count > 5"
+      ],
+      "jitTriggerId": "JIT:CRAFT-CLEAN",
+      "compiledGateIds": [
+        "gate.craft.max_positional_params"
+      ]
+    },
+    "differential-bisimulation-seam-refactor": {
+      "pillar": "multi-scale-refactoring-and-equality-saturation",
+      "composedOf": [
+        "0x0300:observational-bisimulation",
+        "0x0303:seam-isolation",
+        "0x0304:strangler-fig-shadow-parity",
+        "0x0803:hotspot-churn-roi"
+      ],
+      "theoreticalBasis": "Milner (1989) Observational Bisimulation + Michael Feathers Seams + OpenHands 211M-LOC Empirical Refactoring Study",
+      "causalWhy": "Direct in-place LLM rewrites of high-churn legacy modules exhibit ~30% higher regression rates because sparse unit tests miss subtle edge-case quirks. Cutting an explicit Adapter/Trait seam first, pinning existing test assertion hashes, and fuzzing `f_old(x) == f_new(x)` across 10^4 adversarial inputs proves observational equivalence before legacy excision.",
+      "antiDogmaBoundary": "Never run seam extraction or refactoring sweeps on stable zero-churn legacy files (`Churn_90d == 0`) that are not blocking an active feature or bugfix.",
+      "astSmellSignals": [
+        "mixed_behavioral_and_structural_diff_in_refactor_commit",
+        "modified_test_assertions_during_refactor_pure"
+      ],
+      "jitTriggerId": "JIT:REFACTOR-SEAM",
+      "compiledGateIds": [
+        "gate.refactor.pinned_assertions",
+        "gate.refactor.bisimulation_contract"
+      ]
+    },
+    "nondestructive-egraph-stacked-morphism": {
+      "pillar": "multi-scale-refactoring-and-equality-saturation",
+      "composedOf": [
+        "0x0307:egraph-nondestructive-equivalence",
+        "0x0802:orthogonal-commit-stacking",
+        "0x0305:contract-hash-pinning"
+      ],
+      "theoreticalBasis": "Willsey et al. (POPL 2021) egg Equality Saturation + Graphite Call-DAG Cut-Vertex Stacked PRs",
+      "causalWhy": "Large cross-module refactors fail review and break `git bisect` when mechanical renames, seam extraction, and behavioral cutovers land in one monolithic commit or follow a greedy rewrite order. Exploring candidate decompositions non-destructively and landing 4 prefix-compilable `<= 250` LOC slices (`[1/4 seam]..[4/4 gc]`) isolates review risk to a single verifiable morphism per slice.",
+      "antiDogmaBoundary": "Do not split a cohesive 60-line single-module bugfix across a 4-PR stack where coordination ceremony exceeds total diff complexity.",
+      "astSmellSignals": [
+        "non_mechanical_net_loc > 250_across_ >= 3_modules",
+        "public_contract_hash_drift_in_refactor_slice"
+      ],
+      "jitTriggerId": "JIT:STACK-MONOREPO",
+      "compiledGateIds": [
+        "gate.pr.stacked_slice_loc_ceiling",
+        "gate.compat.frozen_contract_hash"
+      ]
+    },
+    "crash-consistent-fsync-rename-barrier": {
+      "pillar": "machine-roofline-crash-and-incremental-automata-sympathy",
+      "composedOf": [
+        "0x040A:fsync-directory-crash-atomicity",
+        "0x0103:idempotency-convergence",
+        "0x0200:parse-dont-validate"
+      ],
+      "theoreticalBasis": "Pillai, Chidambaram et al. (USENIX OSDI 2014) ALICE Filesystem Crash-Consistency Protocol",
+      "causalWhy": "POSIX rename() updates in-memory directory metadata without flushing delayed-allocation file blocks or parent directory entries to non-volatile media; power loss leaves zero-byte files or missing updates on ext4/XFS/Btrfs unless payload fsync precedes rename and parent-directory fsync follows it.",
+      "antiDogmaBoundary": "Omit per-file fsync on regenerable ephemeral caches where rebuild cost is trivial, or amortize durability across concurrent writers using a group-commit append-only WAL.",
+      "astSmellSignals": [
+        "fs_write_followed_by_rename_without_sync_all"
+      ],
+      "jitTriggerId": "JIT:CRASH-FSYNC",
+      "compiledGateIds": [
+        "gate.fs.atomic_rename_durability_barrier"
+      ]
+    },
+    "roofline-thompson-red-green-pipeline": {
+      "pillar": "machine-roofline-crash-and-incremental-automata-sympathy",
+      "composedOf": [
+        "0x0409:roofline-operational-intensity",
+        "0x1705:thompson-linear-automata",
+        "0x1409:red-green-incremental-cst",
+        "0x0403:zero-alloc-hotpath"
+      ],
+      "theoreticalBasis": "Williams et al. (CACM 2009) Roofline Model + Thompson (1968) O(N) NFA Simulation + Rowan/Salsa Lossless Relative-Width Red-Green Syntax Trees",
+      "causalWhy": "Backtracking regex engines risk exponential `O(2^N)` ReDoS hangs while full-file AST allocations stall editors on DRAM bandwidth. Single-pass Thompson NFA/DFA lexing into relative-width immutable Green trees reuses 99% of unchanged subtrees across keystrokes in `< 200us` with zero heap churn.",
+      "antiDogmaBoundary": "Skip full incremental Red-Green CST machinery for one-shot batch CLI config parsers reading `< 64 KB` files once per process invocation.",
+      "astSmellSignals": [
+        "nested_quantifier_backtracking_regex",
+        "full_ast_reparse_inside_keystroke_loop"
+      ],
+      "jitTriggerId": "JIT:PARSER-STORAGE",
+      "compiledGateIds": [
+        "gate.regex.linear_thompson_nfa_only",
+        "gate.syntax.lossless_red_green_roundtrip"
+      ]
+    },
+    "midori-contingency-and-blame-polarity-boundary": {
+      "pillar": "higher-order-blame-error-algebra-and-delta-debugging",
+      "composedOf": [
+        "0x0705:midori-contingency-vs-bug-split",
+        "0x0608:higher-order-contract-blame-polarity",
+        "0x1702:linear-affine-ownership"
+      ],
+      "theoreticalBasis": "Joe Duffy Midori Error Model + Findler & Felleisen (ICFP 2002) Higher-Order Contract Blame Calculus",
+      "causalWhy": "Conflating recoverable I/O or user-input contingencies with programmer invariant bugs either crashes daemons via `.unwrap()` on bad wire bytes or silently catches and persists corrupted state. Typed `Result` values handle environmental contingencies cleanly while blame-polarized boundary wrappers pinpoint whether caller inputs or callee outputs broke contract.",
+      "antiDogmaBoundary": "Do not invent deep per-module error enum hierarchies for private helpers whose sole caller converts all failures into one diagnostic message; use a single concise crate error enum.",
+      "astSmellSignals": [
+        "unwrap_or_expect_in_non_test_target",
+        "blanket_ignore_result_let_underscore_on_fallible_io"
+      ],
+      "jitTriggerId": "JIT:TYPE-ALGEBRA",
+      "compiledGateIds": [
+        "gate.rust.ban_unwrap_expect_panic"
+      ]
+    },
+    "kalman-ddmin-ochiai-fault-convergence": {
+      "pillar": "higher-order-blame-error-algebra-and-delta-debugging",
+      "composedOf": [
+        "0x0700:kalman-doom-loop-reset",
+        "0x0707:zeller-ddmin-fault-minimization",
+        "0x0706:ochiai-spectrum-fault-ranking",
+        "0x0701:bayesian-fault-bisection"
+      ],
+      "theoreticalBasis": "Shannon Data Processing Inequality + Zeller (2002) Delta Debugging (ddmin) + Ochiai Spectrum Fault Localization",
+      "causalWhy": "By Shannon's Data Processing Inequality, ungrounded retry loops after >= 3 identical failures cannot gain evidential information and accumulate Termination-Lag collateral damage. Reverting unverified patches, shrinking the failing input via O(log N) `ddmin`, and ranking suspect symbols by Ochiai spectrum restores monotonic fault convergence.",
+      "antiDogmaBoundary": "When a compiler emits an exact single-line type or syntax diagnostic on strike 1, apply the direct fix immediately without running heavy multi-test Ochiai or `ddmin` harnesses.",
+      "astSmellSignals": [
+        "consecutive_identical_gate_failure_hash >= 3",
+        "oscillating_snapshot_digest_s_t_eq_s_t_minus_2"
+      ],
+      "jitTriggerId": "JIT:DOOM-LOOP",
+      "compiledGateIds": [
+        "gate.typestate.doom_loop_three_strike",
+        "gate.debug.ddmin_slice_on_stall"
+      ]
+    },
+    "i-confluent-coordination-avoidance": {
+      "pillar": "concurrency-relaxed-memory-and-coordination-avoidance",
+      "composedOf": [
+        "0x0108:i-confluence-coordination-avoidance",
+        "0x0100:monotonicity-calm",
+        "0x0800:usl-coherency-gating",
+        "0x0103:idempotency-convergence"
+      ],
+      "theoreticalBasis": "Bailis et al. (PVLDB 2014) I-Confluence Theorem + Hellerstein CALM Theorem + Gunther USL Coherency Penalty (beta)",
+      "causalWhy": "Synchronous cross-replica locking or consensus stalls throughput super-linearly via USL coherency delay (beta > 0) and sacrifices availability under partition. Operations whose state merge preserves application invariants (I-confluent joins, monotonic lattices, commutative deltas) scale linearly without runtime coordination.",
+      "antiDogmaBoundary": "Non-I-confluent invariants—such as strict non-negative balance floors, global uniqueness claims, or revocable access revocations—cannot be enforced coordination-free and require explicit fencing leases, segmented escrow quotas, or serializable consensus.",
+      "astSmellSignals": [
+        "global_distributed_mutex_around_monotonic_append",
+        "consensus_rpc_on_commutative_counter_or_orset"
+      ],
+      "jitTriggerId": "JIT:I-CONFLUENCE",
+      "compiledGateIds": [
+        "gate.distributed.non_monotonic_without_fencing"
+      ]
+    },
+    "acquire-release-publication-and-lexical-nurseries": {
+      "pillar": "concurrency-relaxed-memory-and-coordination-avoidance",
+      "composedOf": [
+        "0x0109:relaxed-memory-acquire-release",
+        "0x0708:structured-concurrency-nursery-lifetime",
+        "0x0101:fencing-tokens"
+      ],
+      "theoreticalBasis": "Kang et al. (POPL 2017) & Lee et al. (PLDI 2020) Promising 2.0 Weak Memory + Nathaniel J. Smith (2018) Trio Structured Concurrency",
+      "causalWhy": "Weakly-ordered ARMv8/RISC-V cores and LLVM optimizations legally reorder plain and `Ordering::Relaxed` accesses across addresses, exposing uninitialized payloads unless paired with `Release`/`Acquire` (or `SeqCst` wakeup barriers); meanwhile detached `spawn` tasks outlive cancellation scopes and leak descriptors unless bound to a lexical nursery.",
+      "antiDogmaBoundary": "Use a straightforward `Mutex` or single-owner message channel instead of subtle atomic memory orderings unless profiling proves lock contention exceeds 1-2% of execution time.",
+      "astSmellSignals": [
+        "atomic_relaxed_bool_flag_guarding_shared_payload",
+        "detached_unjoined_task_or_thread_spawn"
+      ],
+      "jitTriggerId": "JIT:MEMORY-CONCURRENCY",
+      "compiledGateIds": [
+        "gate.concurrency.relaxed_pub_ban",
+        "gate.async.unscoped_spawn_ban"
+      ]
+    },
+    "rum-tuned-storage-and-wcoj-cyclic-joins": {
+      "pillar": "access-physics-incorrectness-and-langsec",
+      "composedOf": [
+        "0x0408:rum-access-overhead-triangle",
+        "0x160A:wcoj-agm-hypergraph-bound",
+        "0x0400:amortized-complexity-ceiling"
+      ],
+      "theoreticalBasis": "Athanassoulis & Idreos (EDBT 2016) RUM Conjecture + Ngo, Porat, Re & Rudra (JACM 2018) Worst-Case Optimal Joins (AGM Bound)",
+      "causalWhy": "No single index optimizes Read, Update, and Memory simultaneously (B-Trees penalize random writes; uncompacted LSMs penalize range/point reads), while binary join plans over cyclic triangle/clique queries materialize `Omega(N^2)` intermediates where variable-at-a-time Leapfrog Triejoin finishes in `O(N^(3/2))`.",
+      "antiDogmaBoundary": "Keep standard binary hash or index-nested-loop joins on acyclic foreign-key star schemas where intermediate cardinality is already linear in output size.",
+      "astSmellSignals": [
+        "cyclic_multiway_binary_join_without_agm_bound",
+        "random_btree_page_writes_on_append_only_wal_stream"
+      ],
+      "jitTriggerId": "JIT:ALGO-CAPACITY",
+      "compiledGateIds": [
+        "gate.perf.scaling_ratio_bound"
+      ]
+    },
+    "langsec-recognizer-with-incorrectness-witness": {
+      "pillar": "access-physics-incorrectness-and-langsec",
+      "composedOf": [
+        "0x0208:langsec-full-grammar-recognition",
+        "0x0607:underapproximate-incorrectness-witness",
+        "0x0206:untrusted-deserialization-ceiling"
+      ],
+      "theoreticalBasis": "Sassaman, Patterson & Bratus LangSec Full Recognition + O'Hearn (POPL 2019) Incorrectness Logic Under-Approximate Reachability",
+      "causalWhy": "Interleaving ad-hoc validation checks with stateful execution ('shotgun parsing') turns untrusted inputs into Turing-complete weird-machine exploits, while unverified pre-allocation lengths enable 1-packet OOM DoS. Recognizing the complete regular/LL/LR grammar upfront with hard pre-alloc bounds—backed by concrete witness-failure counterexample seeds—eliminates both classes.",
+      "antiDogmaBoundary": "Do not build custom parser-combinator grammars for internal trusted in-memory structs that never cross a serialization, IPC, or privilege boundary.",
+      "astSmellSignals": [
+        "with_capacity_from_untrusted_wire_length",
+        "regex_partial_match_interleaved_with_command_exec"
+      ],
+      "jitTriggerId": "JIT:PARSER-STORAGE",
+      "compiledGateIds": [
+        "gate.langsec.no_shotgun_parsing",
+        "gate.parser.prealloc_and_depth_ceiling"
+      ]
+    },
+    "dual-prf-pqc-hybrid-kem-and-implicit-rejection": {
+      "pillar": "post-quantum-crypto-agility-and-side-channel-immunity",
+      "composedOf": [
+        "0x1900:pqc-hybrid-kem-combiner",
+        "0x1901:fips203-implicit-rejection-preservation",
+        "0x1906:grover-256bit-symmetric-floor",
+        "0x1907:crypto-agility-cbom-inventory"
+      ],
+      "theoreticalBasis": "NIST FIPS 203 (ML-KEM) IND-CCA2 Fujisaki-Okamoto Implicit Rejection + Dual-PRF Hybrid KEM Combiners + Grover O(2^(n/2)) Quantum Search Bound",
+      "causalWhy": "Recorded classical ECDH/RSA traffic falls to Shor's algorithm under Harvest-Now-Decrypt-Later, while standalone early lattice implementations fail catastrophically if decapsulation branches on invalid ciphertexts or combines secrets via raw XOR. A dual-PRF HKDF combiner over `ML-KEM-768/1024 + X25519` with 256-bit AEAD keys and versioned CBOM OIDs remains secure if either hardness assumption holds.",
+      "antiDogmaBoundary": "Do not pay multi-kilobyte PQC handshake framing costs on local same-UID kernel pipes or in-memory channels already isolated by OS process credentials.",
+      "astSmellSignals": [
+        "classical_only_rsa_or_ecdh_key_exchange",
+        "error_branch_on_mlkem_decapsulate_result"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": [
+        "gate.crypto.pqc_hybrid_kem",
+        "gate.crypto.fips203_implicit_rejection",
+        "gate.crypto.grover_256bit_floor"
+      ]
+    },
+    "constant-time-kyberslash-and-dmp-blinding": {
+      "pillar": "post-quantum-crypto-agility-and-side-channel-immunity",
+      "composedOf": [
+        "0x1903:constant-time-secret-independence",
+        "0x1904:dmp-pointer-secret-blinding",
+        "0x0204:secret-zeroization",
+        "0x1909:verified-crypto-primitive-delegation"
+      ],
+      "theoreticalBasis": "Bernstein/Tamvakis KyberSlash Division Timing + Chen et al. (USENIX Security 2024) GoFetch ARM DMP Side-Channel + Volatile Secret Zeroization",
+      "causalWhy": "Even mathematically sound ciphers leak full private keys in microseconds when CPU integer division (`/` or `%` by `q`) varies cycles by secret dividend, short-circuiting `==` leaks MAC prefix length, dead-store elimination removes stack wipes, or ARM64 Data-Memory-Dependent Prefetchers dereference pointer-shaped secret words co-located with pointers.",
+      "antiDogmaBoundary": "Do not apply obscure constant-time bitwise arithmetic to public non-secret metadata (such as packet sequence numbers, public keys, or cleartext lengths) where standard branches are safe and readable.",
+      "astSmellSignals": [
+        "secret_buffer_equality_without_constant_time_eq",
+        "integer_div_or_rem_on_secret_lattice_scalar"
+      ],
+      "jitTriggerId": "JIT:PQC-CRYPTO",
+      "compiledGateIds": [
+        "gate.crypto.constant_time_no_secret_div_or_branch",
+        "gate.crypto.dmp_secret_pointer_isolation",
+        "gate.crypto.secret_zeroize_and_redact"
+      ]
+    },
+    "sans-io-anti-amplification-and-cancel-safe-framing": {
+      "pillar": "sans-io-protocol-automata-and-compositional-security",
+      "composedOf": [
+        "0x1A00:sans-io-bounded-state-automaton",
+        "0x1A01:quic-udp-3x-anti-amplification",
+        "0x1A08:cancel-safe-async-frame-boundary",
+        "0x1A03:tls-0rtt-replay-idempotency-fence"
+      ],
+      "theoreticalBasis": "RFC 9000 Section 8.1 QUIC 3x Anti-Amplification + RFC 8446 0-RTT Replay Safety + Sans-I/O Cancel-Safe Ring-Buffer Automata",
+      "causalWhy": "Multi-kilobyte PQC server flights over unvalidated UDP source IPs turn responders into DDoS reflection cannons unless gated by `<= 3x` byte budgets and stateless AEAD `RetryCookie` tokens; meanwhile polling non-cancel-safe `read_exact` futures inside `select!` arms drops partial header bytes on timeout and permanently corrupts stream framing.",
+      "antiDogmaBoundary": "Keep local synchronous CLI subcommands simple without wrapping blocking file reads in async ring-buffer state machines.",
+      "astSmellSignals": [
+        "non_cancel_safe_read_exact_inside_select_macro",
+        "unvalidated_udp_response_exceeding_3x_rx_bytes"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": [
+        "gate.protocol.udp_3x_anti_amplification",
+        "gate.compositional_sec.cancel_safe_boundary",
+        "gate.protocol.ban_mutating_0rtt"
+      ]
+    },
+    "biabductive-section-scrutiny-and-pinned-capabilities": {
+      "pillar": "sans-io-protocol-automata-and-compositional-security",
+      "composedOf": [
+        "0x1A09:biabductive-relational-contract-check",
+        "0x1A04:ifc-taint-noninterference-lattice",
+        "0x1A05:capability-pinned-toctou-immunity",
+        "0x1A07:cross-section-parser-canonical-parity",
+        "0x1A06:uniform-error-oracle-masking"
+      ],
+      "theoreticalBasis": "Calcagno & O'Hearn Bi-Abductive Compositional Verification + Goguen & Meseguer IFC Noninterference + Linux openat2(RESOLVE_BENEATH) Capability Pinning",
+      "causalWhy": "Fifty percent of functionally passing LLM backends remain exploitable at module composition seams: check-then-use path/DNS validation loses to symlink/rebinding TOCTOU, gateway-vs-handler parser differentials smuggle unauthorized routes, and non-uniform auth errors leak principal existence. Bi-abductive `SectionScrutiny` checks taint, canonical grammar tags, pinned capabilities, and uniform error timing across call cones in `< 2ms`.",
+      "antiDogmaBoundary": "Once an outer trust-boundary gateway parses input into a sealed capability handle and canonical AST witness, internal pure callees consume that typed witness directly without redundant re-sanitization.",
+      "astSmellSignals": [
+        "canonicalize_path_check_followed_by_raw_path_open",
+        "tainted_external_text_reaching_exec_or_sql_sink_across_call"
+      ],
+      "jitTriggerId": "JIT:COMPOSITIONAL-SEC",
+      "compiledGateIds": [
+        "gate.compositional_sec.relational_contract",
+        "gate.compositional_sec.capability_pinned_no_toctou",
+        "gate.compositional_sec.parser_canonical_parity"
+      ]
+    }
+  }
+}

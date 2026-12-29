@@ -209,6 +209,48 @@
       "purpose": "Review a finished diff or PR for spec fit, risk, tests, and docs without drive-by rewrites."
     },
     {
+      "id": "skill-challenge-and-frame",
+      "source": "templates/core/.agents/skills/challenge-and-frame/SKILL.md",
+      "target": ".agents/skills/challenge-and-frame/SKILL.md",
+      "required": true,
+      "purpose": "Pre-code XY-premise falsification, Bezos Type-1/Type-2 door classification, and mandatory 4-cell Anti-Vibe-Coding PII/Residency/Tenant-RLS/Store matrix."
+    },
+    {
+      "id": "skill-spike-uncertainty",
+      "source": "templates/core/.agents/skills/spike-uncertainty/SKILL.md",
+      "target": ".agents/skills/spike-uncertainty/SKILL.md",
+      "required": true,
+      "purpose": "EVPI risk-first execution ordering requiring a <50-line falsifiable probe on highest-variance technical unknowns before scaffolding boilerplate."
+    },
+    {
+      "id": "skill-doom-loop-breaker",
+      "source": "templates/core/.agents/skills/doom-loop-breaker/SKILL.md",
+      "target": ".agents/skills/doom-loop-breaker/SKILL.md",
+      "required": true,
+      "purpose": "3-strike Kalman hypothesis bisection reset and ddmin delta-debugging fault minimization halting ungrounded retry loops."
+    },
+    {
+      "id": "skill-rollout-and-blast-radius",
+      "source": "templates/core/.agents/skills/rollout-and-blast-radius/SKILL.md",
+      "target": ".agents/skills/rollout-and-blast-radius/SKILL.md",
+      "required": true,
+      "purpose": "Runtime kill-switch seams, zero-data-loss N/N-1 single-commit rollback contracts, and assurance-ledger debt retirement triggers."
+    },
+    {
+      "id": "skill-refactor-and-seam",
+      "source": "templates/core/.agents/skills/refactor-and-seam/SKILL.md",
+      "target": ".agents/skills/refactor-and-seam/SKILL.md",
+      "required": true,
+      "purpose": "Hotspot-driven Feathers seam extraction and Milner observational bisimulation f_old(x)==f_new(x) differential parity verification under RefactorPure."
+    },
+    {
+      "id": "skill-stacked-change-and-monorepo",
+      "source": "templates/core/.agents/skills/stacked-change-and-monorepo/SKILL.md",
+      "target": ".agents/skills/stacked-change-and-monorepo/SKILL.md",
+      "required": true,
+      "purpose": "4-slice <=250 LOC Call-DAG cut-vertex PR stacking ([1/4 seam]..[4/4 gc]) and monorepo workspace Single-Version Policy hygiene."
+    },
+    {
       "id": "skill-agent-orchestration-frontier",
       "source": "templates/core/.agents/skills/agent-orchestration/references/frontier-patterns.md",
       "target": ".agents/skills/agent-orchestration/references/frontier-patterns.md",
@@ -515,6 +557,17 @@
         "blood-lint.json",
         "*.blood"
       ]
+    },
+    {
+      "id": "react-native-modern",
+      "name": "React Native Modern (JSI, Fabric, TurboModules & Hermes V1)",
+      "manifest": "templates/stacks/react-native-modern/pack.json",
+      "detectFiles": [
+        "metro.config.js",
+        "metro.config.cjs",
+        "react-native.config.js",
+        "app.config.ts"
+      ]
     }
   ],
   "packsDirectory": "templates/stacks",
@@ -703,6 +756,41 @@
       "id": "virtualization-and-sandboxing",
       "name": "Hypervisors, VirtIO, MicroVMs & OS Sandboxing",
       "manifest": "templates/domains/virtualization-and-sandboxing/pack.json"
+    },
+    {
+      "id": "distributed-consensus-and-state",
+      "name": "Distributed Consensus, CALM & Causal State",
+      "manifest": "templates/domains/distributed-consensus-and-state/pack.json"
+    },
+    {
+      "id": "security-threat-modeling",
+      "name": "STRIDE Threat Modeling & Multi-Tenant Isolation",
+      "manifest": "templates/domains/security-threat-modeling/pack.json"
+    },
+    {
+      "id": "algorithms-and-capacity-modeling",
+      "name": "Algorithms, Queue Physics & Capacity Modeling",
+      "manifest": "templates/domains/algorithms-and-capacity-modeling/pack.json"
+    },
+    {
+      "id": "engineering-governance-and-risk",
+      "name": "Hotspot Economics, ADR Falsification & Governance",
+      "manifest": "templates/domains/engineering-governance-and-risk/pack.json"
+    },
+    {
+      "id": "saas-integrations-and-nhi",
+      "name": "Single-Writer SaaS Sync & Non-Human Identity Governance",
+      "manifest": "templates/domains/saas-integrations-and-nhi/pack.json"
+    },
+    {
+      "id": "product-metrics-and-ai-evals",
+      "name": "Semantic KPI Layer, Cohort Conservation & AI Eval Funnels",
+      "manifest": "templates/domains/product-metrics-and-ai-evals/pack.json"
+    },
+    {
+      "id": "browser-extensions-and-sandboxes",
+      "name": "Manifest V3 WebExtensions & Cross-World Sandbox Security",
+      "manifest": "templates/domains/browser-extensions-and-sandboxes/pack.json"
     }
   ],
   "domainsDirectory": "templates/domains",

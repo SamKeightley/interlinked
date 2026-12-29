@@ -1,0 +1,18 @@
+[package]
+name = "drongo-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+interlinked-core.workspace = true
+interlinked-crypto.workspace = true
+interlinked-policy.workspace = true
+interlinked-sandbox.workspace = true
+drongo-cas.workspace = true
+drongo-graph.workspace = true
+drongo-fs.workspace = true
+
+[lints]
+workspace = true

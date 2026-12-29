@@ -4,18 +4,25 @@
 //! - Secret environment variable scrubbing
 //! - Dedicated pipe-draining reader threads (preventing pipe buffer deadlocks)
 //! - Hard wall-clock timeout enforcement with clean process termination
-//! - OS-native containment (Windows Job Objects, macOS Seatbelt, Linux `NO_NEW_PRIVS` + Landlock)
+//! - OS-native containment (Windows Job Objects, macOS Seatbelt, Linux `NO_NEW_PRIVS` + Landlock + cBPF `seccomp`)
 //! - Zero-dependency process liveness probing (`is_pid_alive`)
+
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod env_scrub;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(any(target_os = "macos", test))]
 mod macos;
+pub mod mem_lock;
+pub mod net_isolation;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
+
+pub use macos::generate_seatbelt_profile_with_network;
+pub use mem_lock::LockedSecretBuffer;
+pub use net_isolation::NetworkMode;
 
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -145,7 +152,22 @@ pub fn is_pid_alive(pid: u32) -> bool {
 
 /// Executes a command according to `req`, applying secret environment scrubbing,
 /// OS-native sandbox containment, concurrent pipe draining, and hard timeout enforcement.
+///
+/// Maps [`SandboxMode::StrictNoNet`] to [`NetworkMode::None`] and all other sandbox modes
+/// to [`NetworkMode::Full`] for 100% backward compatibility with existing callers.
 pub fn run_sandboxed(req: &ExecRequest) -> Result<ExecResult, CoreError> {
+    let net_mode = match req.sandbox {
+        SandboxMode::StrictNoNet => NetworkMode::None,
+        SandboxMode::Off | SandboxMode::JobOnly | SandboxMode::WorkspaceRw => NetworkMode::Full,
+    };
+    run_sandboxed_with_network(req, net_mode)
+}
+
+/// Executes a command according to `req` with an explicit [`NetworkMode`] isolation policy.
+pub fn run_sandboxed_with_network(
+    req: &ExecRequest,
+    net_mode: NetworkMode,
+) -> Result<ExecResult, CoreError> {
     if req.program.is_empty() {
         return Err(CoreError::Io(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -153,7 +175,7 @@ pub fn run_sandboxed(req: &ExecRequest) -> Result<ExecResult, CoreError> {
         )));
     }
 
-    let (mut cmd, enforcement) = build_platform_command(req)?;
+    let (mut cmd, enforcement) = build_platform_command(req, net_mode)?;
     cmd.current_dir(&req.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -168,28 +190,13 @@ pub fn run_sandboxed(req: &ExecRequest) -> Result<ExecResult, CoreError> {
     }
 
     #[cfg(windows)]
-    let job_guard = if req.sandbox != SandboxMode::Off || req.timeout_secs > 0 {
-        Some(windows::JobHandle::create_kill_on_close()?)
-    } else {
-        None
-    };
+    let job_guard = create_windows_job_if_needed(req)?;
 
     let started = Instant::now();
     let mut child = cmd.spawn()?;
 
     #[cfg(windows)]
-    if let Some(ref job) = job_guard {
-        use std::os::windows::io::AsRawHandle;
-        if let Err(err) = job.assign_process(child.as_raw_handle()) {
-            // If the child already exited before assignment, treat as benign.
-            let already_exited = matches!(child.try_wait(), Ok(Some(_)));
-            if !already_exited {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(CoreError::Io(err));
-            }
-        }
-    }
+    assign_windows_job(job_guard.as_ref(), &mut child)?;
 
     let stdout_handle = spawn_pipe_reader(child.stdout.take());
     let stderr_handle = spawn_pipe_reader(child.stderr.take());
@@ -243,22 +250,50 @@ pub fn run_sandboxed(req: &ExecRequest) -> Result<ExecResult, CoreError> {
     })
 }
 
-fn build_platform_command(req: &ExecRequest) -> Result<(Command, String), CoreError> {
+#[cfg(windows)]
+fn create_windows_job_if_needed(
+    req: &ExecRequest,
+) -> Result<Option<windows::JobHandle>, CoreError> {
+    if req.sandbox != SandboxMode::Off || req.timeout_secs > 0 {
+        windows::JobHandle::create_kill_on_close()
+            .map(Some)
+            .map_err(CoreError::Io)
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(windows)]
+fn assign_windows_job(
+    job_guard: Option<&windows::JobHandle>,
+    child: &mut Child,
+) -> Result<(), CoreError> {
+    use std::os::windows::io::AsRawHandle;
+
+    let Some(job) = job_guard else {
+        return Ok(());
+    };
+    if let Err(err) = job.assign_process(child.as_raw_handle()) {
+        // If the child already exited before assignment, treat as benign.
+        let already_exited = matches!(child.try_wait(), Ok(Some(_)));
+        if !already_exited {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CoreError::Io(err));
+        }
+    }
+    Ok(())
+}
+
+fn build_platform_command(
+    req: &ExecRequest,
+    net_mode: NetworkMode,
+) -> Result<(Command, String), CoreError> {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new(&req.program);
-        cmd.args(&req.args);
-        let enforcement = match req.sandbox {
-            SandboxMode::Off => "none",
-            SandboxMode::JobOnly | SandboxMode::WorkspaceRw | SandboxMode::StrictNoNet => {
-                if req.scrub_secrets {
-                    "windows-job-object+env-scrub"
-                } else {
-                    "windows-job-object"
-                }
-            }
-        };
-        Ok((cmd, enforcement.to_string()))
+        let _ = net_mode;
+        windows::build_command(&req.program, &req.args, req.sandbox, req.scrub_secrets)
+            .map_err(CoreError::Io)
     }
 
     #[cfg(target_os = "macos")]
@@ -268,6 +303,7 @@ fn build_platform_command(req: &ExecRequest) -> Result<(Command, String), CoreEr
             &req.args,
             &req.cwd,
             req.sandbox,
+            net_mode,
             req.scrub_secrets,
         ))
     }
@@ -277,12 +313,13 @@ fn build_platform_command(req: &ExecRequest) -> Result<(Command, String), CoreEr
         let mut cmd = Command::new(&req.program);
         cmd.args(&req.args);
         let enforcement =
-            linux::configure_command(&mut cmd, &req.cwd, req.sandbox, req.scrub_secrets)?;
+            linux::configure_command(&mut cmd, &req.cwd, req.sandbox, net_mode, req.scrub_secrets)?;
         Ok((cmd, enforcement))
     }
 
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
+        let _ = net_mode;
         let mut cmd = Command::new(&req.program);
         cmd.args(&req.args);
         let enforcement = match req.sandbox {
@@ -713,5 +750,28 @@ mod tests {
             wall < Duration::from_secs(6),
             "grandchild holding inherited pipes hung timeout cleanup: {wall:?}"
         );
+    }
+
+    #[test]
+    fn run_sandboxed_with_network_executes_across_all_network_modes() {
+        let cwd = std::env::current_dir().unwrap();
+        for mode in [
+            NetworkMode::None,
+            NetworkMode::LoopbackOnly,
+            NetworkMode::Full,
+        ] {
+            let (program, args) = shell_command("echo net-mode-ok");
+            let req = ExecRequest {
+                program,
+                args,
+                cwd: cwd.clone(),
+                sandbox: SandboxMode::WorkspaceRw,
+                timeout_secs: 10,
+                scrub_secrets: true,
+            };
+            let res = run_sandboxed_with_network(&req, mode).unwrap();
+            assert_eq!(res.exit_code, 0, "failed under {mode}: {:?}", res.stderr);
+            assert!(res.stdout.contains("net-mode-ok"));
+        }
     }
 }

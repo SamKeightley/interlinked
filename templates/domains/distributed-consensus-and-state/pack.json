@@ -1,0 +1,35 @@
+{
+  "id": "distributed-consensus-and-state",
+  "name": "Distributed Consensus, CALM & Causal State",
+  "description": "CALM theorem coordination avoidance, I-confluent CRDTs, monotonic fencing tokens, Hybrid Logical Clocks, and idempotent sagas.",
+  "primitives": [
+    "monotonicity-calm",
+    "fencing-tokens",
+    "hlc-causal-ordering",
+    "idempotency-convergence",
+    "i-confluence-coordination-avoidance"
+  ],
+  "jitMicroCard": "[JIT:DIST-STATE] Use CRDTs for monotonic CALM joins; fence leases with monotonic tokens; order events by HLCs, never wall clocks.",
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "dist-no-wallclock-ordering",
+        "glob": "{src,crates}/**/*{consensus,crdt,hlc,lease,raft}*.rs",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/*_test.rs"
+        ],
+        "pattern": "\\bSystemTime::now\\s*\\("
+      }
+    ]
+  },
+  "files": [
+    {
+      "source": "templates/domains/distributed-consensus-and-state/skills/consensus-and-consistency/SKILL.md",
+      "target": ".agents/skills/consensus-and-consistency/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Skill: [`consensus-and-consistency`](./skills/consensus-and-consistency/SKILL.md) — CALM, HLCs, fencing."
+  ]
+}

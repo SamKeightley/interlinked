@@ -33,6 +33,12 @@
 | [`audit-context`](./skills/audit-context/SKILL.md) | Drift, link, command, and token-budget audit of agent instructions. |
 | [`session-handoff`](./skills/session-handoff/SKILL.md) | Compact gitignored `.agents/handoff.md` before context rot or tool switches. |
 | [`record-decision`](./skills/record-decision/SKILL.md) | Concise ADRs in `docs/decisions/`, or tombstones for rolled-back experiments. |
+| [`challenge-and-frame`](./skills/challenge-and-frame/SKILL.md) | Trigger on ambiguous, architectural (Tier-3), or greenfield prompts BEFORE editing code. |
+| [`spike-uncertainty`](./skills/spike-uncertainty/SKILL.md) | Trigger on multi-step tasks with unproven external APIs, perf bounds, or tricky invariants. |
+| [`doom-loop-breaker`](./skills/doom-loop-breaker/SKILL.md) | Auto-triggered by PostToolUse after >=3 consecutive failures on the same gate/test, or manual. |
+| [`rollout-and-blast-radius`](./skills/rollout-and-blast-radius/SKILL.md) | Trigger before modifying stateful paths, external integrations, auth, or hot-path code. |
+| [`refactor-and-seam`](./skills/refactor-and-seam/SKILL.md) | Trigger before refactoring legacy/complex code: enforce hotspots, seams, differential parity, pure diffs. |
+| [`stacked-change-and-monorepo`](./skills/stacked-change-and-monorepo/SKILL.md) | Trigger when changes exceed ~250 LOC, span >=3 modules, or modify shared monorepo packages/dependencies. |
 | [`maintain-catalog`](./skills/maintain-catalog/SKILL.md) | Mode B only: edit this boilerplate catalog, packs, skills, and manifest. |
 
 ## Installed Stack & Domain Packs

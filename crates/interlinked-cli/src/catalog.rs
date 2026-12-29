@@ -49,6 +49,7 @@ pub(crate) struct ApplyOptions {
     pub(crate) shims: Option<Vec<String>>,
     pub(crate) force: bool,
     pub(crate) stealth: bool,
+    pub(crate) posture: Option<String>,
     pub(crate) emit_agents: Option<bool>,
     pub(crate) emit_commands: Option<bool>,
 }
@@ -106,6 +107,7 @@ pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonVal
             compile_gates: false,
             force: opts.force,
             stealth: opts.stealth,
+            posture: opts.posture.clone(),
             emit_agents: opts.emit_agents,
             emit_commands: opts.emit_commands,
         },

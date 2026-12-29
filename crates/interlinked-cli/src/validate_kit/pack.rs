@@ -20,6 +20,8 @@ const ALLOWED_PACK_KEYS: &[&str] = &[
     "globs",
     "recommendedCommands",
     "fitnessDefaults",
+    "primitives",
+    "jitMicroCard",
     "files",
     "indexEntries",
 ];
@@ -148,8 +150,31 @@ fn validate_pack_header(
     {
         errors.push("'description' must be a non-empty string".to_string());
     }
+    validate_pack_v22_fields(obj, errors);
 
     pack_id
+}
+
+fn validate_pack_v22_fields(obj: &BTreeMap<String, JsonValue>, errors: &mut Vec<String>) {
+    if let Some(prims_val) = obj.get("primitives") {
+        match prims_val.as_array() {
+            Some(items) => {
+                if items
+                    .iter()
+                    .any(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
+                {
+                    errors.push("'primitives' items must be non-empty strings".to_string());
+                }
+            }
+            None => errors.push("'primitives' must be an array of strings".to_string()),
+        }
+    }
+    if let Some(jit_val) = obj.get("jitMicroCard") {
+        match jit_val.as_str() {
+            Some(s) if !s.trim().is_empty() && s.len() <= 320 => {}
+            _ => errors.push("'jitMicroCard' must be a non-empty string (<= 320 chars)".into()),
+        }
+    }
 }
 
 pub(crate) fn validate_fitness_defaults(fd_val: &JsonValue, errors: &mut Vec<String>) {

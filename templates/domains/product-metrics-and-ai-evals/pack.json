@@ -1,0 +1,22 @@
+{
+  "id": "product-metrics-and-ai-evals",
+  "name": "Semantic KPI Layer, Cohort Conservation & AI Eval Funnels",
+  "description": "Single-source semantic KPI definitions, stock-flow cohort conservation, Goodhart guardrail pairs, and 4-layer AI/RAG evaluation funnels.",
+  "primitives": [
+    "semantic-kpi-single-source",
+    "goodhart-paired-guardrails",
+    "cohort-conservation-accounting",
+    "srm-chisquare-pregate",
+    "sequential-msprt-peeking-guard"
+  ],
+  "jitMicroCard": "[JIT:METRICS-EVALS] Define KPIs once in a semantic layer, never inline UI SQL; pair every AI or product target with a guardrail KPI.",
+  "files": [
+    {
+      "source": "templates/domains/product-metrics-and-ai-evals/skills/semantic-kpi-and-eval-funnel/SKILL.md",
+      "target": ".agents/skills/semantic-kpi-and-eval-funnel/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Skill: [`semantic-kpi-and-eval-funnel`](./skills/semantic-kpi-and-eval-funnel/SKILL.md) — KPIs & AI evals."
+  ]
+}

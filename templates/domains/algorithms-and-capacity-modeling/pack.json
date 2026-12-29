@@ -1,0 +1,35 @@
+{
+  "id": "algorithms-and-capacity-modeling",
+  "name": "Algorithms, Queue Physics & Capacity Modeling",
+  "description": "Worst-case asymptotic bounds, Little's Law concurrency sizing, Kingman utilization knees, RUM storage trade-offs, and backpressure.",
+  "primitives": [
+    "amortized-complexity-ceiling",
+    "kingman-utilization-knee",
+    "backpressure-load-shed",
+    "littles-law-concurrency-bound",
+    "rum-access-overhead-triangle"
+  ],
+  "jitMicroCard": "[JIT:ALGO-CAPACITY] Prove worst-case bounds on untrusted N; bound queues by Little's Law and keep Kingman utilization below 0.80.",
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "capacity-ban-unbounded-mpsc",
+        "glob": "{src,crates}/**/*.rs",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/*_test.rs"
+        ],
+        "pattern": "\\bunbounded_channel\\s*\\("
+      }
+    ]
+  },
+  "files": [
+    {
+      "source": "templates/domains/algorithms-and-capacity-modeling/skills/complexity-and-queue-sizing/SKILL.md",
+      "target": ".agents/skills/complexity-and-queue-sizing/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Skill: [`complexity-and-queue-sizing`](./skills/complexity-and-queue-sizing/SKILL.md) — Asymptotics & USL."
+  ]
+}

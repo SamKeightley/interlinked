@@ -7,6 +7,7 @@
 //! 32-worker concurrent connection pool with hard request deadlines (`[F-02]`).
 
 mod auth;
+mod oauth;
 mod wire;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -21,6 +22,7 @@ use interlinked_core::CoreError;
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::registry::Registry;
 
+use crate::bridge::BridgeOAuthPin;
 use crate::server::{
     DEFAULT_MCP_PROTOCOL_VERSION, handle_rpc_request, negotiate_protocol_version, rpc_error_value,
 };
@@ -29,6 +31,7 @@ use auth::{
     is_origin_allowed, is_unauth_loopback_host_allowed, mint_session_id, resolve_cors_origin,
     verify_bearer_header,
 };
+use oauth::handle_authorize_route;
 use wire::{
     IO_TIMEOUT, ParsedRequest, ReadRequestError, get_header, json_message_body, read_http_request,
     write_http_response,
@@ -124,6 +127,7 @@ struct ConnectionCtx<'a> {
     repo_root: &'a Path,
     registry: &'a Registry,
     sessions: &'a Arc<Mutex<VecDeque<String>>>,
+    oauth_pin: &'a Mutex<BridgeOAuthPin>,
 }
 
 /// Binds `cfg.bind_addr` and starts the concurrent MCP Streamable HTTP server loop.
@@ -146,6 +150,19 @@ pub fn serve_http(
 pub fn serve_http_listener(
     listener: TcpListener,
     cfg: &HttpMcpConfig,
+    repo_root: &Path,
+    registry: &Registry,
+) -> Result<(), CoreError> {
+    let oauth_pin = Arc::new(Mutex::new(BridgeOAuthPin::new()));
+    serve_http_listener_with_oauth_pin(listener, cfg, oauth_pin, repo_root, registry)
+}
+
+/// Runs the bounded-concurrency MCP Streamable HTTP server loop with shared [`BridgeOAuthPin`]
+/// state backing `GET /authorize?redirect_uri=...&pin=...` (`[IDB-01]`).
+pub fn serve_http_listener_with_oauth_pin(
+    listener: TcpListener,
+    cfg: &HttpMcpConfig,
+    oauth_pin: Arc<Mutex<BridgeOAuthPin>>,
     repo_root: &Path,
     registry: &Registry,
 ) -> Result<(), CoreError> {
@@ -181,6 +198,7 @@ pub fn serve_http_listener(
         repo_root,
         registry,
         sessions: &sessions,
+        oauth_pin: &oauth_pin,
     };
 
     thread::scope(|scope| {
@@ -273,11 +291,6 @@ fn handle_connection(stream: &mut TcpStream, ctx: &ConnectionCtx<'_>) {
         return;
     }
 
-    if req.path != ctx.endpoint {
-        write_json_error(stream, 404, "Not Found", "not found");
-        return;
-    }
-
     let origin = get_header(&req.headers, "origin");
     if let Some(orig) = origin
         && !is_origin_allowed(orig, ctx.allowed_origins)
@@ -285,8 +298,18 @@ fn handle_connection(stream: &mut TcpStream, ctx: &ConnectionCtx<'_>) {
         write_json_error(stream, 403, "Forbidden", "forbidden origin");
         return;
     }
-
     let cors_origin = resolve_cors_origin(origin, ctx.allowed_origins);
+
+    if req.path == "/authorize" {
+        handle_authorize_route(stream, &req, cors_origin, ctx.expected_token, ctx.oauth_pin);
+        return;
+    }
+
+    if req.path != ctx.endpoint {
+        write_json_error(stream, 404, "Not Found", "not found");
+        return;
+    }
+
     if req.method == "OPTIONS" {
         write_cors_preflight(stream, cors_origin);
         return;
@@ -1060,6 +1083,105 @@ mod tests {
         });
         assert!(fast_start.elapsed() < Duration::from_secs(3));
         drop(slow);
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn idb01_authorize_route_enforces_pin_on_first_success_over_http() {
+        let dir = TempDir::new("idb01-oauth");
+        let repo_path = dir.path().to_path_buf();
+        let reg = test_registry();
+        let oauth_state = Arc::new(Mutex::new(BridgeOAuthPin::with_seed([0x77u8; 32])));
+        let oauth_for_srv = Arc::clone(&oauth_state);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cfg = HttpMcpConfig {
+            bind_addr: addr.to_string(),
+            endpoint: "/mcp".to_string(),
+            auth_token: Some("pin-849201".to_string()),
+            allow_unauthenticated_loopback: false,
+            allowed_origins: Vec::new(),
+            max_requests: Some(5),
+        };
+
+        let srv = thread::spawn(move || {
+            serve_http_listener_with_oauth_pin(listener, &cfg, oauth_for_srv, &repo_path, &reg)
+                .unwrap();
+        });
+
+        let gemini_a =
+            "https%3A%2F%2Foauth-redirect.googleusercontent.com%2Fr%2Fuser_bound_custom-mcp-alpha1";
+        let gemini_a_raw =
+            "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-alpha1";
+        let gemini_b =
+            "https%3A%2F%2Foauth-redirect.googleusercontent.com%2Fr%2Fuser_bound_custom-mcp-bravo2";
+
+        // 1. Wrong PIN on valid URI -> 401 and does NOT prematurely pin redirect_uri
+        let bad_pin = send_raw_http(
+            addr,
+            "GET",
+            &format!("/authorize?redirect_uri={gemini_a}&pin=wrong"),
+            &[],
+            "",
+        );
+        assert_eq!(bad_pin.status, 401);
+        assert!(!oauth_state.lock().unwrap().is_pinned());
+
+        // 2. Valid PIN on untrusted external redirect_uri -> 403 and does NOT pin
+        let untrusted = send_raw_http(
+            addr,
+            "GET",
+            "/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fcb&pin=pin-849201",
+            &[],
+            "",
+        );
+        assert_eq!(untrusted.status, 403);
+        assert!(!oauth_state.lock().unwrap().is_pinned());
+
+        // 3. First verified PIN pins exact Gemini redirect_uri and mints 302 Location code
+        let first_ok = send_raw_http(
+            addr,
+            "GET",
+            &format!("/authorize?redirect_uri={gemini_a}&pin=pin-849201&state=s1"),
+            &[],
+            "",
+        );
+        assert_eq!(first_ok.status, 302);
+        let loc1 = first_ok.header("location").unwrap();
+        assert!(loc1.starts_with(&format!("{gemini_a_raw}?code=il_auth_")));
+        assert!(loc1.ends_with("&state=s1"));
+        assert_eq!(
+            oauth_state.lock().unwrap().pinned_redirect_uri(),
+            Some(gemini_a_raw)
+        );
+
+        // 4. Repeat request on exact pinned redirect_uri + valid PIN mints a fresh single-use code
+        let second_ok = send_raw_http(
+            addr,
+            "GET",
+            &format!("/authorize?redirect_uri={gemini_a}&pin=pin-849201"),
+            &[],
+            "",
+        );
+        assert_eq!(second_ok.status, 302);
+        assert_ne!(
+            first_ok.header("location"),
+            second_ok.header("location"),
+            "authorization codes must not repeat"
+        );
+
+        // 5. Diverging redirect_uri (even another valid Gemini connector slug) is rejected (403)
+        let diverged = send_raw_http(
+            addr,
+            "GET",
+            &format!("/authorize?redirect_uri={gemini_b}&pin=pin-849201"),
+            &[],
+            "",
+        );
+        assert_eq!(diverged.status, 403);
+        assert!(diverged.body.contains("diverges from pinned redirect_uri"));
+
         srv.join().unwrap();
     }
 }

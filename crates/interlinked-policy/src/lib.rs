@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod command_guard;
 mod control_plane;
 mod homograph;
 mod shell;
@@ -151,6 +152,11 @@ pub fn evaluate_command(cfg: &RepoConfig, cmd: &str) -> PolicyEval {
         };
     }
 
+    let guard_err = command_guard::evaluate_guard_with_wrappers(cmd, &wrapped_cmds);
+    if let Some(denied) = command_guard::hard_deny_eval(cfg.level, &families, &guard_err) {
+        return denied;
+    }
+
     if families.is_empty() {
         return PolicyEval {
             decision: Decision::Ask,
@@ -199,6 +205,10 @@ pub fn evaluate_command(cfg: &RepoConfig, cmd: &str) -> PolicyEval {
             homograph_warning: None,
             control_plane_hit: Some(hit.clone()),
         };
+    }
+
+    if let Some(ref v) = guard_err {
+        return command_guard::violation_eval(v, cfg.level, families);
     }
 
     // 6. At L1 (readonly-verify), disallow file-output redirection (`>` / `>>`) except null devices & fd duplications

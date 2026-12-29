@@ -3,11 +3,14 @@
 //! Uses zero `unsafe` code by invoking `/usr/bin/sandbox-exec -p <profile> -- <program>`.
 
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
 use std::process::Command;
 
-#[cfg(target_os = "macos")]
 use interlinked_core::config::SandboxMode;
 
+use crate::net_isolation::NetworkMode;
+
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const SANDBOX_EXEC_PATH: &str = "/usr/bin/sandbox-exec";
 
 #[cfg(target_os = "macos")]
@@ -75,16 +78,43 @@ fn join_sbpl_path(base: &str, child: &str) -> String {
     }
 }
 
-/// Generates a macOS Seatbelt SBPL profile allowing default reads and confining
-/// writes strictly to `cwd` and `/tmp`, while denying writes to `.git/hooks`,
-/// `~/.ssh`, `~/.aws`, and common shell RC files.
+/// Synthesizes a macOS Seatbelt (`sandbox-exec`) SBPL profile combining `sandbox`
+/// filesystem write confinement with `net_mode` network egress isolation.
 ///
-/// When `strict_no_net` is `true`, all outbound and inbound network access is denied.
-pub(crate) fn build_seatbelt_profile(
+/// - [`NetworkMode::None`]: emits `(deny network*)`.
+/// - [`NetworkMode::LoopbackOnly`]: denies general outbound/inbound traffic while
+///   emitting `(allow network-outbound (remote ip "localhost:*"))` and
+///   `(allow network-inbound (local ip "localhost:*"))`.
+/// - [`NetworkMode::Full`]: imposes no network restrictions beyond `sandbox`.
+#[must_use]
+pub fn generate_seatbelt_profile_with_network(
+    cwd: &Path,
+    sandbox: SandboxMode,
+    net_mode: NetworkMode,
+) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    build_seatbelt_profile_for_modes(cwd, home.as_deref(), sandbox, net_mode)
+}
+
+fn build_seatbelt_profile_for_modes(
     cwd: &Path,
     home: Option<&Path>,
-    strict_no_net: bool,
+    sandbox: SandboxMode,
+    net_mode: NetworkMode,
 ) -> String {
+    let mut profile = String::new();
+    profile.push_str("(version 1)\n");
+    profile.push_str("(allow default)\n");
+
+    if matches!(sandbox, SandboxMode::WorkspaceRw | SandboxMode::StrictNoNet) {
+        append_workspace_fs_rules(&mut profile, cwd, home);
+    }
+
+    append_network_rules(&mut profile, net_mode);
+    profile
+}
+
+fn append_workspace_fs_rules(profile: &mut String, cwd: &Path, home: Option<&Path>) {
     let resolved_cwd = resolve_against_current_dir(cwd);
     let cwd_str = escape_sbpl(&normalize_sbpl_path(&resolved_cwd));
     let canonical_cwd = std::fs::canonicalize(&resolved_cwd)
@@ -92,9 +122,6 @@ pub(crate) fn build_seatbelt_profile(
         .map(|p| escape_sbpl(&normalize_sbpl_path(&p)))
         .filter(|canon| canon != &cwd_str);
 
-    let mut profile = String::new();
-    profile.push_str("(version 1)\n");
-    profile.push_str("(allow default)\n");
     profile.push_str("(deny file-write*)\n");
     profile.push_str("(allow file-write*\n");
     profile.push_str(&format!("    (subpath \"{cwd_str}\")\n"));
@@ -118,33 +145,64 @@ pub(crate) fn build_seatbelt_profile(
     profile.push_str("    (regex #\"/[.]git/hooks(/|$)\")");
 
     if let Some(home_dir) = home {
-        let resolved_home = resolve_against_current_dir(home_dir);
-        let home_str = escape_sbpl(&normalize_sbpl_path(&resolved_home));
-        let ssh_dir = join_sbpl_path(&home_str, ".ssh");
-        let aws_dir = join_sbpl_path(&home_str, ".aws");
-        profile.push_str(&format!("\n    (subpath \"{ssh_dir}\")"));
-        profile.push_str(&format!("\n    (subpath \"{aws_dir}\")"));
-        for rc in [
-            ".bashrc",
-            ".bash_profile",
-            ".zshrc",
-            ".zprofile",
-            ".zshenv",
-            ".profile",
-        ] {
-            let rc_path = join_sbpl_path(&home_str, rc);
-            profile.push_str(&format!("\n    (literal \"{rc_path}\")"));
-        }
+        append_home_deny_rules(profile, home_dir);
     }
     profile.push_str(")\n");
-
-    if strict_no_net {
-        profile.push_str("(deny network*)\n");
-    }
-
-    profile
 }
 
+fn append_home_deny_rules(profile: &mut String, home_dir: &Path) {
+    let resolved_home = resolve_against_current_dir(home_dir);
+    let home_str = escape_sbpl(&normalize_sbpl_path(&resolved_home));
+    let ssh_dir = join_sbpl_path(&home_str, ".ssh");
+    let aws_dir = join_sbpl_path(&home_str, ".aws");
+    profile.push_str(&format!("\n    (subpath \"{ssh_dir}\")"));
+    profile.push_str(&format!("\n    (subpath \"{aws_dir}\")"));
+    for rc in [
+        ".bashrc",
+        ".bash_profile",
+        ".zshrc",
+        ".zprofile",
+        ".zshenv",
+        ".profile",
+    ] {
+        let rc_path = join_sbpl_path(&home_str, rc);
+        profile.push_str(&format!("\n    (literal \"{rc_path}\")"));
+    }
+}
+
+fn append_network_rules(profile: &mut String, net_mode: NetworkMode) {
+    match net_mode {
+        NetworkMode::None => {
+            profile.push_str("(deny network*)\n");
+        }
+        NetworkMode::LoopbackOnly => {
+            profile.push_str("(deny network-outbound)\n");
+            profile.push_str("(deny network-inbound)\n");
+            profile.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n");
+            profile.push_str("(allow network-inbound (local ip \"localhost:*\"))\n");
+        }
+        NetworkMode::Full => {}
+    }
+}
+
+/// Generates a macOS Seatbelt SBPL profile allowing default reads and confining
+/// writes strictly to `cwd` and `/tmp`, while denying writes to `.git/hooks`,
+/// `~/.ssh`, `~/.aws`, and common shell RC files.
+#[cfg(test)]
+pub(crate) fn build_seatbelt_profile(
+    cwd: &Path,
+    home: Option<&Path>,
+    strict_no_net: bool,
+) -> String {
+    let net_mode = if strict_no_net {
+        NetworkMode::None
+    } else {
+        NetworkMode::Full
+    };
+    build_seatbelt_profile_for_modes(cwd, home, SandboxMode::WorkspaceRw, net_mode)
+}
+
+#[cfg(any(target_os = "macos", test))]
 fn build_sandbox_exec_command(profile: &str, program: &str, args: &[String]) -> Command {
     let mut cmd = Command::new(SANDBOX_EXEC_PATH);
     cmd.arg("-p").arg(profile).arg("--").arg(program).args(args);
@@ -158,6 +216,7 @@ pub(crate) fn build_command(
     args: &[String],
     cwd: &Path,
     mode: SandboxMode,
+    net_mode: NetworkMode,
     scrub_secrets: bool,
 ) -> (Command, String) {
     match mode {
@@ -168,13 +227,16 @@ pub(crate) fn build_command(
                 let enforcement = if scrub_secrets { "env-scrub" } else { "none" };
                 return (cmd, enforcement.to_string());
             }
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            let strict_no_net = mode == SandboxMode::StrictNoNet;
-            let profile = build_seatbelt_profile(cwd, home.as_deref(), strict_no_net);
+            let profile = generate_seatbelt_profile_with_network(cwd, mode, net_mode);
             let cmd = build_sandbox_exec_command(&profile, program, args);
             (cmd, "macos-seatbelt".to_string())
         }
         SandboxMode::JobOnly => {
+            if !matches!(net_mode, NetworkMode::Full) && seatbelt_available() {
+                let profile = generate_seatbelt_profile_with_network(cwd, mode, net_mode);
+                let cmd = build_sandbox_exec_command(&profile, program, args);
+                return (cmd, "macos-seatbelt".to_string());
+            }
             let mut cmd = Command::new(program);
             cmd.args(args);
             let enforcement = if scrub_secrets { "env-scrub" } else { "none" };
@@ -261,5 +323,50 @@ mod tests {
         assert_eq!(argv[2], "--");
         assert_eq!(argv[3], "-malicious-prog");
         assert_eq!(argv[4], "--flag");
+    }
+
+    #[test]
+    fn generate_seatbelt_profile_with_network_emits_loopback_none_and_full_rules() {
+        let cwd = Path::new("/workspace/service");
+
+        let loopback = generate_seatbelt_profile_with_network(
+            cwd,
+            SandboxMode::WorkspaceRw,
+            NetworkMode::LoopbackOnly,
+        );
+        assert!(loopback.contains("(deny file-write*)"));
+        assert!(loopback.contains("(deny network-outbound)"));
+        assert!(loopback.contains("(deny network-inbound)"));
+        assert!(loopback.contains("(allow network-outbound (remote ip \"localhost:*\"))"));
+        assert!(loopback.contains("(allow network-inbound (local ip \"localhost:*\"))"));
+        assert!(!loopback.contains("(deny network*)"));
+
+        let none = generate_seatbelt_profile_with_network(
+            cwd,
+            SandboxMode::WorkspaceRw,
+            NetworkMode::None,
+        );
+        assert!(none.contains("(deny file-write*)"));
+        assert!(none.contains("(deny network*)"));
+        assert!(!none.contains("localhost:*"));
+
+        let full = generate_seatbelt_profile_with_network(
+            cwd,
+            SandboxMode::WorkspaceRw,
+            NetworkMode::Full,
+        );
+        assert!(full.contains("(deny file-write*)"));
+        assert!(!full.contains("(deny network*)"));
+        assert!(!full.contains("(deny network-outbound)"));
+        assert!(!full.contains("localhost:*"));
+
+        let job_loopback = generate_seatbelt_profile_with_network(
+            cwd,
+            SandboxMode::JobOnly,
+            NetworkMode::LoopbackOnly,
+        );
+        assert!(!job_loopback.contains("(deny file-write*)"));
+        assert!(job_loopback.contains("(allow network-outbound (remote ip \"localhost:*\"))"));
+        assert!(job_loopback.contains("(allow network-inbound (local ip \"localhost:*\"))"));
     }
 }

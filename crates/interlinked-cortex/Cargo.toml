@@ -1,0 +1,17 @@
+[package]
+name = "interlinked-cortex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drongo-graph.workspace = true
+drongo-syntax.workspace = true
+interlinked-core.workspace = true
+interlinked-crypto.workspace = true
+interlinked-gates.workspace = true
+interlinked-jit.workspace = true
+
+[lints]
+workspace = true

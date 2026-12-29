@@ -1,7 +1,7 @@
 //! Read-only MCP JSON-RPC 2.0 server supporting stdio (`Content-Length` + NDJSON)
 //! and stateless cloud-agent queries (`2025-06-18` / `2025-03-26` / `2024-11-05`).
 //!
-//! Exposes 14 deterministic tools, curated `interlinked://` resources, and
+//! Exposes 20 deterministic tools, curated `interlinked://` resources, and
 //! 4 high-signal workflow prompts backed by the compiled-in/live `Registry`.
 
 mod diff_oracle;
@@ -281,8 +281,11 @@ mod tests {
                 .and_then(JsonValue::as_array)
                 .unwrap()
                 .len(),
-            14
+            20
         );
+        let (catalog_tokens, max_desc_tokens) = tools::measure_tool_catalog_bpe_tokens();
+        assert!(max_desc_tokens <= 180);
+        assert!(catalog_tokens <= 3_000);
     }
 
     #[test]
@@ -358,8 +361,61 @@ mod tests {
         assert_eq!(sc_clean.get("ok"), Some(&JsonValue::Bool(true)));
 
         let cat = call_structured(dir.path(), &reg, "interlinked_catalog", "{}");
-        assert_eq!(cat.get("stackCount"), Some(&JsonValue::Int(18)));
-        assert_eq!(cat.get("domainCount"), Some(&JsonValue::Int(37)));
+        assert_eq!(cat.get("stackCount"), Some(&JsonValue::Int(19)));
+        assert_eq!(cat.get("domainCount"), Some(&JsonValue::Int(44)));
+
+        let contract = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_query_symbol_contract",
+            r#"{"path":"src/core.rs","symbol":"compute_hash"}"#,
+        );
+        assert_eq!(contract.get("symbolCount"), Some(&JsonValue::Int(1)));
+
+        let shard = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_get_shard",
+            r#"{"path":"src/core.rs","symbol":"compute_hash"}"#,
+        );
+        assert_eq!(
+            shard
+                .get("shard")
+                .and_then(|s| s.get("name"))
+                .and_then(JsonValue::as_str),
+            Some("compute_hash")
+        );
+
+        let trans = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_transition",
+            r#"{"phase":"framing"}"#,
+        );
+        assert_eq!(
+            trans.get("phase"),
+            Some(&JsonValue::Str("framing".to_string()))
+        );
+
+        let patch_preview = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_submit_ast_patch",
+            r#"{"path":"src/core.rs","target":"compute_hash","replacement":"pub fn compute_hash() { let _ = 1; }","write":false}"#,
+        );
+        assert_eq!(
+            patch_preview.get("bodyChanged"),
+            Some(&JsonValue::Bool(true))
+        );
+        assert_eq!(patch_preview.get("written"), Some(&JsonValue::Bool(false)));
+
+        let ochiai = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_fault_localize",
+            r#"{"runs":[{"test_name":"t1","passed":false,"touched_symbols":["src/core.rs::compute_hash"]},{"test_name":"t2","passed":true,"touched_symbols":["src/app.rs::run"]}]}"#,
+        );
+        assert_eq!(ochiai.get("failedRuns"), Some(&JsonValue::Int(1)));
     }
 
     #[test]

@@ -1,0 +1,49 @@
+{
+  "id": "react-native-modern",
+  "name": "React Native Modern (JSI, Fabric, TurboModules & Hermes V1)",
+  "description": "Mandatory New Architecture patterns for React Native 0.76+ and Expo: synchronous C++ JSI, Fabric shadow trees, Codegen TurboModules, and <8ms worklets.",
+  "detectFiles": [
+    "metro.config.js",
+    "metro.config.cjs",
+    "react-native.config.js",
+    "app.config.ts"
+  ],
+  "globs": [
+    "**/*.tsx",
+    "**/*.ts",
+    "ios/**",
+    "android/**"
+  ],
+  "primitives": [
+    "zero-alloc-hotpath",
+    "frame-budget-spike-elimination",
+    "doherty-causal-immediacy",
+    "render-loop-haptic-ban",
+    "anti-vibe-four-cell-framing"
+  ],
+  "jitMicroCard": "[JIT:RN-NEW-ARCH] Target React Native JSI, Fabric, Codegen TurboModules, and Hermes V1 only; ban NativeModules and findNodeHandle.",
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "rn-ban-legacy-async-bridge",
+        "glob": "{src,app}/**/*.{ts,tsx,js,jsx}",
+        "excludeGlobs": [
+          "**/tests/**",
+          "**/__tests__/**",
+          "**/*.test.*",
+          "**/*.spec.*"
+        ],
+        "pattern": "\\b(BatchedBridge|findNodeHandle|requireNativeComponent)\\b"
+      }
+    ]
+  },
+  "files": [
+    {
+      "source": "templates/stacks/react-native-modern/skills/react-native-jsi-fabric/SKILL.md",
+      "target": ".agents/skills/react-native-jsi-fabric/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Stack Skill: [`react-native-jsi-fabric`](./skills/react-native-jsi-fabric/SKILL.md) — JSI, Fabric, Hermes."
+  ]
+}

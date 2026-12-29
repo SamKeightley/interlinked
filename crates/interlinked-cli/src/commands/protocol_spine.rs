@@ -1,0 +1,538 @@
+#![forbid(unsafe_code)]
+//! Protocol Spine: `lsp` Language Server + unified re-exports (`acp-proxy`, `daemon`, `bridge`, `gui`).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+
+use drongo_syntax::{ParsedFile, SymbolNode, parse_source};
+use interlinked_core::hotspot_scanner::{lexical_branch_density, score_hotspot};
+use interlinked_core::json::{JsonValue, parse_json};
+use interlinked_core::util::canonicalize_confined;
+use interlinked_cortex::{
+    RelationalSecuritySummary, SecSeverity, analyze_live_edit, summarize_symbol_security,
+    verify_call_cone_scrutiny,
+};
+
+pub(crate) use super::acp_proxy::cmd_acp_proxy;
+pub(crate) use super::protocol_ops::{cmd_bridge, cmd_daemon, cmd_gui};
+use super::{fail_usage, next_flag_val, resolve_target};
+
+const MAX_LSP_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+pub(super) fn j_obj<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
+    let mut map = BTreeMap::new();
+    for (k, v) in entries {
+        map.insert(k.to_string(), v);
+    }
+    JsonValue::Object(map)
+}
+
+pub(super) fn j_usize(n: usize) -> JsonValue {
+    JsonValue::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+pub(super) fn jsonrpc_result(id: Option<JsonValue>, result: JsonValue) -> JsonValue {
+    j_obj([
+        ("jsonrpc", JsonValue::Str("2.0".to_string())),
+        ("id", id.unwrap_or(JsonValue::Null)),
+        ("result", result),
+    ])
+}
+
+pub(super) fn jsonrpc_error(id: Option<JsonValue>, code: i64, message: &str) -> JsonValue {
+    let err = j_obj([
+        ("code", JsonValue::Int(code)),
+        ("message", JsonValue::Str(message.to_string())),
+    ]);
+    j_obj([
+        ("jsonrpc", JsonValue::Str("2.0".to_string())),
+        ("id", id.unwrap_or(JsonValue::Null)),
+        ("error", err),
+    ])
+}
+
+pub(super) fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0x0F)]));
+    }
+    out
+}
+
+pub(crate) struct LspDocEntry {
+    pub(crate) rel_path: String,
+    pub(crate) text: String,
+    pub(crate) parsed: ParsedFile,
+}
+
+pub(crate) struct LspServerState {
+    pub(crate) root: PathBuf,
+    pub(crate) open_docs: BTreeMap<String, LspDocEntry>,
+    pub(crate) shutdown_requested: bool,
+    pub(crate) should_exit: bool,
+}
+
+impl LspServerState {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            open_docs: BTreeMap::new(),
+            shutdown_requested: false,
+            should_exit: false,
+        }
+    }
+}
+
+pub(crate) fn cmd_lsp(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut once = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target = Some(v.to_string()),
+                Err(msg) => return fail_usage(&msg),
+            },
+            "--once" => once = true,
+            other => return fail_usage(&format!("unknown option '{other}' for lsp")),
+        }
+        i += 1;
+    }
+
+    let mut state = LspServerState::new(resolve_target(target.as_deref()));
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = BufReader::new(stdin.lock());
+    let mut writer = stdout.lock();
+
+    while !state.should_exit {
+        let Some(frame) = read_lsp_frame(&mut reader) else {
+            break;
+        };
+        let outbound = match parse_json(&frame) {
+            Ok(msg) => handle_lsp_message(&mut state, &msg),
+            Err(err) => vec![jsonrpc_error(None, -32700, &err.to_string())],
+        };
+        for resp in outbound {
+            if write_lsp_frame(&mut writer, &resp).is_err() {
+                return 1;
+            }
+        }
+        if once {
+            break;
+        }
+    }
+    if state.should_exit && !state.shutdown_requested {
+        1
+    } else {
+        0
+    }
+}
+
+fn read_lsp_frame<R: BufRead>(reader: &mut R) -> Option<String> {
+    let mut content_len: Option<usize> = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).ok()?;
+        if n == 0 {
+            return None;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((name, val)) = trimmed.split_once(':')
+            && name.trim().eq_ignore_ascii_case("content-length")
+        {
+            content_len = val.trim().parse::<usize>().ok();
+        }
+    }
+    let len = content_len.filter(|&l| l <= MAX_LSP_FRAME_BYTES)?;
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
+
+fn write_lsp_frame<W: Write>(writer: &mut W, payload: &JsonValue) -> io::Result<()> {
+    let body = payload.to_compact_string();
+    write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+    writer.flush()
+}
+
+/// Pure, side-effect-free JSON-RPC 2.0 LSP message handler.
+pub(crate) fn handle_lsp_message(state: &mut LspServerState, msg: &JsonValue) -> Vec<JsonValue> {
+    let method = msg.get("method").and_then(JsonValue::as_str).unwrap_or("");
+    let id = msg.get("id").cloned();
+    let params = msg.get("params");
+
+    match method {
+        "initialize" => vec![jsonrpc_result(id, build_lsp_init_result())],
+        "initialized" => Vec::new(),
+        "shutdown" => {
+            state.shutdown_requested = true;
+            vec![jsonrpc_result(id, JsonValue::Null)]
+        }
+        "exit" => {
+            state.should_exit = true;
+            Vec::new()
+        }
+        "textDocument/didOpen" => handle_lsp_did_open(state, params),
+        "textDocument/didChange" => handle_lsp_did_change(state, params),
+        "textDocument/didSave" => handle_lsp_did_save(state, params),
+        "textDocument/hover" => vec![jsonrpc_result(id, handle_lsp_hover(state, params))],
+        _ => match id {
+            Some(req_id) => vec![jsonrpc_error(Some(req_id), -32601, "Method not found")],
+            None => Vec::new(),
+        },
+    }
+}
+
+fn build_lsp_init_result() -> JsonValue {
+    let save_opts = j_obj([("includeText", JsonValue::Bool(true))]);
+    let sync = j_obj([
+        ("openClose", JsonValue::Bool(true)),
+        ("change", JsonValue::Int(1)),
+        ("save", save_opts),
+    ]);
+    let caps = j_obj([
+        ("textDocumentSync", sync),
+        ("hoverProvider", JsonValue::Bool(true)),
+    ]);
+    let info = j_obj([
+        ("name", JsonValue::Str("interlinked-lsp".to_string())),
+        (
+            "version",
+            JsonValue::Str(interlinked_core::VERSION.to_string()),
+        ),
+    ]);
+    j_obj([("capabilities", caps), ("serverInfo", info)])
+}
+
+fn handle_lsp_did_open(state: &mut LspServerState, params: Option<&JsonValue>) -> Vec<JsonValue> {
+    let Some(td) = params.and_then(|p| p.get("textDocument")) else {
+        return Vec::new();
+    };
+    let uri = td.get("uri").and_then(JsonValue::as_str).unwrap_or("");
+    let text = td.get("text").and_then(JsonValue::as_str).unwrap_or("");
+    update_doc_and_publish(state, uri, text, false)
+}
+
+fn handle_lsp_did_change(state: &mut LspServerState, params: Option<&JsonValue>) -> Vec<JsonValue> {
+    let Some(p) = params else {
+        return Vec::new();
+    };
+    let uri = p
+        .get("textDocument")
+        .and_then(|t| t.get("uri"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let latest_text = p
+        .get("contentChanges")
+        .and_then(JsonValue::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|c| c.get("text"))
+        .and_then(JsonValue::as_str);
+    let Some(text) = latest_text else {
+        return Vec::new();
+    };
+    update_doc_and_publish(state, uri, text, false)
+}
+
+fn handle_lsp_did_save(state: &mut LspServerState, params: Option<&JsonValue>) -> Vec<JsonValue> {
+    let Some(p) = params else {
+        return Vec::new();
+    };
+    let uri = p
+        .get("textDocument")
+        .and_then(|t| t.get("uri"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let text = p
+        .get("text")
+        .and_then(JsonValue::as_str)
+        .map(str::to_string)
+        .or_else(|| state.open_docs.get(uri).map(|d| d.text.clone()))
+        .unwrap_or_default();
+    update_doc_and_publish(state, uri, &text, true)
+}
+
+fn update_doc_and_publish(
+    state: &mut LspServerState,
+    uri: &str,
+    text: &str,
+    include_horizon2: bool,
+) -> Vec<JsonValue> {
+    if uri.is_empty() {
+        return Vec::new();
+    }
+    let rel_path = uri_to_rel_path(uri, &state.root);
+    let parsed = parse_source(&rel_path, text);
+    let mut diags: Vec<JsonValue> = analyze_live_edit(&rel_path, text)
+        .into_iter()
+        .map(|d| {
+            let sev = match d.severity {
+                SecSeverity::Critical | SecSeverity::High => 1,
+                SecSeverity::Medium => 2,
+            };
+            make_lsp_diagnostic(d.line.saturating_sub(1), sev, &d.rule_id, &d.message)
+        })
+        .collect();
+
+    if include_horizon2 {
+        append_horizon2_diagnostics(text, &parsed, &mut diags);
+    }
+
+    state.open_docs.insert(
+        uri.to_string(),
+        LspDocEntry {
+            rel_path,
+            text: text.to_string(),
+            parsed,
+        },
+    );
+
+    let notif_params = j_obj([
+        ("uri", JsonValue::Str(uri.to_string())),
+        ("diagnostics", JsonValue::Array(diags)),
+    ]);
+    vec![j_obj([
+        ("jsonrpc", JsonValue::Str("2.0".to_string())),
+        (
+            "method",
+            JsonValue::Str("textDocument/publishDiagnostics".to_string()),
+        ),
+        ("params", notif_params),
+    ])]
+}
+
+fn append_horizon2_diagnostics(text: &str, parsed: &ParsedFile, out: &mut Vec<JsonValue>) {
+    let summaries: Vec<(&SymbolNode, RelationalSecuritySummary)> = parsed
+        .symbols
+        .iter()
+        .map(|sym| (sym, summarize_symbol_security(sym)))
+        .collect();
+
+    for (caller_node, caller_sum) in &summaries {
+        let callees: Vec<(&RelationalSecuritySummary, [u8; 32])> = caller_node
+            .callees
+            .iter()
+            .filter_map(|cname| {
+                summaries
+                    .iter()
+                    .find(|(n, _)| &n.name == cname)
+                    .map(|(n, s)| (s, n.contract_hash))
+            })
+            .collect();
+        let scrutiny = verify_call_cone_scrutiny(caller_sum, &caller_node.body_hash, &callees);
+        let line0 = byte_offset_to_line(text, caller_node.byte_range.0);
+        for v in scrutiny.violations {
+            let code = format!("H2:{}", v.primitive);
+            out.push(make_lsp_diagnostic(line0, 2, &code, &v.message));
+        }
+    }
+}
+
+fn make_lsp_diagnostic(line0: usize, severity: i64, code: &str, message: &str) -> JsonValue {
+    let ln = i64::try_from(line0).unwrap_or(0);
+    let range = j_obj([
+        (
+            "start",
+            j_obj([
+                ("line", JsonValue::Int(ln)),
+                ("character", JsonValue::Int(0)),
+            ]),
+        ),
+        (
+            "end",
+            j_obj([
+                ("line", JsonValue::Int(ln)),
+                ("character", JsonValue::Int(80)),
+            ]),
+        ),
+    ]);
+    j_obj([
+        ("range", range),
+        ("severity", JsonValue::Int(severity)),
+        ("code", JsonValue::Str(code.to_string())),
+        ("source", JsonValue::Str("interlinked-cortex".to_string())),
+        ("message", JsonValue::Str(message.to_string())),
+    ])
+}
+
+fn handle_lsp_hover(state: &LspServerState, params: Option<&JsonValue>) -> JsonValue {
+    let Some(p) = params else {
+        return JsonValue::Null;
+    };
+    let uri = p
+        .get("textDocument")
+        .and_then(|t| t.get("uri"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let line0 = p
+        .get("position")
+        .and_then(|pos| pos.get("line"))
+        .and_then(JsonValue::as_i64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0);
+
+    let fallback;
+    let doc = if let Some(existing) = state.open_docs.get(uri) {
+        existing
+    } else if let Some(loaded) = load_doc_from_disk(&state.root, uri) {
+        fallback = loaded;
+        &fallback
+    } else {
+        return JsonValue::Null;
+    };
+
+    let Some(sym) = find_symbol_at_line(&doc.text, &doc.parsed, line0) else {
+        return JsonValue::Null;
+    };
+    build_symbol_hover_json(&doc.rel_path, sym)
+}
+
+fn load_doc_from_disk(root: &Path, uri: &str) -> Option<LspDocEntry> {
+    let rel = uri_to_rel_path(uri, root);
+    let full = canonicalize_confined(root, Path::new(&rel)).ok()?;
+    let text = fs::read_to_string(full).ok()?;
+    let parsed = parse_source(&rel, &text);
+    Some(LspDocEntry {
+        rel_path: rel,
+        text,
+        parsed,
+    })
+}
+
+fn find_symbol_at_line<'a>(
+    text: &str,
+    parsed: &'a ParsedFile,
+    target_line0: usize,
+) -> Option<&'a SymbolNode> {
+    for sym in &parsed.symbols {
+        let start_line = byte_offset_to_line(text, sym.byte_range.0);
+        let end_line = byte_offset_to_line(text, sym.byte_range.1);
+        if target_line0 >= start_line && target_line0 <= end_line {
+            return Some(sym);
+        }
+    }
+    parsed.symbols.first()
+}
+
+fn build_symbol_hover_json(rel_path: &str, sym: &SymbolNode) -> JsonValue {
+    let branches = lexical_branch_density(&sym.raw_source);
+    let hotspot = score_hotspot(1, 0, branches.max(1));
+    let diags = analyze_live_edit(rel_path, &sym.raw_source);
+    let prim_list = if diags.is_empty() {
+        "0x0300 (clean-baseline)".to_string()
+    } else {
+        diags
+            .iter()
+            .map(|d| d.primitive.to_hex_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    let markdown = format!(
+        "### `{}` (`SymbolId` `{}`)\n\
+         - **ContractHash:** `{}`\n\
+         - **BodyHash:** `{}`\n\
+         - **Hotspot Score:** `{hotspot:.3}` (branches={branches})\n\
+         - **Active Primitives:** `{prim_list}`",
+        sym.name,
+        sym.id.to_hex(),
+        hex_lower(&sym.contract_hash),
+        hex_lower(&sym.body_hash),
+    );
+
+    j_obj([(
+        "contents",
+        j_obj([
+            ("kind", JsonValue::Str("markdown".to_string())),
+            ("value", JsonValue::Str(markdown)),
+        ]),
+    )])
+}
+
+fn byte_offset_to_line(text: &str, byte_offset: usize) -> usize {
+    let clamped = byte_offset.min(text.len());
+    text.as_bytes()[..clamped]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
+}
+
+fn uri_to_rel_path(uri: &str, root: &Path) -> String {
+    let stripped = uri
+        .strip_prefix("file:///")
+        .or_else(|| uri.strip_prefix("file://"))
+        .unwrap_or(uri);
+    let slash_norm = stripped.replace('\\', "/");
+    let root_norm = root.to_string_lossy().replace('\\', "/");
+    let root_trimmed = root_norm.trim_start_matches('/').trim_end_matches('/');
+    if !root_trimmed.is_empty()
+        && let Some(after) = slash_norm
+            .trim_start_matches('/')
+            .strip_prefix(root_trimmed)
+    {
+        let rel = after.trim_start_matches('/');
+        if !rel.is_empty() {
+            return rel.to_string();
+        }
+    }
+    slash_norm.trim_start_matches('/').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lsp_handles_lifecycle_live_sec_diagnostics_and_symbol_hover() {
+        let mut state = LspServerState::new(PathBuf::from("."));
+
+        let init =
+            parse_json(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).unwrap();
+        let init_out = handle_lsp_message(&mut state, &init);
+        assert_eq!(init_out.len(), 1);
+        assert!(init_out[0].to_compact_string().contains("hoverProvider"));
+
+        let open = parse_json(
+            r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///src/auth.rs","text":"pub fn bad() {\n    let _k = RsaPrivateKey::new(&mut rng, 2048);\n}\n"}}}"#,
+        )
+        .unwrap();
+        let open_out = handle_lsp_message(&mut state, &open);
+        assert_eq!(open_out.len(), 1);
+        assert!(
+            open_out[0]
+                .to_compact_string()
+                .contains("pqc-classical-only-keygen")
+        );
+
+        let hover = parse_json(
+            r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///src/auth.rs"},"position":{"line":0,"character":7}}}"#,
+        )
+        .unwrap();
+        let hover_str = handle_lsp_message(&mut state, &hover)[0].to_compact_string();
+        assert!(hover_str.contains("ContractHash"));
+        assert!(hover_str.contains("BodyHash"));
+        assert!(hover_str.contains("Hotspot Score"));
+
+        let save = parse_json(
+            r#"{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":"file:///src/auth.rs"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(handle_lsp_message(&mut state, &save).len(), 1);
+
+        let shut = parse_json(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#).unwrap();
+        let _ = handle_lsp_message(&mut state, &shut);
+        assert!(state.shutdown_requested);
+        let exit = parse_json(r#"{"jsonrpc":"2.0","method":"exit"}"#).unwrap();
+        let _ = handle_lsp_message(&mut state, &exit);
+        assert!(state.should_exit);
+    }
+}

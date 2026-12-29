@@ -1,16 +1,92 @@
 #![forbid(unsafe_code)]
-//! Native gate compiler for `interlinked` v20.
+//! Native gate compiler, Curry-Howard `SessionTypestate`, `RefactorPure` bisimulation,
+//! Stage-3 `.ast` gate VM, and PQC / Audio-Haptic hazard gates for `interlinked`.
 //!
 //! Compiles deterministic repository quality-gate configuration files
 //! (`.gitattributes`, `clippy.toml`, `deny.toml`, `pyproject.toml`, `.editorconfig`)
-//! from a [`RepoConfig`] without clobbering user-customized files unless forced.
+//! from a [`RepoConfig`] without clobbering user-customized files unless forced, and
+//! executes zero-token deterministic typestate and AST hazard enforcement.
 
+pub mod ast_vm;
+pub mod audio_haptics;
+pub mod crypto_pqc;
+pub mod refactor_bisimulation;
+pub mod typestate;
+
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use interlinked_core::CoreError;
 use interlinked_core::config::RepoConfig;
+use interlinked_core::json::JsonValue;
 use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
+
+pub use ast_vm::{AstGateOutcome, AstGateRule, AstPredicate, MAX_PREDICATES, evaluate_ast_gate};
+pub use audio_haptics::scan_multisensory_hazards;
+pub use crypto_pqc::scan_pqc_hazards;
+pub use refactor_bisimulation::{
+    FOUR_SLICE_ADVISORY_CHAIN, RefactorLease, STACKED_SLICE_LOC_CEILING, STACKED_SLICE_MIN_MODULES,
+    hash_assertion_lines, verify_stop_gate,
+};
+pub use typestate::{
+    AntiVibeMatrix, DEFAULT_DOOM_STRIKE_LIMIT, DEFAULT_MIN_DIVERGE_CANDIDATES,
+    MIN_BISECTION_HYPOTHESIS_LINES, STATE_REL_PATH, SessionPhase, SessionTypestate,
+    is_doc_or_agents_path, is_test_path, matches_test_path_or_globs, normalize_rel_path,
+};
+
+/// Severity tier for deterministic static gate findings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GateSeverity {
+    Medium,
+    High,
+    Critical,
+}
+
+impl GateSeverity {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+/// Structured diagnostic finding emitted by PQC and multisensory static gates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateFinding {
+    pub rule_id: String,
+    pub primitive_code: u16,
+    pub severity: GateSeverity,
+    pub file: String,
+    pub line: usize,
+    pub message: String,
+}
+
+impl GateFinding {
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        let mut map = BTreeMap::new();
+        map.insert("ruleId".to_string(), JsonValue::Str(self.rule_id.clone()));
+        map.insert(
+            "primitiveCode".to_string(),
+            JsonValue::Str(format!("0x{:04x}", self.primitive_code)),
+        );
+        map.insert(
+            "severity".to_string(),
+            JsonValue::Str(self.severity.as_str().to_string()),
+        );
+        map.insert("file".to_string(), JsonValue::Str(self.file.clone()));
+        map.insert(
+            "line".to_string(),
+            JsonValue::Int(i64::try_from(self.line).unwrap_or(0)),
+        );
+        map.insert("message".to_string(), JsonValue::Str(self.message.clone()));
+        JsonValue::Object(map)
+    }
+}
 
 const DETERMINISTIC_DOMAINS: &[&str] = &["crypto-and-protocols", "parsers-compilers-and-provers"];
 
@@ -645,5 +721,59 @@ mod tests {
         // Missing repo root must fail cleanly via canonicalize_confined
         let missing = dir.path().join("does-not-exist");
         assert!(compile_gates(&missing, &cfg, false, false).is_err());
+    }
+
+    #[test]
+    fn crate_root_reexports_and_gate_finding_json() {
+        assert_eq!(GateSeverity::Medium.as_str(), "medium");
+        assert_eq!(GateSeverity::High.as_str(), "high");
+        assert_eq!(GateSeverity::Critical.as_str(), "critical");
+
+        let pqc_hits = scan_pqc_hazards("src/kem.rs", "pub fn f(x: u32) -> u32 { x % 3329 }\n");
+        assert_eq!(pqc_hits.len(), 1);
+        let json = pqc_hits[0].to_json();
+        assert_eq!(
+            json.get("ruleId").and_then(JsonValue::as_str),
+            Some("pqc-kyberslash-secret-division")
+        );
+        assert_eq!(
+            json.get("primitiveCode").and_then(JsonValue::as_str),
+            Some("0x1902")
+        );
+        assert_eq!(
+            json.get("severity").and_then(JsonValue::as_str),
+            Some("critical")
+        );
+
+        let audio_hits = scan_multisensory_hazards(
+            "src/audio.rs",
+            "pub fn process_audio() { println!(\"x\"); }\n",
+        );
+        assert_eq!(audio_hits.len(), 1);
+
+        let ts = SessionTypestate::new("s", "l", SessionPhase::diverge_default());
+        assert!(ts.are_locks_suspended());
+
+        let h = hash_assertion_lines("assert_eq!(1, 1);");
+        let mut lease = RefactorLease::new();
+        lease.pin_test_file("tests/a_test.rs", "assert_eq!(1, 1);");
+        assert_eq!(
+            lease.pinned_assertion_hashes.get("tests/a_test.rs"),
+            Some(&h)
+        );
+        assert!(verify_stop_gate("refactor: x", true, 10, 1).is_err());
+
+        let rule = AstGateRule {
+            rule_id: AstGateRule::encode_rule_id("GATE-ROOT-01"),
+            primitive_code: 0x1200,
+            scope_path_glob: "**".to_string(),
+            anchor_contracts: Vec::new(),
+            predicates: vec![AstPredicate::ForbidSyntaxToken("unsafe".to_string())],
+            diagnostic_template: "no unsafe".to_string(),
+        };
+        assert_eq!(
+            evaluate_ast_gate(&rule, "src/lib.rs", "pub fn clean() {}", &BTreeMap::new()),
+            AstGateOutcome::Pass
+        );
     }
 }

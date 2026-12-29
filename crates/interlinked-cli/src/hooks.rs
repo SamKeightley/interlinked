@@ -7,11 +7,16 @@ use std::path::Path;
 use interlinked_core::config::{AutonomyLevel, RepoConfig, SandboxMode, StopGateMode};
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::receipt::Receipt;
-use interlinked_core::util::acquire_advisory_lock;
-use interlinked_jit::JitInput;
+use interlinked_core::util::{acquire_advisory_lock, atomic_write_lf, ensure_git_exclude};
+use interlinked_cortex::analyze_live_edit;
+use interlinked_gates::{STATE_REL_PATH, SessionPhase, SessionTypestate};
+use interlinked_jit::{
+    JitInput, WatermarkState, format_reflexive_injection, select_reflexive_cards,
+};
 use interlinked_policy::{Decision, PolicyEval};
 
 const RECEIPT_LOCK_REL: &str = ".agents/.receipt.lock";
+const JIT_WATERMARK_REL: &str = ".agents/.jit-watermark.json";
 
 const STOP_GATE_CORE_DOCS: &[&str] = &[
     "AGENTS.md",
@@ -324,7 +329,13 @@ fn handle_pre_tool(
     cfg: &RepoConfig,
     payload: &JsonValue,
 ) -> (i32, String) {
-    let outcome = evaluate_pre_tool_payload(cfg, payload);
+    let mut outcome = evaluate_pre_tool_payload(cfg, payload);
+    if outcome.decision != Decision::Deny
+        && let Some(veto) =
+            check_live_session_typestate(target, cfg.level, &cfg.typestate_test_globs, payload)
+    {
+        outcome = veto;
+    }
 
     record_receipt_locked(
         target,
@@ -343,6 +354,172 @@ fn handle_pre_tool(
         &outcome.matched_rule,
         &outcome.reason,
     )
+}
+
+fn extract_proposed_content(payload: &JsonValue) -> Option<&str> {
+    find_string_field(
+        payload,
+        &[
+            "content",
+            "new_string",
+            "newString",
+            "replacement",
+            "Replacement",
+            "code",
+            "newText",
+        ],
+    )
+}
+
+enum LoadedLeaseOutcome {
+    Absent,
+    Active(interlinked_gates::refactor_bisimulation::RefactorLease),
+    Malformed(String),
+}
+
+trait IntoLoadedLeaseOutcome {
+    fn into_loaded_lease(self, repo_root: &Path) -> LoadedLeaseOutcome;
+}
+
+impl<E: std::fmt::Display> IntoLoadedLeaseOutcome
+    for Result<Option<interlinked_gates::refactor_bisimulation::RefactorLease>, E>
+{
+    fn into_loaded_lease(self, _repo_root: &Path) -> LoadedLeaseOutcome {
+        match self {
+            Ok(Some(lease)) => LoadedLeaseOutcome::Active(lease),
+            Ok(None) => LoadedLeaseOutcome::Absent,
+            Err(err) => LoadedLeaseOutcome::Malformed(err.to_string()),
+        }
+    }
+}
+
+impl<E: std::fmt::Display> IntoLoadedLeaseOutcome
+    for Result<interlinked_gates::refactor_bisimulation::RefactorLease, E>
+{
+    fn into_loaded_lease(self, repo_root: &Path) -> LoadedLeaseOutcome {
+        match self {
+            Ok(lease) => {
+                let on_disk = [
+                    ".agents/.refactor-lease.json",
+                    ".agents/.refactor_lease.json",
+                    ".agents/refactor-lease.json",
+                ]
+                .iter()
+                .any(|rel| repo_root.join(rel).is_file());
+                let populated = lease.characterization_green
+                    || !lease.pinned_assertion_hashes.is_empty()
+                    || !lease.pinned_sha256_digests.is_empty()
+                    || !lease.pinned_assertion_sha256.is_empty()
+                    || !lease.pinned_assertion_counts.is_empty();
+                if on_disk || populated {
+                    LoadedLeaseOutcome::Active(lease)
+                } else {
+                    LoadedLeaseOutcome::Absent
+                }
+            }
+            Err(err) => LoadedLeaseOutcome::Malformed(err.to_string()),
+        }
+    }
+}
+
+impl IntoLoadedLeaseOutcome for Option<interlinked_gates::refactor_bisimulation::RefactorLease> {
+    fn into_loaded_lease(self, _repo_root: &Path) -> LoadedLeaseOutcome {
+        match self {
+            Some(lease) => LoadedLeaseOutcome::Active(lease),
+            None => LoadedLeaseOutcome::Absent,
+        }
+    }
+}
+
+fn check_refactor_lease_edits(
+    level: AutonomyLevel,
+    lease: &interlinked_gates::refactor_bisimulation::RefactorLease,
+    edit_paths: &[String],
+    content: Option<&str>,
+    test_globs: &[String],
+) -> Option<PreToolOutcome> {
+    for rel in edit_paths {
+        if let Err(reason) = lease.check_pre_tool_edit_with_globs(rel, content, test_globs) {
+            return Some(PreToolOutcome {
+                decision: Decision::Deny,
+                level,
+                matched_rule: "typestate:refactor-pure".to_string(),
+                reason,
+                detail: format!("refactor-lease:{rel}"),
+            });
+        }
+    }
+    None
+}
+
+fn check_persisted_typestate(
+    repo_root: &Path,
+    level: AutonomyLevel,
+    edit_paths: &[String],
+    content: Option<&str>,
+    test_globs: &[String],
+) -> Result<bool, PreToolOutcome> {
+    if !repo_root.join(STATE_REL_PATH).is_file() {
+        return Ok(false);
+    }
+    let ts = SessionTypestate::load_from_repo(repo_root).map_err(|err| PreToolOutcome {
+        decision: Decision::Deny,
+        level,
+        matched_rule: "malformed-session-typestate".to_string(),
+        reason: format!("Malformed {STATE_REL_PATH} (fail-closed): {err}"),
+        detail: format!("typestate:malformed:{}", edit_paths.join(",")),
+    })?;
+    if ts.phase != SessionPhase::Stateless {
+        for rel in edit_paths {
+            if let Err(reason) = ts.check_write_permission_with_globs(rel, content, test_globs) {
+                return Err(PreToolOutcome {
+                    decision: Decision::Deny,
+                    level,
+                    matched_rule: format!("typestate:{}", ts.phase.as_str()),
+                    reason,
+                    detail: format!("typestate:{}:{rel}", ts.phase.as_str()),
+                });
+            }
+        }
+    }
+    Ok(ts.are_locks_suspended())
+}
+
+fn check_live_session_typestate(
+    repo_root: &Path,
+    level: AutonomyLevel,
+    test_globs: &[String],
+    payload: &JsonValue,
+) -> Option<PreToolOutcome> {
+    let edit_paths = collect_edit_paths(payload);
+    if edit_paths.is_empty() {
+        return None;
+    }
+    let content = extract_proposed_content(payload);
+    let locks_suspended =
+        match check_persisted_typestate(repo_root, level, &edit_paths, content, test_globs) {
+            Ok(suspended) => suspended,
+            Err(veto) => return Some(veto),
+        };
+    if locks_suspended {
+        return None;
+    }
+
+    match interlinked_gates::refactor_bisimulation::RefactorLease::load_from_repo(repo_root)
+        .into_loaded_lease(repo_root)
+    {
+        LoadedLeaseOutcome::Absent => None,
+        LoadedLeaseOutcome::Malformed(err) => Some(PreToolOutcome {
+            decision: Decision::Deny,
+            level,
+            matched_rule: "malformed-refactor-lease".to_string(),
+            reason: format!("Malformed RefactorLease (fail-closed): {err}"),
+            detail: format!("refactor-lease:malformed:{}", edit_paths.join(",")),
+        }),
+        LoadedLeaseOutcome::Active(lease) => {
+            check_refactor_lease_edits(level, &lease, &edit_paths, content, test_globs)
+        }
+    }
 }
 
 fn extract_envelope_tool_name(payload: &JsonValue) -> Option<&str> {
@@ -780,6 +957,8 @@ fn handle_post_tool(
                 "patch",
                 "new_string",
                 "newString",
+                "replacement",
+                "Replacement",
                 "code",
                 "input",
             ],
@@ -806,12 +985,18 @@ fn handle_post_tool(
     };
 
     let cards = interlinked_jit::match_cards(&input, &cfg.packs, &cfg.domains);
-    if cards.is_empty() {
-        return (0, "{}".to_string());
+    let mut rendered = interlinked_jit::format_injection(&cards);
+    let mut card_ids: Vec<String> = cards.iter().map(|c| c.id.to_string()).collect();
+
+    if card_ids.len() < 2
+        && let Some(code) = content_or_diff
+    {
+        append_reflexive_and_sec_post_tool(target, file_path, code, &mut rendered, &mut card_ids);
     }
 
-    let rendered = interlinked_jit::format_injection(&cards);
-    let card_ids: Vec<String> = cards.iter().map(|c| c.id.to_string()).collect();
+    if card_ids.is_empty() && rendered.is_empty() {
+        return (0, "{}".to_string());
+    }
 
     record_receipt_locked(
         target,
@@ -824,6 +1009,53 @@ fn handle_post_tool(
     );
 
     (0, format_context_json(runtime, &rendered))
+}
+
+fn append_reflexive_and_sec_post_tool(
+    target: &Path,
+    file_path: Option<&str>,
+    code: &str,
+    rendered: &mut String,
+    card_ids: &mut Vec<String>,
+) {
+    let wm_path = target.join(JIT_WATERMARK_REL);
+    let mut wm = std::fs::read_to_string(&wm_path)
+        .ok()
+        .and_then(|raw| WatermarkState::from_json_str(&raw).ok())
+        .unwrap_or_default();
+
+    let selected = select_reflexive_cards(file_path, code, &mut wm, &[]);
+    let remaining = 2usize.saturating_sub(card_ids.len());
+    let capped: Vec<_> = selected.into_iter().take(remaining).collect();
+
+    if !capped.is_empty() {
+        if target.join(".agents").is_dir() {
+            ensure_git_exclude(target, JIT_WATERMARK_REL);
+            let _ = atomic_write_lf(&wm_path, &wm.to_json().to_compact_string());
+        }
+        let block = format_reflexive_injection(&capped);
+        if rendered.is_empty() {
+            *rendered = block;
+        } else {
+            let tail = block.strip_prefix("[interlinked:jit]\n").unwrap_or(&block);
+            rendered.push_str(tail);
+        }
+        for c in capped {
+            card_ids.push(c.tag.to_string());
+        }
+    }
+
+    let diags = analyze_live_edit(file_path.unwrap_or(""), code);
+    if let Some(first) = diags.first() {
+        if rendered.is_empty() {
+            rendered.push_str("[interlinked:jit]\n");
+        }
+        rendered.push_str(&format!(
+            "[H1:{} {}] line {}: {}\n",
+            first.primitive, first.rule_id, first.line, first.message
+        ));
+        card_ids.push(format!("H1:{}", first.rule_id));
+    }
 }
 
 fn handle_stop(
@@ -1370,6 +1602,118 @@ mod tests {
             "out={dirty_out}"
         );
         assert!(dirty_out.contains("src/dirty.rs"), "out={dirty_out}");
+        Ok(())
+    }
+
+    #[test]
+    fn live_session_typestate_pre_tool_veto_and_post_tool_reflexive_sec_wiring()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = unique_temp_dir("live_typestate_hook")?;
+        write_minimal_enforced_repo(&root)?;
+
+        let ts = SessionTypestate::new("sess-1", "lease-1", SessionPhase::AwaitingRed);
+        ts.save_to_repo(&root)?;
+
+        // PreTool: writing implementation file during AwaitingRed is vetoed
+        let pre_impl = r#"{"tool_name":"Write","tool_input":{"file_path":"src/impl.rs","content":"pub fn x() {}"}}"#;
+        let (_, impl_out) = run_hook(&root, RuntimeKind::Claude, HookEvent::PreTool, pre_impl);
+        assert!(
+            impl_out.contains("\"permissionDecision\":\"deny\""),
+            "{impl_out}"
+        );
+        assert!(impl_out.contains("AwaitingRed"), "{impl_out}");
+
+        // PreTool: writing test file during AwaitingRed is permitted
+        let pre_test = r##"{"tool_name":"Write","tool_input":{"file_path":"tests/red_test.rs","content":"#[test] fn red() { assert_eq!(1, 2); }"}}"##;
+        let (_, test_out) = run_hook(&root, RuntimeKind::Claude, HookEvent::PreTool, pre_test);
+        assert!(
+            test_out.contains("\"permissionDecision\":\"allow\""),
+            "{test_out}"
+        );
+
+        // PostTool: Horizon-1 PQC diagnostic + reflexive JIT card injected
+        let post_pqc = r#"{"tool_name":"Write","tool_input":{"file_path":"src/k.rs","content":"pub fn k() { let _ = RsaPrivateKey::new(&mut rng, 2048); }"}}"#;
+        let (_, post_out) = run_hook(&root, RuntimeKind::Claude, HookEvent::PostTool, post_pqc);
+        assert!(post_out.contains("JIT:PQC-CRYPTO"), "{post_out}");
+        assert!(post_out.contains("pqc-classical-only-keygen"), "{post_out}");
+
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn extract_proposed_content_reads_replacement_and_refactor_lease_vetoes_violations()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let rep_payload = parse_json(
+            r#"{"tool_name":"Edit","tool_input":{"file_path":"fixtures/snap.txt","replacement":"expected=99\n"}}"#,
+        )?;
+        assert_eq!(
+            extract_proposed_content(&rep_payload),
+            Some("expected=99\n")
+        );
+
+        let root = unique_temp_dir("cyb02_refactor_lease")?;
+        write_minimal_enforced_repo(&root)?;
+        let mut ts = SessionTypestate::new("sess-2", "lease-2", SessionPhase::AwaitingGreen);
+        ts.pin_test_digest("fixtures/snap.txt", "expected=7\n");
+        ts.save_to_repo(&root)?;
+
+        // Mutating pinned digest via `replacement` field is vetoed by PreTool hook
+        let (_, denied) = run_hook(
+            &root,
+            RuntimeKind::Claude,
+            HookEvent::PreTool,
+            &rep_payload.to_compact_string(),
+        );
+        assert!(
+            denied.contains("\"permissionDecision\":\"deny\""),
+            "{denied}"
+        );
+
+        // Matching pinned digest via `replacement` field is permitted
+        let ok_rep = r#"{"tool_name":"Edit","tool_input":{"file_path":"fixtures/snap.txt","replacement":"expected=7\n"}}"#;
+        let (_, allowed) = run_hook(&root, RuntimeKind::Claude, HookEvent::PreTool, ok_rep);
+        assert!(
+            allowed.contains("\"permissionDecision\":\"allow\""),
+            "{allowed}"
+        );
+
+        // RefactorLease guard vetoes non-test edit before characterization_green and mutated assertions
+        let mut lease = interlinked_gates::refactor_bisimulation::RefactorLease::new();
+        assert!(
+            check_refactor_lease_edits(
+                AutonomyLevel::L2Standard,
+                &lease,
+                &["src/lib.rs".to_string()],
+                Some("pub fn f() {}"),
+                &[],
+            )
+            .is_some()
+        );
+        lease.pin_test_file("tests/char_test.rs", "assert_eq!(f(), 1);\n");
+        lease.mark_characterization_green();
+        assert!(
+            check_refactor_lease_edits(
+                AutonomyLevel::L2Standard,
+                &lease,
+                &["tests/char_test.rs".to_string()],
+                Some("assert_eq!(f(), 2);\n"),
+                &[],
+            )
+            .is_some()
+        );
+        assert!(
+            check_refactor_lease_edits(
+                AutonomyLevel::L2Standard,
+                &lease,
+                &["tests/char_test.rs".to_string()],
+                Some("assert_eq!(f(), 1);\nassert_eq!(f(), 1);\n"),
+                &[],
+            )
+            .is_none()
+        );
+
+        let _ = fs::remove_dir_all(&root);
         Ok(())
     }
 }

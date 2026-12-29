@@ -3,19 +3,118 @@
 version = 4
 
 [[package]]
-name = "interlinked-cli"
+name = "drongo-cas"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "drongo-fs"
 version = "21.3.0"
 dependencies = [
  "interlinked-core",
- "interlinked-gates",
- "interlinked-jit",
- "interlinked-mcp",
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "drongo-git"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-fs",
+ "drongo-graph",
+ "interlinked-core",
+ "interlinked-crypto",
  "interlinked-policy",
  "interlinked-sandbox",
 ]
 
 [[package]]
+name = "drongo-graph"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-syntax",
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "drongo-mesh"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "interlinked-crypto",
+ "interlinked-identity",
+ "interlinked-mesh-auth",
+]
+
+[[package]]
+name = "drongo-syntax"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "interlinked-base"
+version = "21.3.0"
+dependencies = [
+ "drongo-syntax",
+]
+
+[[package]]
+name = "interlinked-broker"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "interlinked-cli"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-fs",
+ "drongo-git",
+ "drongo-graph",
+ "drongo-mesh",
+ "drongo-syntax",
+ "interlinked-broker",
+ "interlinked-core",
+ "interlinked-cortex",
+ "interlinked-crypto",
+ "interlinked-gates",
+ "interlinked-identity",
+ "interlinked-jit",
+ "interlinked-mcp",
+ "interlinked-mesh-auth",
+ "interlinked-policy",
+ "interlinked-sandbox",
+ "mia-gpu",
+ "mia-gui",
+ "mia-ui",
+]
+
+[[package]]
 name = "interlinked-core"
+version = "21.3.0"
+
+[[package]]
+name = "interlinked-cortex"
+version = "21.3.0"
+dependencies = [
+ "drongo-graph",
+ "drongo-syntax",
+ "interlinked-core",
+ "interlinked-crypto",
+ "interlinked-gates",
+ "interlinked-jit",
+]
+
+[[package]]
+name = "interlinked-crypto"
 version = "21.3.0"
 
 [[package]]
@@ -26,18 +125,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-identity"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
 name = "interlinked-jit"
 version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+]
 
 [[package]]
 name = "interlinked-mcp"
 version = "21.3.0"
 dependencies = [
+ "drongo-fs",
+ "drongo-syntax",
  "interlinked-core",
+ "interlinked-cortex",
+ "interlinked-crypto",
  "interlinked-gates",
  "interlinked-jit",
  "interlinked-policy",
  "interlinked-sandbox",
+]
+
+[[package]]
+name = "interlinked-mesh-auth"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-crypto",
+ "interlinked-identity",
 ]
 
 [[package]]
@@ -52,4 +174,31 @@ name = "interlinked-sandbox"
 version = "21.3.0"
 dependencies = [
  "interlinked-core",
+]
+
+[[package]]
+name = "mia-gpu"
+version = "21.3.0"
+
+[[package]]
+name = "mia-gui"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-graph",
+ "drongo-syntax",
+ "interlinked-base",
+ "interlinked-broker",
+ "interlinked-cortex",
+ "interlinked-crypto",
+ "interlinked-identity",
+ "mia-gpu",
+ "mia-ui",
+]
+
+[[package]]
+name = "mia-ui"
+version = "21.3.0"
+dependencies = [
+ "mia-gpu",
 ]

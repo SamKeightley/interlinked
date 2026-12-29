@@ -70,9 +70,11 @@
   "_examples": {
     "importRules": [
       {
-        "name": "core-no-ui-or-db-imports",
         "fromGlob": "src/core/**",
-        "forbidImportPattern": "from\\s+.*(ui|db)|use\\s+crate::(ui|db)"
+        "forbidImportPatterns": [
+          "from\\s+.*(?:ui|db)|use\\s+crate::(?:ui|db)"
+        ],
+        "reason": "Core domain modules must not depend on UI or database adapters."
       }
     ],
     "bannedPatterns": [

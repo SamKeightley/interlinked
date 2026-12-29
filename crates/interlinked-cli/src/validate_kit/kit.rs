@@ -3,11 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use interlinked_core::config::{RepoConfig, TOML_REL_PATH};
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::markdown::{extract_placeholders, extract_relative_links, strip_code_fences};
 use interlinked_core::util::normalize_lf;
+use interlinked_cortex::{PrimitivesDag, SpecializationsCatalog};
 
 use super::pack::{
     check_frontmatter_yaml12_strict, validate_pack, validate_rule_frontmatter,
@@ -23,6 +25,8 @@ const REQUIRED_KIT_JSONS: &[&str] = &[
     "manifest.json",
     "pack.schema.json",
     "defaults.example.json",
+    "templates/primitives.json",
+    "templates/specializations.json",
     "templates/stacks/_example-pack/pack.json",
     "templates/core/.agents/fitness.json",
     ".agents/fitness.json",
@@ -85,6 +89,8 @@ pub(crate) fn validate_kit(kit_root: &Path) -> KitValidationReport {
     let md_files = collect_kit_markdown_files(kit_root, &mut errors);
     validate_kit_markdown_links(kit_root, &md_files, &mut errors);
     validate_template_security(kit_root, &mut errors);
+    validate_primitives_and_specializations(kit_root, &mut errors);
+    validate_zero_python_files(kit_root, &mut errors);
 
     KitValidationReport {
         ok: errors.is_empty(),
@@ -731,6 +737,92 @@ fn validate_template_security(kit_root: &Path, errors: &mut Vec<String>) {
     }
 }
 
+pub(crate) fn validate_primitives_and_specializations(kit_root: &Path, errors: &mut Vec<String>) {
+    let prim_path = kit_root.join("templates/primitives.json");
+    let Ok(prim_raw) = fs::read_to_string(&prim_path) else {
+        return;
+    };
+    let dag = match PrimitivesDag::from_json_str(&prim_raw) {
+        Ok(d) => d,
+        Err(err) => {
+            errors.push(format!(
+                "PrimitivesDag validation failed for templates/primitives.json: {err}"
+            ));
+            return;
+        }
+    };
+
+    let spec_path = kit_root.join("templates/specializations.json");
+    let Ok(spec_raw) = fs::read_to_string(&spec_path) else {
+        return;
+    };
+    if let Err(err) = SpecializationsCatalog::from_json_str(&spec_raw, &dag) {
+        errors.push(format!(
+            "SpecializationsCatalog validation failed for templates/specializations.json: {err}"
+        ));
+    }
+}
+
+pub(crate) fn validate_zero_python_files(kit_root: &Path, errors: &mut Vec<String>) {
+    if let Some(tracked) = git_tracked_kit_tree_files(kit_root) {
+        for rel in tracked {
+            if has_py_extension(&rel) && kit_root.join(&rel).is_file() {
+                errors.push(format!(
+                    "SYS-04 violation: tracked Python file forbidden under crates/, templates/, or scripts/: {rel}"
+                ));
+            }
+        }
+        return;
+    }
+
+    let mut disk_files = Vec::new();
+    for sub in ["crates", "templates", "scripts"] {
+        let dir = kit_root.join(sub);
+        if dir.is_dir() {
+            collect_all_files(&dir, &mut disk_files);
+        }
+    }
+    disk_files.sort();
+    for path in disk_files {
+        let rel = rel_posix(kit_root, &path);
+        if has_py_extension(&rel) {
+            errors.push(format!(
+                "SYS-04 violation: Python file forbidden under crates/, templates/, or scripts/: {rel}"
+            ));
+        }
+    }
+}
+
+fn git_tracked_kit_tree_files(kit_root: &Path) -> Option<Vec<String>> {
+    if !kit_root.join(".git").exists() {
+        return None;
+    }
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(kit_root)
+        .args(["ls-files", "-z", "--", "crates", "templates", "scripts"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let paths = out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
+        .collect();
+    Some(paths)
+}
+
+fn has_py_extension(rel: &str) -> bool {
+    Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("py"))
+}
+
 fn extract_workspace_cargo_version(cargo_toml: &str) -> Option<String> {
     let mut in_ws_pkg = false;
     for line in cargo_toml.lines() {
@@ -813,4 +905,64 @@ fn collect_kit_markdown_files(kit_root: &Path, errors: &mut Vec<String>) -> Vec<
     out.sort();
     out.dedup();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_kit_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "interlinked-validate-kit-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn validates_primitives_dag_specializations_and_sys04_zero_python() {
+        let dir = temp_kit_dir("cortex-sys04");
+        fs::create_dir_all(dir.join("templates")).unwrap();
+        fs::create_dir_all(dir.join("scripts")).unwrap();
+
+        let reg = interlinked_core::registry::Registry::open_default();
+        let prim_raw = reg
+            .get_file("templates/primitives.json")
+            .or_else(|| {
+                let ws_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+                fs::read_to_string(ws_root.join("templates/primitives.json")).ok()
+            })
+            .unwrap();
+        let spec_raw = reg
+            .get_file("templates/specializations.json")
+            .or_else(|| {
+                let ws_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+                fs::read_to_string(ws_root.join("templates/specializations.json")).ok()
+            })
+            .unwrap();
+
+        fs::write(dir.join("templates/primitives.json"), &prim_raw).unwrap();
+        fs::write(dir.join("templates/specializations.json"), &spec_raw).unwrap();
+
+        let mut errors = Vec::new();
+        validate_primitives_and_specializations(&dir, &mut errors);
+        validate_zero_python_files(&dir, &mut errors);
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+        // SYS-04: adding a .py file under scripts/ must fail closed
+        fs::write(dir.join("scripts/legacy.py"), "print('retired')\n").unwrap();
+        validate_zero_python_files(&dir, &mut errors);
+        assert!(
+            errors.iter().any(|e| e.contains("SYS-04")),
+            "expected SYS-04 error, got: {errors:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

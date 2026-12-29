@@ -1,0 +1,22 @@
+{
+  "id": "engineering-governance-and-risk",
+  "name": "Hotspot Economics, ADR Falsification & Governance",
+  "description": "90-day churn x complexity hotspot prioritization, falsifiable ADRs, assurance-ledger debt payoff triggers, and blameless COE graduation.",
+  "primitives": [
+    "hotspot-churn-roi",
+    "debt-interest-accounting",
+    "adr-falsification-triggers",
+    "blameless-coe-synthesis",
+    "small-batch-wip-limiting"
+  ],
+  "jitMicroCard": "[JIT:ENG-GOVERNANCE] Rank debt by Churn x Complexity; skip zero-churn code; log ADRs with falsification triggers on schema or dep diffs.",
+  "files": [
+    {
+      "source": "templates/domains/engineering-governance-and-risk/skills/hotspot-and-adr-governance/SKILL.md",
+      "target": ".agents/skills/hotspot-and-adr-governance/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Skill: [`hotspot-and-adr-governance`](./skills/hotspot-and-adr-governance/SKILL.md) — Hotspots, ADRs, COE."
+  ]
+}

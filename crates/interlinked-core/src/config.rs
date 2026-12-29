@@ -123,9 +123,67 @@ impl StopGateMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Posture {
+    Stealth,
+    #[default]
+    Guided,
+    Team,
+    Foundry,
+}
+
+impl Posture {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "stealth" => Some(Self::Stealth),
+            "guided" | "standard" => Some(Self::Guided),
+            "team" => Some(Self::Team),
+            "foundry" => Some(Self::Foundry),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stealth => "stealth",
+            Self::Guided => "guided",
+            Self::Team => "team",
+            Self::Foundry => "foundry",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NetworkPolicyMode {
+    None,
+    #[default]
+    LoopbackOnly,
+    Full,
+}
+
+impl NetworkPolicyMode {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "none" | "off" | "no-net" => Some(Self::None),
+            "loopback-only" | "loopback_only" | "loopback" => Some(Self::LoopbackOnly),
+            "full" | "allow-all" | "all" => Some(Self::Full),
+            _ => Option::None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::LoopbackOnly => "loopback-only",
+            Self::Full => "full",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoConfig {
     pub version: String,
+    pub posture: Posture,
     pub packs: Vec<String>,
     pub domains: Vec<String>,
     pub level: AutonomyLevel,
@@ -133,15 +191,18 @@ pub struct RepoConfig {
     pub deny: Vec<String>,
     pub stop_gate: StopGateMode,
     pub sandbox: SandboxMode,
+    pub network_mode: NetworkPolicyMode,
     pub jit_enabled: bool,
     pub max_agent_lines: usize,
     pub timeout_secs: u64,
+    pub typestate_test_globs: Vec<String>,
 }
 
 impl Default for RepoConfig {
     fn default() -> Self {
         Self {
             version: crate::VERSION.to_string(),
+            posture: Posture::Guided,
             packs: Vec::new(),
             domains: Vec::new(),
             level: AutonomyLevel::L2Standard,
@@ -149,9 +210,11 @@ impl Default for RepoConfig {
             deny: Vec::new(),
             stop_gate: StopGateMode::Advisory,
             sandbox: SandboxMode::WorkspaceRw,
+            network_mode: NetworkPolicyMode::LoopbackOnly,
             jit_enabled: true,
             max_agent_lines: 100,
             timeout_secs: 300,
+            typestate_test_globs: Vec::new(),
         }
     }
 }
@@ -282,6 +345,12 @@ impl RepoConfig {
         let mut out = String::new();
         out.push_str("# Thin interlinked repository manifest (< 5 KB; zero vendored scripts)\n");
         out.push_str(&format!("version = {}\n", quote_toml(&self.version)));
+        if self.posture != Posture::Guided {
+            out.push_str(&format!(
+                "posture = {}\n",
+                quote_toml(self.posture.as_str())
+            ));
+        }
         out.push_str(&format!("packs = {}\n", format_toml_list(&self.packs)));
         out.push_str(&format!(
             "domains = {}\n\n",
@@ -303,11 +372,24 @@ impl RepoConfig {
 
         out.push_str("[sandbox]\n");
         out.push_str(&format!("mode = {}\n", quote_toml(self.sandbox.as_str())));
+        if self.network_mode != NetworkPolicyMode::LoopbackOnly {
+            out.push_str(&format!(
+                "default_network = {}\n",
+                quote_toml(self.network_mode.as_str())
+            ));
+        }
         out.push_str(&format!("timeout_secs = {}\n\n", self.timeout_secs));
 
         out.push_str("[hooks]\n");
         out.push_str(&format!("jit = {}\n", self.jit_enabled));
         out.push_str(&format!("max_agent_lines = {}\n", self.max_agent_lines));
+        if !self.typestate_test_globs.is_empty() {
+            out.push_str("\n[gates.typestate]\n");
+            out.push_str(&format!(
+                "test_globs = {}\n",
+                format_toml_list(&self.typestate_test_globs)
+            ));
+        }
         out
     }
 
@@ -495,11 +577,53 @@ fn apply_toml_kv(
     val: &str,
     line_no: usize,
 ) -> Result<(), CoreError> {
+    match section {
+        "" | "project" => apply_root_or_project_kv(cfg, section, key, val, line_no),
+        "autonomy" => apply_autonomy_kv(cfg, consistency, key, val, line_no),
+        "sandbox" => apply_sandbox_kv(cfg, key, val, line_no),
+        "hooks" | "context" => apply_hooks_or_context_kv(cfg, section, key, val, line_no),
+        "gates.typestate" => apply_gates_typestate_kv(cfg, key, val, line_no),
+        _ => Err(CoreError::MalformedConfig(format!(
+            "unknown config key '{section}.{key}' at line {line_no}"
+        ))),
+    }
+}
+
+fn apply_root_or_project_kv(
+    cfg: &mut RepoConfig,
+    section: &str,
+    key: &str,
+    val: &str,
+    line_no: usize,
+) -> Result<(), CoreError> {
     match (section, key) {
         ("", "version") => cfg.version = parse_toml_str(val, line_no)?,
         ("", "packs") => cfg.packs = parse_toml_list(val, line_no)?,
         ("", "domains") => cfg.domains = parse_toml_list(val, line_no)?,
-        ("autonomy", "level") => {
+        ("" | "project", "posture") => {
+            let s = parse_toml_str(val, line_no)?;
+            cfg.posture = Posture::from_name(&s).ok_or_else(|| {
+                CoreError::MalformedConfig(format!("invalid posture '{s}' at line {line_no}"))
+            })?;
+        }
+        _ => {
+            return Err(CoreError::MalformedConfig(format!(
+                "unknown config key '{section}.{key}' at line {line_no}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn apply_autonomy_kv(
+    cfg: &mut RepoConfig,
+    consistency: &mut AutonomyConsistency,
+    key: &str,
+    val: &str,
+    line_no: usize,
+) -> Result<(), CoreError> {
+    match key {
+        "level" => {
             let n: u8 = val.parse().map_err(|_| {
                 CoreError::MalformedConfig(format!("invalid autonomy.level at line {line_no}"))
             })?;
@@ -512,7 +636,7 @@ fn apply_toml_kv(
             consistency.seen_level = Some((lvl, line_no));
             consistency.check()?;
         }
-        ("autonomy", "profile") => {
+        "profile" => {
             let s = parse_toml_str(val, line_no)?;
             let prof_lvl = AutonomyLevel::from_name(&s).ok_or_else(|| {
                 CoreError::MalformedConfig(format!(
@@ -525,7 +649,7 @@ fn apply_toml_kv(
             consistency.seen_profile = Some((prof_lvl, s, line_no));
             consistency.check()?;
         }
-        ("autonomy", "stop_gate") => {
+        "stop_gate" => {
             let s = parse_toml_str(val, line_no)?;
             cfg.stop_gate = StopGateMode::from_name(&s).ok_or_else(|| {
                 CoreError::MalformedConfig(format!(
@@ -533,21 +657,60 @@ fn apply_toml_kv(
                 ))
             })?;
         }
-        ("autonomy", "allow") => cfg.allow = parse_toml_list(val, line_no)?,
-        ("autonomy", "deny") => cfg.deny = parse_toml_list(val, line_no)?,
-        ("sandbox", "mode") => {
+        "allow" => cfg.allow = parse_toml_list(val, line_no)?,
+        "deny" => cfg.deny = parse_toml_list(val, line_no)?,
+        _ => {
+            return Err(CoreError::MalformedConfig(format!(
+                "unknown config key 'autonomy.{key}' at line {line_no}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn apply_sandbox_kv(
+    cfg: &mut RepoConfig,
+    key: &str,
+    val: &str,
+    line_no: usize,
+) -> Result<(), CoreError> {
+    match key {
+        "mode" => {
             let s = parse_toml_str(val, line_no)?;
             cfg.sandbox = SandboxMode::from_name(&s).ok_or_else(|| {
                 CoreError::MalformedConfig(format!("invalid sandbox.mode '{s}' at line {line_no}"))
             })?;
         }
-        ("sandbox", "timeout_secs") => {
+        "default_network" | "network_mode" | "network" => {
+            let s = parse_toml_str(val, line_no)?;
+            cfg.network_mode = NetworkPolicyMode::from_name(&s).ok_or_else(|| {
+                CoreError::MalformedConfig(format!("invalid sandbox.{key} '{s}' at line {line_no}"))
+            })?;
+        }
+        "timeout_secs" => {
             cfg.timeout_secs = val.parse().map_err(|_| {
                 CoreError::MalformedConfig(format!(
                     "invalid sandbox.timeout_secs at line {line_no}"
                 ))
             })?;
         }
+        _ => {
+            return Err(CoreError::MalformedConfig(format!(
+                "unknown config key 'sandbox.{key}' at line {line_no}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn apply_hooks_or_context_kv(
+    cfg: &mut RepoConfig,
+    section: &str,
+    key: &str,
+    val: &str,
+    line_no: usize,
+) -> Result<(), CoreError> {
+    match (section, key) {
         ("hooks", "jit") => cfg.jit_enabled = parse_toml_bool(val, line_no)?,
         ("hooks" | "context", "max_agent_lines") => {
             cfg.max_agent_lines = val.parse().map_err(|_| {
@@ -563,6 +726,31 @@ fn apply_toml_kv(
         }
     }
     Ok(())
+}
+
+fn apply_gates_typestate_kv(
+    cfg: &mut RepoConfig,
+    key: &str,
+    val: &str,
+    line_no: usize,
+) -> Result<(), CoreError> {
+    match key {
+        "test_globs" => {
+            let globs = parse_toml_list(val, line_no)?;
+            for pat in &globs {
+                crate::pattern::GlobMatcher::compile(pat).map_err(|e| {
+                    CoreError::MalformedConfig(format!(
+                        "invalid gates.typestate.test_globs pattern '{pat}' at line {line_no}: {e}"
+                    ))
+                })?;
+            }
+            cfg.typestate_test_globs = globs;
+            Ok(())
+        }
+        _ => Err(CoreError::MalformedConfig(format!(
+            "unknown config key 'gates.typestate.{key}' at line {line_no}"
+        ))),
+    }
 }
 
 fn strip_toml_comment(line: &str) -> &str {
@@ -898,5 +1086,91 @@ max_agent_lines = 95
         assert!(RepoConfig::load_opt(&tmp).unwrap().is_some());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_and_round_trips_posture_and_network_policy_modes() {
+        assert_eq!(Posture::default(), Posture::Guided);
+        assert_eq!(
+            NetworkPolicyMode::default(),
+            NetworkPolicyMode::LoopbackOnly
+        );
+
+        for p in [
+            Posture::Stealth,
+            Posture::Guided,
+            Posture::Team,
+            Posture::Foundry,
+        ] {
+            assert_eq!(Posture::from_name(p.as_str()), Some(p));
+        }
+        assert_eq!(Posture::from_name("standard"), Some(Posture::Guided));
+        assert_eq!(Posture::from_name("invalid"), None);
+
+        for nm in [
+            NetworkPolicyMode::None,
+            NetworkPolicyMode::LoopbackOnly,
+            NetworkPolicyMode::Full,
+        ] {
+            assert_eq!(NetworkPolicyMode::from_name(nm.as_str()), Some(nm));
+        }
+        assert_eq!(NetworkPolicyMode::from_name("invalid"), None);
+
+        let project_toml = "\
+version = \"21.3.0\"
+packs = [\"rust\"]
+
+[project]
+posture = \"foundry\"
+
+[sandbox]
+mode = \"strict-no-net\"
+default_network = \"none\"
+";
+        let parsed = RepoConfig::parse_toml(project_toml).unwrap();
+        assert_eq!(parsed.posture, Posture::Foundry);
+        assert_eq!(parsed.network_mode, NetworkPolicyMode::None);
+
+        let serialized = parsed.to_toml_string();
+        let reparsed = RepoConfig::parse_toml(&serialized).unwrap();
+        assert_eq!(reparsed, parsed);
+
+        assert!(RepoConfig::parse_toml("posture = \"bogus\"\n").is_err());
+        assert!(RepoConfig::parse_toml("[sandbox]\ndefault_network = \"bogus\"\n").is_err());
+    }
+
+    #[test]
+    fn parses_and_round_trips_gates_typestate_test_globs() {
+        let default_cfg = RepoConfig::default();
+        assert!(default_cfg.typestate_test_globs.is_empty());
+        assert!(!default_cfg.to_toml_string().contains("[gates.typestate]"));
+
+        let raw = "\
+version = \"21.3.0\"
+packs = [\"rust\"]
+
+[gates.typestate]
+test_globs = [
+    \"tests/**\",
+    \"*_spec.rs\",
+    \"crates/*/e2e/**\",
+]
+";
+        let parsed = RepoConfig::parse_toml(raw).unwrap();
+        assert_eq!(
+            parsed.typestate_test_globs,
+            vec!["tests/**", "*_spec.rs", "crates/*/e2e/**"]
+        );
+
+        let serialized = parsed.to_toml_string();
+        assert!(serialized.contains("[gates.typestate]"));
+        assert!(serialized.contains("test_globs = "));
+        let reparsed = RepoConfig::parse_toml(&serialized).unwrap();
+        assert_eq!(reparsed, parsed);
+
+        assert!(RepoConfig::parse_toml("[gates.typestate]\nunknown = []\n").is_err());
+        assert!(RepoConfig::parse_toml("[gates.typestate]\ntest_globs = \"tests/**\"\n").is_err());
+        assert!(RepoConfig::parse_toml("[gates.typestate]\ntest_globs = [\"\"]\n").is_err());
+        assert!(RepoConfig::parse_toml("[gates.typestate]\ntest_globs = [\"bad{\"]\n").is_err());
     }
 }

@@ -1,0 +1,31 @@
+{
+  "id": "browser-extensions-and-sandboxes",
+  "name": "Manifest V3 WebExtensions & Cross-World Sandbox Security",
+  "description": "Ephemeral MV3 service-worker persistence, hostile DOM/postMessage isolation across content-script worlds, and least-privilege host grants.",
+  "primitives": [
+    "cross-world-origin-auth",
+    "parse-dont-validate",
+    "capability-expiry",
+    "deny-by-default-authz",
+    "ifc-taint-noninterference-lattice"
+  ],
+  "jitMicroCard": "[JIT:BROWSER-EXT] Treat MV3 service workers as ephemeral (persist state); authenticate cross-world postMessage origins; narrow hosts.",
+  "fitnessDefaults": {
+    "bannedPatterns": [
+      {
+        "name": "mv3-ban-unsafe-eval-csp",
+        "glob": "**/manifest.json",
+        "pattern": "unsafe-eval"
+      }
+    ]
+  },
+  "files": [
+    {
+      "source": "templates/domains/browser-extensions-and-sandboxes/skills/mv3-ephemeral-and-ipc-security/SKILL.md",
+      "target": ".agents/skills/mv3-ephemeral-and-ipc-security/SKILL.md"
+    }
+  ],
+  "indexEntries": [
+    "- Skill: [`mv3-ephemeral-and-ipc-security`](./skills/mv3-ephemeral-and-ipc-security/SKILL.md) — MV3 & worlds."
+  ]
+}

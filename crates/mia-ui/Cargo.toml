@@ -1,0 +1,12 @@
+[package]
+name = "mia-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mia-gpu.workspace = true
+
+[lints]
+workspace = true

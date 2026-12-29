@@ -40,8 +40,19 @@ pub(crate) struct InitOptions {
     pub(crate) compile_gates: bool,
     pub(crate) force: bool,
     pub(crate) stealth: bool,
+    pub(crate) posture: Option<String>,
     pub(crate) emit_agents: Option<bool>,
     pub(crate) emit_commands: Option<bool>,
+}
+
+pub(crate) fn parse_posture_flag(raw: &str) -> Result<String, String> {
+    let norm = raw.trim().to_ascii_lowercase();
+    match norm.as_str() {
+        "stealth" | "guided" | "team" | "foundry" | "standard" => Ok(norm),
+        _ => Err(format!(
+            "invalid --posture '{raw}' (expected stealth|guided|team|foundry)"
+        )),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -334,6 +345,32 @@ fn validate_domain_ids(domains: &[String], manifest: &JsonValue) -> Result<(), C
     Ok(())
 }
 
+fn resolve_init_domains(
+    opts: &InitOptions,
+    defaults: &UserDefaults,
+    manifest: &JsonValue,
+    scan: &crate::detect::RepoScan,
+    packs: &[String],
+    current_domains: Vec<String>,
+) -> Vec<String> {
+    if !opts.domains.is_empty() {
+        return opts.domains.clone();
+    }
+    let mut domains = if current_domains.is_empty() {
+        crate::detect::detect_domains(manifest, scan, packs)
+    } else {
+        current_domains
+    };
+    if let Some(def_doms) = &defaults.default_domains {
+        for d in def_doms {
+            if !domains.contains(d) {
+                domains.push(d.clone());
+            }
+        }
+    }
+    domains
+}
+
 pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitReport, CoreError> {
     let registry = Registry::open_default();
     let manifest = registry.manifest_json()?;
@@ -341,8 +378,8 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
 
     let active_shims = match &opts.shims {
         Some(cli_shims) => validate_shim_selection(cli_shims, &manifest)?,
-        None => match defaults.shims {
-            Some(def_shims) => def_shims,
+        None => match &defaults.shims {
+            Some(def_shims) => def_shims.clone(),
             None => DEFAULT_SHIMS.iter().map(|s| (*s).to_string()).collect(),
         },
     };
@@ -351,10 +388,18 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         .emit_commands
         .or(defaults.emit_commands)
         .unwrap_or(false);
-    let posture = defaults
-        .posture
-        .unwrap_or_else(|| DEFAULT_POSTURE.to_string());
-    let multi_agent_default = defaults.multi_agent_default.unwrap_or(false);
+    let posture = match &opts.posture {
+        Some(explicit) => explicit.clone(),
+        None if opts.stealth => "stealth".to_string(),
+        None => defaults
+            .posture
+            .clone()
+            .unwrap_or_else(|| DEFAULT_POSTURE.to_string()),
+    };
+    let effective_stealth = opts.stealth || posture.eq_ignore_ascii_case("stealth");
+    let multi_agent_default = defaults
+        .multi_agent_default
+        .unwrap_or_else(|| posture.eq_ignore_ascii_case("foundry"));
 
     let scan = crate::detect::scan_repo(repo_root);
     let detected_packs = crate::detect::detect_packs_from_scan(repo_root, &manifest, &scan);
@@ -367,21 +412,14 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         None if !detected_packs.is_empty() => detected_packs.clone(),
         None => cfg.packs,
     };
-
-    if !opts.domains.is_empty() {
-        cfg.domains = opts.domains.clone();
-    } else {
-        if cfg.domains.is_empty() {
-            cfg.domains = crate::detect::detect_domains(&manifest, &scan, &cfg.packs);
-        }
-        if let Some(def_doms) = &defaults.default_domains {
-            for d in def_doms {
-                if !cfg.domains.contains(d) {
-                    cfg.domains.push(d.clone());
-                }
-            }
-        }
-    }
+    cfg.domains = resolve_init_domains(
+        opts,
+        &defaults,
+        &manifest,
+        &scan,
+        &cfg.packs,
+        std::mem::take(&mut cfg.domains),
+    );
 
     if let Some(level) = opts.level {
         cfg.level = level;
@@ -433,7 +471,7 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         Vec::new()
     };
 
-    if opts.stealth {
+    if effective_stealth {
         apply_stealth_git_exclude(
             repo_root,
             &installed_targets,
@@ -465,7 +503,7 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         multi_agent_default,
         agents_status,
         gates,
-        stealth: opts.stealth,
+        stealth: effective_stealth,
         emit_agents,
         emit_commands,
     })

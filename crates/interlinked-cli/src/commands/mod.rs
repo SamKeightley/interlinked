@@ -1,9 +1,15 @@
 //! Zero-dependency CLI argument parser and command dispatcher for `interlinked`.
 
+mod acp_proxy;
 mod analysis;
+pub(crate) mod drongo_cmd;
+mod drongo_store;
 mod onboarding;
 mod ops;
+mod protocol_ops;
+pub(crate) mod protocol_spine;
 pub(crate) mod schema;
+pub(crate) mod v22_cmds;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -77,6 +83,16 @@ fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
         "pr-check" => ops::cmd_pr_check(rest),
         "fragment" => ops::cmd_fragment(rest),
         "orchestrate" => ops::cmd_orchestrate(rest),
+        "hotspots" => v22_cmds::cmd_hotspots(rest),
+        "quotient" => v22_cmds::cmd_quotient(rest),
+        "cortex" => v22_cmds::cmd_cortex(rest),
+        "cbom" => v22_cmds::cmd_cbom(rest),
+        "drongo" => drongo_cmd::cmd_drongo(rest),
+        "lsp" => protocol_spine::cmd_lsp(rest),
+        "acp-proxy" => protocol_spine::cmd_acp_proxy(rest),
+        "daemon" => protocol_spine::cmd_daemon(rest),
+        "bridge" => protocol_spine::cmd_bridge(rest),
+        "gui" => protocol_spine::cmd_gui(rest),
         other => {
             eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
             2
@@ -94,9 +110,9 @@ USAGE:
 
 COMMANDS:
   version         Show binary version and OS sandbox backend (--json)
-  init            Bootstrap .agents/interlinked.toml and AGENTS.md (--target, --packs, --domains, --shims, --level, --sandbox, --compile-gates, --stealth, --emit-agents, --emit-commands, --force, --json)
+  init            Bootstrap .agents/interlinked.toml and AGENTS.md (--target, --packs, --domains, --shims, --level, --sandbox, --compile-gates, --stealth, --posture, --emit-agents, --emit-commands, --force, --json)
   inspect         Detect stacks, domains, and preset for a repository (--target, --json)
-  apply           Install or refresh the hub + catalog from detected or explicit packs (--target, --packs, --domains, --preset, --shims, --stealth, --emit-agents, --emit-commands, --force, --json)
+  apply           Install or refresh the hub + catalog from detected or explicit packs (--target, --packs, --domains, --preset, --shims, --stealth, --posture, --emit-agents, --emit-commands, --force, --json)
   upgrade         Refresh unmodified catalog files from the lockfile (--target, --dry-run, --json)
   check-update    Compare repository lockfile/config version against the kit manifest (--target, --kit-root, --strict, --json)
   budget          Measure always-loaded context token rent (--target, --json)
@@ -125,6 +141,16 @@ COMMANDS:
   validate-kit    Validate full interlinked kit repository parity, packs, links, and security (--target, --json)
   eval            Validate empirical 3-arm eval suite, check fixtures, or export matrix (--validate, --check-fixtures, --export-matrix, --tasks, --format, --json)
   mcp             Start MCP JSON-RPC 2.0 server over stdio or Streamable HTTP (--target, --http, --endpoint, --auth-token, --allow-origin, --no-auth, --max-requests)
+  hotspots        Rank repository files by CodeScene churn, bugfix density, and branch complexity (--target, --days, --limit, --json)
+  quotient        Audit catalog primitives/specializations coverage or ingest external SKILL.md (--target, --audit, --ingest, --json)
+  cortex          Inspect ILCX cortex.bin status, replay topological commits, or sync peer deltas (status | replay | sync)
+  cbom            Emit CycloneDX 1.6 Cryptographic Bill of Materials (--target, --json)
+  drongo          Manage Drongo CST/CAS workspace, DAW layers, SCC unbraiding, and green OpLog (init | status | layer | unbraid | rewind | test | shadows | save | sync | detach-git | attach-git)
+  lsp             Serve Content-Length framed stdio JSON-RPC 2.0 Language Server (--target, --once)
+  acp-proxy       Intercept Agent Client Protocol JSON-RPC 2.0 stdio frames inside OS sandbox (--target, --dry-run, --json -- <agent-cmd>)
+  daemon          Manage workspace-multiplexed daemon state and IPC frame router (status | ping | run-once)
+  bridge          Inspect or pin cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info)
+  gui             Launch Mia 3-Space workstation GUI or render Tier-C headless golden frame (--target, --headless-frame, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -513,5 +539,198 @@ fn cmd_schema(args: &[String]) -> i32 {
             "unknown command '{}' for schema",
             filter_cmd.as_deref().unwrap_or("")
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::{Command, Stdio};
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = env::temp_dir().join(format!(
+            "interlinked-cli-dispatch-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn command_specs_register_all_v22_subcommands_and_posture_flag() {
+        for cmd in [
+            "hotspots",
+            "quotient",
+            "cortex",
+            "cbom",
+            "drongo",
+            "lsp",
+            "acp-proxy",
+            "daemon",
+            "bridge",
+            "gui",
+        ] {
+            assert!(
+                schema::subcommand_flags(cmd).is_some(),
+                "missing COMMAND_SPECS entry for {cmd}"
+            );
+            assert_eq!(dispatch(&s(&["schema", "--command", cmd])), 0);
+        }
+        assert!(
+            schema::subcommand_flags("init")
+                .unwrap()
+                .contains(&"--posture")
+        );
+        assert!(
+            schema::subcommand_flags("apply")
+                .unwrap()
+                .contains(&"--posture")
+        );
+    }
+
+    #[test]
+    fn init_and_apply_posture_stealth_enforce_sys03_zero_tracked_files() {
+        let dir = unique_dir("posture-stealth");
+        let git_ok = Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|st| st.success());
+
+        if git_ok {
+            let _ = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["init", "-q"])
+                .output();
+        } else {
+            fs::create_dir_all(dir.join(".git/objects")).unwrap();
+            fs::create_dir_all(dir.join(".git/refs/heads")).unwrap();
+            fs::write(dir.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+        }
+
+        let target = dir.to_string_lossy().to_string();
+        assert_eq!(
+            dispatch(&s(&["init", "--target", &target, "--posture", "bogus"])),
+            2
+        );
+        assert_eq!(
+            dispatch(&s(&[
+                "init",
+                "--target",
+                &target,
+                "--posture",
+                "stealth",
+                "--json",
+            ])),
+            0
+        );
+
+        let exclude = fs::read_to_string(dir.join(".git/info/exclude")).unwrap();
+        assert!(exclude.contains("AGENTS.md"));
+        assert!(exclude.contains(".agents/"));
+        assert!(!dir.join(".gitignore").exists());
+
+        if git_ok {
+            let status_out = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["status", "--porcelain"])
+                .output()
+                .unwrap();
+            let porcelain = String::from_utf8_lossy(&status_out.stdout);
+            assert!(
+                porcelain.trim().is_empty(),
+                "SYS-03 expected 0 git-visible files, got: {porcelain}"
+            );
+        }
+
+        assert_eq!(
+            dispatch(&s(&[
+                "apply",
+                "--target",
+                &target,
+                "--posture",
+                "foundry",
+                "--json",
+            ])),
+            0
+        );
+        let lock_raw = fs::read_to_string(dir.join(".agents/interlinked.lock.json")).unwrap();
+        assert!(lock_raw.contains("\"posture\": \"foundry\""));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatch_executes_v22_subcommands_end_to_end() {
+        let dir = unique_dir("v22-e2e");
+        fs::create_dir_all(dir.join(".git/objects")).unwrap();
+        fs::create_dir_all(dir.join(".git/refs/heads")).unwrap();
+        fs::write(dir.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+        fs::write(
+            dir.join(".git/config"),
+            b"[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn entry() -> u32 { leaf() }\npub fn leaf() -> u32 { 1 }\n",
+        )
+        .unwrap();
+
+        let t = dir.to_string_lossy().to_string();
+        assert_eq!(
+            dispatch(&s(&["drongo", "status", "--target", &t, "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["drongo", "unbraid", "--target", &t, "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["cortex", "status", "--target", &t, "--json"])),
+            0
+        );
+        assert_eq!(dispatch(&s(&["cbom", "--target", &t, "--json"])), 0);
+        assert_eq!(
+            dispatch(&s(&["acp-proxy", "--target", &t, "--dry-run", "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["daemon", "status", "--target", &t, "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["daemon", "ping", "--target", &t, "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["bridge", "status", "--target", &t, "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["bridge", "pin-info", "--target", &t, "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["gui", "--target", &t, "--headless-frame", "--json"])),
+            0
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

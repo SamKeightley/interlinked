@@ -1693,6 +1693,17 @@ fn validate_pack_scan_skills_and_validate_kit_pure_rust() {
     )
     .unwrap();
 
+    let ws_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::copy(
+        ws_root.join("templates/primitives.json"),
+        kp.join("templates/primitives.json"),
+    )
+    .unwrap();
+    fs::copy(
+        ws_root.join("templates/specializations.json"),
+        kp.join("templates/specializations.json"),
+    )
+    .unwrap();
     fs::write(kp.join("pack.schema.json"), "{\"type\":\"object\"}\n").unwrap();
     fs::write(
         kp.join("defaults.example.json"),
