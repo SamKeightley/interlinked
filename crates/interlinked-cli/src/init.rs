@@ -1101,6 +1101,13 @@ fn install_pack_assets(
             if source.is_empty() || target.is_empty() || target == "AGENTS.md" {
                 continue;
             }
+            if target == ".github/pull_request_template.md"
+                && !force
+                && let Some(existing_name) = resolve_github_pr_template_name(repo_root)
+                && existing_name != "pull_request_template.md"
+            {
+                continue;
+            }
             let Some(raw) = registry.get_file(source) else {
                 return Err(CoreError::NotFound(source.to_string()));
             };
