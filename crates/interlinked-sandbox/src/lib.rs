@@ -8,13 +8,18 @@
 //! - Zero-dependency process liveness probing (`is_pid_alive`)
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![allow(clippy::manual_c_str_literals)]
 
 mod env_scrub;
 #[cfg(target_os = "linux")]
 mod linux;
 mod macos;
 pub mod mem_lock;
+pub mod memlock;
 pub mod net_isolation;
+pub mod os_https;
+pub mod os_vault;
+pub mod pty;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -22,7 +27,10 @@ mod windows;
 
 pub use macos::generate_seatbelt_profile_with_network;
 pub use mem_lock::LockedSecretBuffer;
-pub use net_isolation::NetworkMode;
+pub use memlock::{PageLockedSecretVec, lock_memory_pages, unlock_memory_pages, zeroize_slice};
+pub use net_isolation::{AppContainerSupport, NetworkMode};
+#[cfg(windows)]
+pub use windows::{AppContainerZeroNetProfile, SecurityCapabilities};
 
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -128,6 +136,23 @@ pub fn platform_capabilities() -> SandboxCapabilities {
     }
 }
 
+/// Probes whether the current host supports Windows zero-capability `ZeroNetAppContainer`
+/// network isolation (`userenv.dll` + `SECURITY_CAPABILITIES` with `CapabilityCount = 0`).
+#[must_use]
+pub fn probe_appcontainer_zero_net_support() -> AppContainerSupport {
+    #[cfg(windows)]
+    {
+        windows::probe_appcontainer_zero_net_support()
+    }
+
+    #[cfg(not(windows))]
+    {
+        AppContainerSupport::Unavailable {
+            reason: "ZeroNetAppContainer is only supported on Windows hosts".to_string(),
+        }
+    }
+}
+
 /// Returns `true` if a process with the given OS PID is currently alive.
 pub fn is_pid_alive(pid: u32) -> bool {
     if pid == 0 {
@@ -173,6 +198,14 @@ pub fn run_sandboxed_with_network(
             io::ErrorKind::InvalidInput,
             "program must not be empty",
         )));
+    }
+
+    #[cfg(windows)]
+    if matches!(net_mode, NetworkMode::None)
+        && req.sandbox != SandboxMode::Off
+        && let windows::ZeroNetAttempt::Executed(res) = windows::try_run_zero_net_appcontainer(req)?
+    {
+        return Ok(res);
     }
 
     let (mut cmd, enforcement) = build_platform_command(req, net_mode)?;
@@ -361,7 +394,7 @@ fn wait_with_timeout(
     }
 }
 
-fn spawn_pipe_reader<R: Read + Send + 'static>(
+pub(crate) fn spawn_pipe_reader<R: Read + Send + 'static>(
     pipe: Option<R>,
 ) -> Option<thread::JoinHandle<Vec<u8>>> {
     let reader = pipe?;
@@ -390,7 +423,7 @@ fn read_pipe_bounded<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
     retained
 }
 
-fn join_pipe_reader(handle: Option<thread::JoinHandle<Vec<u8>>>) -> Vec<u8> {
+pub(crate) fn join_pipe_reader(handle: Option<thread::JoinHandle<Vec<u8>>>) -> Vec<u8> {
     match handle {
         Some(h) => h.join().unwrap_or_default(),
         None => Vec::new(),

@@ -14,7 +14,10 @@ use interlinked_core::CoreError;
 pub use atomic::{
     atomic_write_preserving_cache, deterministic_mtime_secs, stamp_deterministic_mtime,
 };
-pub use cow::{CowStrategy, clone_file_cow, hardlink_or_copy_immutable};
+pub use cow::{
+    CowStrategy, DEFAULT_SHARED_CACHE_DIRS, WorktreeCowReport, clone_file_cow,
+    hardlink_or_copy_immutable, provision_cow_worktree_with_shared_caches,
+};
 pub use opener::{DiscoveredWorkspace, WorkspaceMode, WorkspaceOpener, convert_bare_worktree};
 
 /// Returns the canonical crate identifier.

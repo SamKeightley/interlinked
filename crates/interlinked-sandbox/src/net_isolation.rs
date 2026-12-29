@@ -498,6 +498,25 @@ const fn load_seccomp_data_word(
 // Windows `ZeroNetAppContainer` SID identifier & `.cmd`/`.bat` shim helpers
 // ---------------------------------------------------------------------------
 
+/// Result of probing Windows `ZeroNetAppContainer` (`userenv.dll` + zero-capability token) support.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppContainerSupport {
+    /// Host supports `userenv.dll` `ZeroNetAppContainer` profile creation and zero-capability
+    /// `SECURITY_CAPABILITIES` (`Capabilities = NULL`, `CapabilityCount = 0`) child tokens.
+    Available,
+    /// Host lacks `userenv.dll` entrypoints or denied profile/token creation (e.g., nested
+    /// sandboxed runner or non-Windows host); degrades gracefully to `windows-job-object`.
+    Unavailable { reason: String },
+}
+
+impl AppContainerSupport {
+    /// Returns `true` when kernel-enforced `ZeroNetAppContainer` isolation is available.
+    #[must_use]
+    pub const fn is_available(&self) -> bool {
+        matches!(self, Self::Available)
+    }
+}
+
 /// Derives the deterministic Windows `ZeroNetAppContainer` profile name
 /// (`"interlinked.sandbox.<16-hex-sha256>"`) scoped to `repo_root`.
 ///

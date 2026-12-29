@@ -59,6 +59,112 @@ pub fn hardlink_or_copy_immutable(src: &Path, dst: &Path) -> Result<CowStrategy,
     clone_file_cow(src, dst)
 }
 
+/// Default heavy dependency/build directories linked across worker sandboxes to avoid reinstalls.
+pub const DEFAULT_SHARED_CACHE_DIRS: &[&str] =
+    &["node_modules", ".venv", "venv", "target", "vendor"];
+
+/// Summary returned by [`provision_cow_worktree_with_shared_caches`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorktreeCowReport {
+    pub cloned_files: usize,
+    pub linked_cache_dirs: Vec<String>,
+}
+
+/// Provisions an isolated worker directory at `dst_root` from `src_root` (`Track B.13`):
+/// - Clones regular source files via [`clone_file_cow`] (`clonefile` / `FICLONE` / NTFS staged CoW)
+///   so worker edits never mutate `src_root`.
+/// - Links existing top-level `shared_cache_dirs` (`node_modules`, `.venv`, `target`, etc.) via OS
+///   directory symlink (or junction/cmd `mklink /J` fallback on Windows without Developer Mode) so
+///   parallel workers start in milliseconds without reinstalling dependencies.
+pub fn provision_cow_worktree_with_shared_caches(
+    src_root: &Path,
+    dst_root: &Path,
+    shared_cache_dirs: &[&str],
+) -> Result<WorktreeCowReport, FsError> {
+    if !src_root.is_dir() {
+        return Err(FsError::NotFound(format!(
+            "source workspace directory not found: {}",
+            src_root.display()
+        )));
+    }
+    fs::create_dir_all(dst_root)?;
+
+    let mut report = WorktreeCowReport::default();
+    for entry_res in fs::read_dir(src_root)? {
+        let entry = entry_res?;
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy();
+        if name == ".git" {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst_root.join(&name_os);
+        let ft = entry.file_type()?;
+
+        if ft.is_dir() && shared_cache_dirs.iter().any(|&c| c == name) {
+            if link_shared_directory(&src_path, &dst_path).is_ok() {
+                report.linked_cache_dirs.push(name.to_string());
+            }
+            continue;
+        }
+        if ft.is_dir() {
+            clone_directory_recursive(&src_path, &dst_path, &mut report.cloned_files)?;
+        } else if ft.is_file() {
+            let _ = clone_file_cow(&src_path, &dst_path)?;
+            report.cloned_files += 1;
+        }
+    }
+    Ok(report)
+}
+
+fn clone_directory_recursive(
+    src_dir: &Path,
+    dst_dir: &Path,
+    cloned_files: &mut usize,
+) -> Result<(), FsError> {
+    fs::create_dir_all(dst_dir)?;
+    for entry_res in fs::read_dir(src_dir)? {
+        let entry = entry_res?;
+        let ft = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst_dir.join(entry.file_name());
+        if ft.is_dir() {
+            clone_directory_recursive(&src_path, &dst_path, cloned_files)?;
+        } else if ft.is_file() {
+            let _ = clone_file_cow(&src_path, &dst_path)?;
+            *cloned_files += 1;
+        }
+    }
+    Ok(())
+}
+
+fn link_shared_directory(src_dir: &Path, dst_link: &Path) -> std::io::Result<()> {
+    let abs_src = fs::canonicalize(src_dir)?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&abs_src, dst_link)
+    }
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(&abs_src, dst_link).is_ok() {
+            return Ok(());
+        }
+        // NTFS directory junction fallback (`mklink /J`) requires zero admin/developer privileges!
+        let status = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(dst_link)
+            .arg(&abs_src)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("mklink /J failed"))
+        }
+    }
+}
+
 fn validate_cow_endpoints(src: &Path, dst: &Path) -> Result<fs::Metadata, FsError> {
     let src_meta = match fs::symlink_metadata(src) {
         Ok(m) => m,
@@ -370,6 +476,40 @@ mod tests {
         ));
         assert_eq!(fs::read(&out_file).unwrap(), b"cas-content-v1");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn provision_cow_worktree_isolates_sources_and_links_shared_caches() {
+        let dir = temp_cow_dir("worktree");
+        let src_ws = dir.join("main_repo");
+        let dst_ws = dir.join("worker_1");
+
+        fs::create_dir_all(src_ws.join("src")).unwrap();
+        fs::create_dir_all(src_ws.join("node_modules/pkg")).unwrap();
+        fs::write(src_ws.join("src/lib.rs"), "pub fn v() -> i32 { 1 }\n").unwrap();
+        fs::write(
+            src_ws.join("node_modules/pkg/index.js"),
+            "module.exports = 42;\n",
+        )
+        .unwrap();
+
+        let rep =
+            provision_cow_worktree_with_shared_caches(&src_ws, &dst_ws, DEFAULT_SHARED_CACHE_DIRS)
+                .unwrap();
+        assert_eq!(rep.cloned_files, 1);
+        assert_eq!(rep.linked_cache_dirs, vec!["node_modules".to_string()]);
+        assert!(dst_ws.join("node_modules/pkg/index.js").is_file());
+
+        // Worker mutates its CoW copy -> main_repo remains untouched!
+        fs::write(dst_ws.join("src/lib.rs"), "pub fn v() -> i32 { 2 }\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(src_ws.join("src/lib.rs")).unwrap(),
+            "pub fn v() -> i32 { 1 }\n"
+        );
+
+        #[cfg(windows)]
+        let _ = fs::remove_dir(dst_ws.join("node_modules"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
