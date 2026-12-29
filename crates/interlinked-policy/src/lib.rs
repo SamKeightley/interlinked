@@ -180,10 +180,6 @@ pub fn evaluate_command(cfg: &RepoConfig, cmd: &str) -> PolicyEval {
         return denied;
     }
 
-    if let Some(ref hit) = hazard_hit {
-        return hit.to_policy_eval(cfg.level, families);
-    }
-
     if families.is_empty() {
         return PolicyEval {
             decision: Decision::Ask,
@@ -236,6 +232,10 @@ pub fn evaluate_command(cfg: &RepoConfig, cmd: &str) -> PolicyEval {
 
     if let Some(ref v) = guard_err {
         return command_guard::violation_eval(v, cfg.level, families);
+    }
+
+    if let Some(ref hit) = hazard_hit {
+        return hit.to_policy_eval(cfg.level, families);
     }
 
     // 6. At L1 (readonly-verify), disallow file-output redirection (`>` / `>>`) except null devices & fd duplications
