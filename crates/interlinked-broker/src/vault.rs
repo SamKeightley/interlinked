@@ -246,6 +246,12 @@ impl CredentialVault {
         self.entries.clear();
     }
 
+    /// Returns ordered references to all sealed entries for binary OS-sealed vault persistence.
+    #[must_use]
+    pub fn entries_ordered(&self) -> Vec<&CredentialEntry> {
+        self.entries.values().collect()
+    }
+
     /// Explicitly forbidden per Invariant `IDB-01`: the vault cannot be serialized to [`JsonValue`].
     pub fn try_to_json_value(&self) -> Result<JsonValue, BrokerError> {
         Err(BrokerError::VaultSerializationForbidden)
@@ -451,6 +457,11 @@ mod tests {
             include_str!("cache_sanitize.rs"),
             include_str!("quota.rs"),
             include_str!("vault.rs"),
+            include_str!("transport.rs"),
+            include_str!("driver.rs"),
+            include_str!("cache_forensics.rs"),
+            include_str!("spill_ledger.rs"),
+            include_str!("stream_executor.rs"),
         ] {
             assert!(scan_secrets(src).is_empty());
         }

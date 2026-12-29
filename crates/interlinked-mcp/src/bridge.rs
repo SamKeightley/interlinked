@@ -1,6 +1,6 @@
-//! `interlinked bridge` Pin-on-First-Success OAuth 2.0 callback lock and post-quantum
-//! hybrid E2EE (`ML-KEM + X25519` + `ChaCha20-Poly1305`) sequence-cursored delta stream
-//! (`SPECIFICATION.md` Section 6.3, Invariant `IDB-01`).
+//! `interlinked bridge` Pin-on-First-Success OAuth 2.0 callback lock, post-quantum
+//! hybrid E2EE (`ML-KEM + X25519` + `ChaCha20-Poly1305`) sequence-cursored delta stream,
+//! and 512 KiB UTF-8-safe circular replay ring (`SPECIFICATION.md` Section 6.3, Invariant `IDB-01`).
 
 use std::collections::VecDeque;
 use std::num::NonZeroU16;
@@ -16,6 +16,9 @@ pub const GOOGLE_GEMINI_MCP_REDIRECT_PREFIX: &str =
 
 /// Default bounded capacity of the E2EE sequence-cursored delta replay ring.
 pub const DEFAULT_BRIDGE_RING_CAPACITY: usize = 256;
+
+/// Default byte capacity (`512 KiB`) of the UTF-8-safe circular terminal/bridge replay ring.
+pub const DEFAULT_UTF8_REPLAY_RING_BYTES: usize = 512 * 1024;
 
 const BRIDGE_AEAD_HKDF_SALT: &[u8] = b"interlinked.bridge.e2ee.salt.v1";
 const BRIDGE_AEAD_FRAME_DOMAIN: &[u8] = b"interlinked.bridge.delta.aad.v1";
@@ -429,6 +432,155 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Bounded UTF-8-safe circular byte replay ring for reconnecting PTY, daemon, and bridge clients.
+///
+/// Evicts oldest bytes to stay `<= max_bytes` and advances past any orphaned leading UTF-8
+/// continuation bytes (`0b10xx_xxxx`), while [`Self::snapshot_utf8`] drops any incomplete trailing
+/// multi-byte sequence so reconnecting clients never observe `U+FFFD` replacement characters.
+#[derive(Debug, Clone)]
+pub struct Utf8SafeReplayRing {
+    buf: VecDeque<u8>,
+    max_bytes: usize,
+    total_written: u64,
+}
+
+impl Default for Utf8SafeReplayRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Utf8SafeReplayRing {
+    /// Creates a new [`Utf8SafeReplayRing`] with [`DEFAULT_UTF8_REPLAY_RING_BYTES`] (`512 KiB`) capacity.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_capacity(DEFAULT_UTF8_REPLAY_RING_BYTES)
+    }
+
+    /// Creates a new [`Utf8SafeReplayRing`] bounded to `max_bytes`.
+    #[must_use]
+    pub fn with_capacity(max_bytes: usize) -> Self {
+        Self {
+            buf: VecDeque::with_capacity(max_bytes.min(64 * 1024)),
+            max_bytes,
+            total_written: 0,
+        }
+    }
+
+    /// Returns the currently retained byte count (`<= max_bytes`).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// Returns `true` when no bytes are currently buffered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    /// Returns the configured maximum byte capacity of this replay ring.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.max_bytes
+    }
+
+    /// Returns the cumulative count of bytes ever pushed into this replay ring.
+    #[must_use]
+    pub const fn total_bytes_written(&self) -> u64 {
+        self.total_written
+    }
+
+    /// Appends `chunk` into the circular buffer, evicting oldest bytes to stay `<= max_bytes`
+    /// and advancing the ring head past any orphaned UTF-8 continuation bytes (`0b10xx_xxxx`).
+    pub fn push_bytes(&mut self, chunk: &[u8]) {
+        self.total_written = self
+            .total_written
+            .saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if self.max_bytes == 0 || chunk.is_empty() {
+            return;
+        }
+
+        if chunk.len() >= self.max_bytes {
+            self.buf.clear();
+            let tail = &chunk[chunk.len() - self.max_bytes..];
+            self.buf.extend(tail.iter().copied());
+        } else {
+            let total = self.buf.len().saturating_add(chunk.len());
+            if total > self.max_bytes {
+                let evict = total - self.max_bytes;
+                self.buf.drain(..evict);
+            }
+            self.buf.extend(chunk.iter().copied());
+        }
+
+        self.trim_leading_continuation_bytes();
+    }
+
+    /// Materializes a valid UTF-8 snapshot of the buffered ring without mutating the ring,
+    /// dropping any incomplete trailing multi-byte UTF-8 sequence and never emitting `U+FFFD`.
+    #[must_use]
+    pub fn snapshot_utf8(&self) -> String {
+        if self.buf.is_empty() {
+            return String::new();
+        }
+        let (head, tail) = self.buf.as_slices();
+        let mut raw = Vec::with_capacity(self.buf.len());
+        raw.extend_from_slice(head);
+        raw.extend_from_slice(tail);
+
+        match String::from_utf8(raw) {
+            Ok(valid) => valid,
+            Err(from_err) => decode_valid_utf8_without_replacement(&from_err.into_bytes()),
+        }
+    }
+
+    fn trim_leading_continuation_bytes(&mut self) {
+        while let Some(&front) = self.buf.front() {
+            if is_utf8_continuation_byte(front) {
+                self.buf.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+#[inline]
+const fn is_utf8_continuation_byte(byte: u8) -> bool {
+    (byte & 0b1100_0000) == 0b1000_0000
+}
+
+fn decode_valid_utf8_without_replacement(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                out.push_str(valid);
+                break;
+            }
+            Err(err) => {
+                let valid_len = err.valid_up_to();
+                if valid_len > 0
+                    && let Ok(prefix) = std::str::from_utf8(&rest[..valid_len])
+                {
+                    out.push_str(prefix);
+                }
+                match err.error_len() {
+                    // Incomplete trailing multi-byte codepoint at end of buffer: drop cleanly.
+                    None => break,
+                    // Interrupted or malformed byte sequence mid-stream: skip without U+FFFD.
+                    Some(bad_len) => {
+                        rest = &rest[valid_len + bad_len..];
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -570,5 +722,69 @@ mod tests {
         let mut ct_tampered = f3;
         ct_tampered.ciphertext_and_tag[0] ^= 0x80;
         assert!(stream.verify_encrypted_frame(&ct_tampered).is_err());
+    }
+
+    #[test]
+    fn utf8_safe_replay_ring_wraps_2_3_and_4_byte_streams_hundreds_of_times_without_ufffd() {
+        let default_ring = Utf8SafeReplayRing::new();
+        assert_eq!(default_ring.capacity(), DEFAULT_UTF8_REPLAY_RING_BYTES);
+        assert!(default_ring.is_empty());
+        assert_eq!(default_ring.snapshot_utf8(), "");
+
+        // Mix 1-byte ASCII, 2-byte (é, λ, ñ), 3-byte (漢字, €, ⚡), and 4-byte (🦀, 🔥, 🚀)
+        let corpus_unit = "αβéñ漢字€⚡🦀🔥🚀ok|";
+        let full_corpus = corpus_unit.repeat(320);
+        let full_bytes = full_corpus.as_bytes();
+
+        for cap in [5usize, 7, 11, 16, 29, 64] {
+            for step_size in [1usize, 2, 3, 5, 7, 13, 37] {
+                let mut ring = Utf8SafeReplayRing::with_capacity(cap);
+                let mut offset = 0usize;
+                while offset < full_bytes.len() {
+                    let end = (offset + step_size).min(full_bytes.len());
+                    ring.push_bytes(&full_bytes[offset..end]);
+                    offset = end;
+
+                    assert!(ring.len() <= cap);
+                    assert_eq!(ring.total_bytes_written(), offset as u64);
+
+                    let snap = ring.snapshot_utf8();
+                    assert!(
+                        !snap.contains('\u{FFFD}'),
+                        "emitted U+FFFD for cap={cap}, step={step_size}, offset={offset}: {snap:?}"
+                    );
+                    assert!(snap.len() <= cap);
+
+                    // The snapshot must be an exact suffix of the complete codepoints written so far.
+                    let complete_prefix_len = match std::str::from_utf8(&full_bytes[..offset]) {
+                        Ok(s) => s.len(),
+                        Err(e) => e.valid_up_to(),
+                    };
+                    let complete_written =
+                        std::str::from_utf8(&full_bytes[..complete_prefix_len]).unwrap();
+                    assert!(
+                        complete_written.ends_with(&snap),
+                        "snapshot {snap:?} is not a suffix of written stream at offset={offset} (cap={cap})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn utf8_safe_replay_ring_drops_incomplete_trailing_sequence_until_completed() {
+        let mut ring = Utf8SafeReplayRing::with_capacity(16);
+        let crab = "🦀".as_bytes(); // [0xF0, 0x9F, 0xA6, 0x80]
+        assert_eq!(crab.len(), 4);
+
+        ring.push_bytes(b"hi:");
+        ring.push_bytes(&crab[..2]); // half of 4-byte codepoint
+        assert_eq!(ring.snapshot_utf8(), "hi:");
+        assert!(!ring.snapshot_utf8().contains('\u{FFFD}'));
+
+        // Completing the remaining 2 bytes makes the full 4-byte codepoint appear cleanly!
+        ring.push_bytes(&crab[2..]);
+        assert_eq!(ring.snapshot_utf8(), "hi:🦀");
+        assert_eq!(ring.total_bytes_written(), 7);
     }
 }

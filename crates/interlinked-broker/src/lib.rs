@@ -4,13 +4,23 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cache_forensics;
 pub mod cache_sanitize;
+pub mod driver;
 pub mod quota;
+pub mod spill_ledger;
 pub mod sse;
+pub mod stream_executor;
+pub mod transport;
 pub mod vault;
 
 use std::fmt;
 
+pub use cache_forensics::{
+    CACHE_BREAK_MIN_DROP_PCT, CACHE_BREAK_MIN_DROP_TOKENS, CACHE_TTL_1H_MS, CACHE_TTL_5M_MS,
+    CacheBreakDetector, CacheBreakReport, CacheKeySnapshot, CacheSnapshotInput, CacheToolSpec,
+    SessionCacheLatch, canonicalize_tool_order,
+};
 pub use cache_sanitize::{
     BrokerForkMode, CONTEXT_OVERFLOW_PATTERN_COUNT, CacheControl, CacheKeyDrift,
     CacheKeyFingerprint, ContentBlock, ConversationMessage, MessageRole, ModelFamily, ModelPricing,
@@ -19,16 +29,35 @@ pub use cache_sanitize::{
     normalize_tool_call_id, pin_prompt_cache_breakpoints, plan_prompt_cache_for_fork,
     sanitize_history_for_target_model,
 };
+pub use driver::{
+    AUTO_CONTINUE_USER_NUDGE, BrokerForkMode as DriverForkMode, CAPPED_DEFAULT_MAX_TOKENS,
+    DrivenTurnResult, ESCALATED_MAX_TOKENS, MAX_OUTPUT_TOKENS_RECOVERY_LIMIT, PlannedForkRequest,
+    RawAttemptOutcome, TurnStopReason, drive_turn_with_escalation, parse_context_limit_clamp,
+    plan_fork_aware_request,
+};
 pub use quota::{
     ARCHITECT_CACHE_PIN_MIN_5H_PCT, AccountPool, EndpointKey, EndpointQuotaState,
     ParsedRateLimitHeaders, ProviderEndpoint, QuotaLedger, RouteDecision, Tier,
     WORKER_PROACTIVE_MIN_TOKENS, WORKER_PROACTIVE_SHED_5H_PCT, WorkloadRole,
     parse_ratelimit_headers,
 };
+pub use spill_ledger::{
+    DEFAULT_TOOL_RESULT_CAP_BYTES, FrozenReplacementEntry, FrozenSpillLedger,
+    PER_TURN_AGGREGATE_CAP_BYTES, SEARCH_TOOL_RESULT_CAP_BYTES, SHELL_TOOL_RESULT_CAP_BYTES,
+    SPILL_PREVIEW_BYTES, ToolResultCandidate, normalize_empty_tool_output, per_tool_cap_bytes,
+};
 pub use sse::{
     ContinuationBudget, ContinuationDecision, DEFAULT_MAX_CONTINUATION_HOPS,
     DEFAULT_MAX_SSE_BUFFER_BYTES, NormalizedStreamEvent, ProviderSsePipeline,
     ProviderStreamNormalizer, ProviderWireFormat, SseFrameDecoder, SseRawFrame,
+};
+pub use stream_executor::{
+    OrderedToolResult, SharedToolRunner, StreamToolClass, StreamingToolExecutor, ToolExecOutput,
+    classify_stream_tool,
+};
+pub use transport::{
+    HttpsRequest, HttpsResponseHead, HttpsStreamTransport, MockHttpsExchange, MockHttpsTransport,
+    OsHttpsTransport, OsSealedVaultBackend, VaultStorageBackend, execute_sse_request,
 };
 pub use vault::{
     CredentialEntry, CredentialKind, CredentialVault, REDACTED_LITERAL, SecretToken,
@@ -64,6 +93,12 @@ pub enum BrokerError {
         tier: String,
         retry_after_ms: Option<u64>,
     },
+    /// Underlying OS HTTPS transport or sealed vault I/O error.
+    TransportIo(String),
+    /// Non-2xx upstream HTTP status returned by model provider.
+    UpstreamHttp { status_code: u16, body: String },
+    /// Background side-query immediately shed upon HTTP `529` capacity overload (`Track B.7`).
+    BackgroundShedOn529,
 }
 
 impl fmt::Display for BrokerError {
@@ -95,6 +130,16 @@ impl fmt::Display for BrokerError {
                 tier,
                 retry_after_ms: None,
             } => write!(f, "compute quota exhausted for {tier}"),
+            Self::TransportIo(msg) => write!(f, "broker transport I/O error: {msg}"),
+            Self::UpstreamHttp { status_code, body } => {
+                write!(f, "upstream HTTP {status_code}: {body}")
+            }
+            Self::BackgroundShedOn529 => {
+                write!(
+                    f,
+                    "background side-query shed immediately on HTTP 529 overload"
+                )
+            }
         }
     }
 }

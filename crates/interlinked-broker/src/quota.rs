@@ -287,6 +287,9 @@ pub enum WorkloadRole {
     Architect { session_id: String },
     /// Ephemeral `<= 150`-token `WorkSpec` worker with zero multi-turn cache dependency.
     ZeroHistoryWorker,
+    /// Non-critical background side-query (title generation, memory extraction, telemetry):
+    /// sheds immediately on HTTP `529` Overload instead of joining exponential backoff storms.
+    BackgroundSideQuery,
 }
 
 /// Routing outcome returned by [`QuotaLedger`].
@@ -353,6 +356,24 @@ impl QuotaLedger {
         self.states.insert(key.clone(), updated);
     }
 
+    /// Records an HTTP `529` upstream overload event: places `key` into cooldown for foreground
+    /// traffic and returns `Err(BrokerError::BackgroundShedOn529)` immediately when `role` is
+    /// [`WorkloadRole::BackgroundSideQuery`] (`Track B.7` capacity cascade defense).
+    pub fn record_http_529(
+        &mut self,
+        key: &EndpointKey,
+        role: &WorkloadRole,
+        headers: &[(&str, &str)],
+        now_ms: u64,
+        default_backoff_ms: u64,
+    ) -> Result<(), BrokerError> {
+        self.record_http_429(key, headers, now_ms, default_backoff_ms);
+        if *role == WorkloadRole::BackgroundSideQuery {
+            return Err(BrokerError::BackgroundShedOn529);
+        }
+        Ok(())
+    }
+
     /// Returns the effective quota state for `key` at `now_ms`.
     #[must_use]
     pub fn quota_state(&self, key: &EndpointKey, now_ms: u64) -> EndpointQuotaState {
@@ -389,7 +410,9 @@ impl QuotaLedger {
             WorkloadRole::Architect { session_id } => {
                 self.route_architect(session_id, &candidates, tier, now_ms)
             }
-            WorkloadRole::ZeroHistoryWorker => self.route_worker(&candidates, tier, now_ms),
+            WorkloadRole::ZeroHistoryWorker | WorkloadRole::BackgroundSideQuery => {
+                self.route_worker(&candidates, tier, now_ms)
+            }
         }
     }
 

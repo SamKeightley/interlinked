@@ -48,6 +48,7 @@ pub enum FactKind {
     DeadEnd = 1,
     PerfBaseline = 2,
     ContractDrift = 3,
+    ValidatedPattern = 4,
 }
 
 impl FactKind {
@@ -57,6 +58,7 @@ impl FactKind {
             0 => Self::Invariant,
             2 => Self::PerfBaseline,
             3 => Self::ContractDrift,
+            4 => Self::ValidatedPattern,
             _ => Self::DeadEnd,
         }
     }
@@ -947,10 +949,13 @@ fn encode_shadow_table(
     out.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
     out.extend_from_slice(&0_u32.to_le_bytes());
     for (kind, cap) in sorted {
-        let truncated = if cap.note.len() > usize::from(u16::MAX) {
-            &cap.note[..usize::from(u16::MAX)]
+        let safe_note =
+            interlinked_core::telemetry_safe::TelemetrySafeStr::scrub_and_hash(&cap.note);
+        let note_str = safe_note.as_str();
+        let truncated = if note_str.len() > usize::from(u16::MAX) {
+            &note_str[..usize::from(u16::MAX)]
         } else {
-            cap.note.as_str()
+            note_str
         };
         let (off, len) = arena.intern(truncated);
         out.extend_from_slice(&cap.symbol_id.0.to_le_bytes());

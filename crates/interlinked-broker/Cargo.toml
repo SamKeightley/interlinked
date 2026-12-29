@@ -6,8 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+drongo-cas.workspace = true
 interlinked-core.workspace = true
 interlinked-crypto.workspace = true
+interlinked-sandbox.workspace = true
 
 [lints]
 workspace = true

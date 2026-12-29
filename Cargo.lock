@@ -67,8 +67,10 @@ dependencies = [
 name = "interlinked-broker"
 version = "21.3.0"
 dependencies = [
+ "drongo-cas",
  "interlinked-core",
  "interlinked-crypto",
+ "interlinked-sandbox",
 ]
 
 [[package]]
@@ -147,6 +149,7 @@ version = "21.3.0"
 dependencies = [
  "drongo-fs",
  "drongo-syntax",
+ "interlinked-base",
  "interlinked-core",
  "interlinked-cortex",
  "interlinked-crypto",

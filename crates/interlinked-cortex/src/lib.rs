@@ -8,6 +8,7 @@ pub mod bandit;
 pub mod compositional_sec;
 pub mod connascence;
 pub mod coordinator;
+pub mod dream_consolidation;
 pub mod live_sec_analyzer;
 pub mod primitives_dag;
 pub mod quotient;
@@ -34,9 +35,16 @@ pub use connascence::{
     path_hash64,
 };
 pub use coordinator::{
-    BanditCoordinator, CoordinatorDecision, CoordinatorProvider, CoordinatorRequest,
-    OrchestrationTopology, SimplexCoordinator, USL_CHINESE_WALL_BETA, USL_SINGLE_AGENT_BETA,
-    enforce_usl_topology,
+    BanditCoordinator, COORDINATOR_VERIFY_GATE_TASK_COUNT, CoordinatorDecision,
+    CoordinatorProvider, CoordinatorRequest, OrchestrationTopology, SimplexCoordinator,
+    USL_CHINESE_WALL_BETA, USL_SINGLE_AGENT_BETA, check_multi_task_verification_gate,
+    enforce_usl_topology, filter_tools_for_coordinator_mode,
+    is_forbidden_coordinator_mutation_tool, validate_workspec_specificity,
+};
+pub use dream_consolidation::{
+    DEFAULT_DREAM_MIN_HOURS, DEFAULT_DREAM_MIN_SESSIONS, DreamCheckpointState,
+    DreamConsolidationLease, build_validated_pattern_capsule, has_memory_writes_in_turn,
+    normalize_relative_dates_to_utc,
 };
 pub use live_sec_analyzer::{SecDiagnostic, SecSeverity, TaintSourceKind, analyze_live_edit};
 pub use primitives_dag::{

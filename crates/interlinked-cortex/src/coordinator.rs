@@ -18,6 +18,7 @@ use interlinked_jit::{
 use crate::CortexError;
 use crate::bandit::{LinUcbBandit, RewardMode, encode_context_features};
 use crate::primitives_dag::{PrimitiveCode, PrimitivesDag};
+use crate::token_budget::{WORKSPEC_MAX_TOKENS, estimate_bpe_tokens};
 
 /// Gunther USL coherency threshold above which multi-agent fan-out downshifts to 2-agent Chinese-Wall.
 pub const USL_CHINESE_WALL_BETA: f64 = 0.15;
@@ -358,6 +359,104 @@ pub fn enforce_usl_topology(beta: f64) -> OrchestrationTopology {
     }
 }
 
+/// Minimum completed unverified tasks (`3`) triggering the structural Coordinator verification gate (`Track B.9`).
+pub const COORDINATOR_VERIFY_GATE_TASK_COUNT: usize = 3;
+
+const LAZY_DELEGATION_PHRASES: &[&str] = &[
+    "based on your findings",
+    "based on the research",
+    "based on above",
+    "fix the issues above",
+    "handle what you found",
+    "as discussed earlier",
+    "see previous output",
+    "do whatever is needed",
+];
+
+/// Strips direct mutation and shell-execution tools from a Coordinator-mode tool list (`Track B.9`),
+/// structurally forcing the Coordinator to delegate edits through scoped `WorkSpec` workers.
+#[must_use]
+pub fn filter_tools_for_coordinator_mode(tool_names: &[&str]) -> Vec<String> {
+    tool_names
+        .iter()
+        .copied()
+        .filter(|name| !is_forbidden_coordinator_mutation_tool(name))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Returns `true` when `tool_name` performs direct workspace edits or shell execution that a
+/// Coordinator thread is forbidden from invoking directly.
+#[must_use]
+pub fn is_forbidden_coordinator_mutation_tool(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "interlinked_edit_file"
+            | "interlinked_submit_ast_patch"
+            | "edit_file"
+            | "write_file"
+            | "patch_symbol"
+            | "apply_patch"
+            | "bash"
+            | "exec"
+            | "interlinked_exec"
+    )
+}
+
+/// Validates a delegated `WorkSpec` contract against lazy non-self-contained handoff phrases,
+/// missing explicit `SymbolId`/file targets, and the `<= 150` BPE token budget (`Track B.9`).
+pub fn validate_workspec_specificity(
+    contract: &str,
+    has_explicit_targets: bool,
+) -> Result<(), CortexError> {
+    let trimmed = contract.trim();
+    if trimmed.is_empty() {
+        return Err(CortexError::CoordinatorFailure(
+            "WorkSpec contract must not be empty.".to_string(),
+        ));
+    }
+    if !has_explicit_targets {
+        return Err(CortexError::CoordinatorFailure(
+            "WorkSpec rejected: delegation must declare explicit SymbolId or file targets."
+                .to_string(),
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for phrase in LAZY_DELEGATION_PHRASES {
+        if lower.contains(phrase) {
+            return Err(CortexError::CoordinatorFailure(format!(
+                "Anti-laziness gate rejected WorkSpec containing '{phrase}'; write a self-contained specification with exact targets."
+            )));
+        }
+    }
+    let tokens = estimate_bpe_tokens(trimmed);
+    if tokens > WORKSPEC_MAX_TOKENS {
+        return Err(CortexError::CoordinatorFailure(format!(
+            "WorkSpec contract ({tokens} BPE tokens) exceeds {WORKSPEC_MAX_TOKENS}-token ceiling."
+        )));
+    }
+    Ok(())
+}
+
+/// Structural loop-exit gate (`Track B.9`): requires an independent verification pass whenever
+/// `>= 3` orchestrated tasks have completed without recorded verification evidence.
+#[must_use]
+pub fn check_multi_task_verification_gate(
+    completed_tasks_without_verification: usize,
+    has_independent_verification_receipt: bool,
+) -> Option<String> {
+    if completed_tasks_without_verification >= COORDINATOR_VERIFY_GATE_TASK_COUNT
+        && !has_independent_verification_receipt
+    {
+        Some(format!(
+            "[Coordinator Verification Gate] {completed_tasks_without_verification} tasks completed without independent verification (>= {COORDINATOR_VERIFY_GATE_TASK_COUNT}); run an independent verification pass before exiting."
+        ))
+    } else {
+        None
+    }
+}
+
 fn collect_candidate_cards(
     module_path: &str,
     content_or_diff: &str,
@@ -512,5 +611,36 @@ mod tests {
         )
         .unwrap();
         assert!(CoordinatorDecision::from_json(&bad_json).is_err());
+    }
+
+    #[test]
+    fn coordinator_tool_stripping_anti_laziness_and_3_task_verification_gate_work() {
+        let filtered = filter_tools_for_coordinator_mode(&[
+            "interlinked_map",
+            "interlinked_edit_file",
+            "interlinked_query_symbol_contract",
+            "interlinked_submit_ast_patch",
+            "bash",
+        ]);
+        assert_eq!(
+            filtered,
+            vec!["interlinked_map", "interlinked_query_symbol_contract"]
+        );
+
+        assert!(
+            validate_workspec_specificity("Based on your findings, patch auth.", true).is_err()
+        );
+        assert!(validate_workspec_specificity("Patch verify_token", false).is_err());
+        assert!(
+            validate_workspec_specificity(
+                "In src/auth.rs::verify_token reject empty bearer tokens and return AuthError::Empty.",
+                true
+            )
+            .is_ok()
+        );
+
+        assert!(check_multi_task_verification_gate(2, false).is_none());
+        assert!(check_multi_task_verification_gate(3, false).is_some());
+        assert!(check_multi_task_verification_gate(4, true).is_none());
     }
 }

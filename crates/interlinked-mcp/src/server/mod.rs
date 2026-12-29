@@ -1,7 +1,7 @@
 //! Read-only MCP JSON-RPC 2.0 server supporting stdio (`Content-Length` + NDJSON)
 //! and stateless cloud-agent queries (`2025-06-18` / `2025-03-26` / `2024-11-05`).
 //!
-//! Exposes 20 deterministic tools, curated `interlinked://` resources, and
+//! Exposes 19 ambient + 4 deferred deterministic tools, curated `interlinked://` resources, and
 //! 4 high-signal workflow prompts backed by the compiled-in/live `Registry`.
 
 mod diff_oracle;
@@ -281,7 +281,7 @@ mod tests {
                 .and_then(JsonValue::as_array)
                 .unwrap()
                 .len(),
-            20
+            19
         );
         let (catalog_tokens, max_desc_tokens) = tools::measure_tool_catalog_bpe_tokens();
         assert!(max_desc_tokens <= 180);
@@ -416,6 +416,38 @@ mod tests {
             r#"{"runs":[{"test_name":"t1","passed":false,"touched_symbols":["src/core.rs::compute_hash"]},{"test_name":"t2","passed":true,"touched_symbols":["src/app.rs::run"]}]}"#,
         );
         assert_eq!(ochiai.get("failedRuns"), Some(&JsonValue::Int(1)));
+
+        let search = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_tool_search",
+            r#"{"query":"select:interlinked_read_file,interlinked_transition"}"#,
+        );
+        assert_eq!(search.get("matchCount"), Some(&JsonValue::Int(2)));
+
+        let rf = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_read_file",
+            r#"{"path":"src/core.rs"}"#,
+        );
+        assert_eq!(rf.get("ok"), Some(&JsonValue::Bool(true)));
+
+        let ef = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_edit_file",
+            r#"{"path":"src/core.rs","old_string":"pub fn compute_hash() {}","new_string":"pub fn compute_hash() { let _x = 7; }"}"#,
+        );
+        assert_eq!(ef.get("written"), Some(&JsonValue::Bool(true)));
+
+        let tr = call_structured(
+            dir.path(),
+            &reg,
+            "interlinked_transition",
+            r#"{"to":"diverge","min_candidates":2}"#,
+        );
+        assert_eq!(tr.get("phase").and_then(JsonValue::as_str), Some("diverge"));
     }
 
     #[test]

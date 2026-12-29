@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 drongo-fs.workspace = true
 drongo-syntax.workspace = true
+interlinked-base.workspace = true
 interlinked-core.workspace = true
 interlinked-cortex.workspace = true
 interlinked-crypto.workspace = true

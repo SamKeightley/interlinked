@@ -1,4 +1,4 @@
-//! MCP Tools (`tools/list` & `tools/call` — 20 deterministic tools).
+//! MCP Tools (`tools/list` & `tools/call` — 19 ambient + 4 deferred deterministic tools).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,9 +11,16 @@ use interlinked_core::util::canonicalize_confined;
 #[cfg(test)]
 use interlinked_cortex::token_budget::estimate_bpe_tokens;
 
+use crate::action_tools::{
+    ActionToolError, interlinked_edit_file, interlinked_get_shard as interlinked_get_cortex_shard,
+    interlinked_read_file, interlinked_transition as interlinked_transition_action,
+    search_and_hydrate_tools,
+};
 use crate::drongo_tools::{
-    DrongoToolError, interlinked_fault_localize, interlinked_get_shard, interlinked_hotspots,
-    interlinked_query_symbol_contract, interlinked_submit_ast_patch, interlinked_transition,
+    DrongoToolError, interlinked_fault_localize,
+    interlinked_get_shard as interlinked_get_cst_shard, interlinked_hotspots,
+    interlinked_query_symbol_contract, interlinked_submit_ast_patch,
+    interlinked_transition as interlinked_transition_typestate,
 };
 use crate::{distill, doctor, map, scan, verify};
 
@@ -192,28 +199,6 @@ pub(super) fn build_tools_list() -> JsonValue {
             false,
         ),
         tool_spec_annotated(
-            "interlinked_get_shard",
-            "Fetch surgical CST symbol source + contract shard by name or SymbolId without loading the full file.",
-            object_schema(
-                &[
-                    ("path", "string", "Confined repo-relative source path."),
-                    (
-                        "symbol",
-                        "string",
-                        "Target SymbolId hex, Parent::name, or symbol name.",
-                    ),
-                    (
-                        "include_callees",
-                        "boolean",
-                        "Include in-file callee contracts (default false).",
-                    ),
-                ],
-                &["path", "symbol"],
-            ),
-            true,
-            false,
-        ),
-        tool_spec_annotated(
             "interlinked_submit_ast_patch",
             "Splice a symbol replacement by SymbolId or name under DRG-01/02, autonomy policy, and typestate guards.",
             object_schema(
@@ -242,10 +227,101 @@ pub(super) fn build_tools_list() -> JsonValue {
             false,
         ),
         tool_spec_annotated(
-            "interlinked_transition",
-            "Transition .agents/.state.json SessionTypestate phase, AntiVibeMatrix cells, or reset_to_red safely.",
+            "interlinked_tool_search",
+            "Search and hydrate deferred MCP action tool schemas (interlinked_read_file, interlinked_edit_file, interlinked_get_shard, interlinked_transition) by keyword or 'select:name'.",
             object_schema(
                 &[
+                    ("query", "string", "Search query or 'select:tool_a,tool_b'."),
+                    (
+                        "limit",
+                        "integer",
+                        "Max tool schemas to hydrate (default 5).",
+                    ),
+                ],
+                &["query"],
+            ),
+            true,
+            false,
+        ),
+    ];
+
+    let mut result = BTreeMap::new();
+    result.insert("tools".to_string(), JsonValue::Array(tools));
+    JsonValue::Object(result)
+}
+
+pub(super) fn build_deferred_tools() -> Vec<JsonValue> {
+    vec![
+        deferred_tool_spec_annotated(
+            "interlinked_read_file",
+            "Read a confined repository file with pre-stat UNC/FIFO blocking and session FILE_UNCHANGED_STUB deduplication.",
+            object_schema(
+                &[
+                    ("path", "string", "Confined repository-relative file path."),
+                    ("offset", "integer", "1-indexed start line (default 1)."),
+                    ("limit", "integer", "Max lines to return (default 500)."),
+                ],
+                &["path"],
+            ),
+            true,
+            false,
+        ),
+        deferred_tool_spec_annotated(
+            "interlinked_edit_file",
+            "Splice a unique string edit with read-before-edit BLAKE3 mtime-mismatch fallback, curly-quote preservation, and cache-preserving write.",
+            object_schema(
+                &[
+                    ("path", "string", "Confined repository-relative file path."),
+                    ("old_string", "string", "Unique target text to replace."),
+                    ("new_string", "string", "Replacement text."),
+                    (
+                        "expected_blake3",
+                        "string",
+                        "Optional stateless 64-hex BLAKE3 guard.",
+                    ),
+                ],
+                &["path", "old_string", "new_string"],
+            ),
+            false,
+            false,
+        ),
+        deferred_tool_spec_annotated(
+            "interlinked_get_shard",
+            "Load a <= 800-token Cortex specialization/pillar/rule shard by 'shard' id, or surgical CST symbol shard by 'path' + 'symbol'.",
+            object_schema(
+                &[
+                    (
+                        "shard",
+                        "string",
+                        "Specialization slug, pillar id, or registry path.",
+                    ),
+                    ("path", "string", "Confined repo-relative source path."),
+                    (
+                        "symbol",
+                        "string",
+                        "Target SymbolId hex, Parent::name, or symbol name.",
+                    ),
+                    (
+                        "include_callees",
+                        "boolean",
+                        "Include in-file callee contracts (default false).",
+                    ),
+                ],
+                &[],
+            ),
+            true,
+            false,
+        ),
+        deferred_tool_spec_annotated(
+            "interlinked_transition",
+            "Execute a receipted Curry-Howard SessionTypestate phase transition (.agents/.state.json), AntiVibeMatrix update, or reset_to_red.",
+            object_schema(
+                &[
+                    (
+                        "to",
+                        "string",
+                        "Target phase: framing, awaiting-red, awaiting-green, mutation-verify, verified, refactor-pure, diverge, log-candidate, converge, bisect-unlock.",
+                    ),
                     (
                         "phase",
                         "string",
@@ -256,10 +332,16 @@ pub(super) fn build_tools_list() -> JsonValue {
                         "object",
                         "4-cell matrix (piiClass, residency, tenantRlsBinding, storeComplianceGate).",
                     ),
+                    ("reason", "string", "Optional transition reason."),
                     (
                         "reset_to_red",
                         "string",
                         "Audited reason to clear test locks and reset to awaiting-red.",
+                    ),
+                    (
+                        "candidate",
+                        "string",
+                        "Candidate summary for log-candidate.",
                     ),
                     (
                         "red_test_failed",
@@ -282,11 +364,7 @@ pub(super) fn build_tools_list() -> JsonValue {
             false,
             false,
         ),
-    ];
-
-    let mut result = BTreeMap::new();
-    result.insert("tools".to_string(), JsonValue::Array(tools));
-    JsonValue::Object(result)
+    ]
 }
 
 pub(super) fn handle_tools_call(
@@ -331,14 +409,43 @@ pub(super) fn handle_tools_call(
         "interlinked_query_symbol_contract" => {
             interlinked_query_symbol_contract(repo_root, args).map_err(map_drongo_tool_err)
         }
-        "interlinked_get_shard" => {
-            interlinked_get_shard(repo_root, args).map_err(map_drongo_tool_err)
-        }
         "interlinked_submit_ast_patch" => {
             interlinked_submit_ast_patch(repo_root, args).map_err(map_drongo_tool_err)
         }
+        "interlinked_tool_search" => {
+            let mut all = build_tools_list()
+                .get("tools")
+                .and_then(JsonValue::as_array)
+                .map(<[JsonValue]>::to_vec)
+                .unwrap_or_default();
+            all.extend(build_deferred_tools());
+            search_and_hydrate_tools(&all, args).map_err(map_action_tool_err)
+        }
+        "interlinked_read_file" => {
+            interlinked_read_file(repo_root, args).map_err(map_action_tool_err)
+        }
+        "interlinked_edit_file" => {
+            interlinked_edit_file(repo_root, args).map_err(map_action_tool_err)
+        }
+        "interlinked_get_shard" => {
+            let has_cst_args =
+                args.is_some_and(|a| a.get("path").is_some() || a.get("symbol").is_some());
+            let has_cortex_shard = args
+                .and_then(|a| a.get("shard"))
+                .and_then(JsonValue::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if has_cst_args && !has_cortex_shard {
+                interlinked_get_cst_shard(repo_root, args).map_err(map_drongo_tool_err)
+            } else {
+                interlinked_get_cortex_shard(registry, args).map_err(map_action_tool_err)
+            }
+        }
         "interlinked_transition" => {
-            interlinked_transition(repo_root, args).map_err(map_drongo_tool_err)
+            if args.is_some_and(|a| a.get("to").is_some()) {
+                interlinked_transition_action(repo_root, args).map_err(map_action_tool_err)
+            } else {
+                interlinked_transition_typestate(repo_root, args).map_err(map_drongo_tool_err)
+            }
         }
         _ => return rpc_error(req_id, -32602, &format!("Unknown tool: {name}")),
     };
@@ -1000,6 +1107,32 @@ fn tool_spec_annotated(
     JsonValue::Object(m)
 }
 
+fn deferred_tool_spec_annotated(
+    name: &str,
+    description: &str,
+    input_schema: JsonValue,
+    read_only_hint: bool,
+    destructive_hint: bool,
+) -> JsonValue {
+    let mut ann = BTreeMap::new();
+    ann.insert("readOnlyHint".to_string(), JsonValue::Bool(read_only_hint));
+    ann.insert(
+        "destructiveHint".to_string(),
+        JsonValue::Bool(destructive_hint),
+    );
+
+    let mut m = BTreeMap::new();
+    m.insert("name".to_string(), JsonValue::Str(name.to_string()));
+    m.insert(
+        "description".to_string(),
+        JsonValue::Str(description.to_string()),
+    );
+    m.insert("defer_loading".to_string(), JsonValue::Bool(true));
+    m.insert("inputSchema".to_string(), input_schema);
+    m.insert("annotations".to_string(), JsonValue::Object(ann));
+    JsonValue::Object(m)
+}
+
 fn empty_schema() -> JsonValue {
     object_schema(&[], &[])
 }
@@ -1126,6 +1259,13 @@ fn map_drongo_tool_err(err: DrongoToolError) -> ToolCallError {
     }
 }
 
+fn map_action_tool_err(err: ActionToolError) -> ToolCallError {
+    match err {
+        ActionToolError::InvalidParams(msg) => ToolCallError::InvalidParams(msg),
+        ActionToolError::Execution(msg) => ToolCallError::Execution(msg),
+    }
+}
+
 /// Measures the conservative BPE token footprint of the registered MCP tool catalog:
 /// `(total_wire_tokens, max_single_description_tokens)`.
 #[cfg(test)]
@@ -1151,7 +1291,8 @@ pub(super) fn measure_tool_catalog_bpe_tokens() -> (usize, usize) {
 mod tests {
     use super::*;
 
-    const EXPECTED_TOOL_COUNT: usize = 20;
+    const EXPECTED_TOOL_COUNT: usize = 19;
+    const EXPECTED_DEFERRED_TOOL_COUNT: usize = 4;
     const MCP_CATALOG_AMBIENT_TOKEN_CEILING: usize = 3_000;
     const MCP_PER_TOOL_DESCRIPTION_CEILING: usize = 180;
 
@@ -1189,10 +1330,19 @@ mod tests {
             "serialized tools/list catalog estimated at {full_wire_tokens} tokens (exceeds {MCP_CATALOG_AMBIENT_TOKEN_CEILING})"
         );
 
-        check_tool_annotations(tools, "interlinked_get_shard", true, false);
         check_tool_annotations(tools, "interlinked_query_symbol_contract", true, false);
         check_tool_annotations(tools, "interlinked_submit_ast_patch", false, false);
-        check_tool_annotations(tools, "interlinked_transition", false, false);
+        check_tool_annotations(tools, "interlinked_tool_search", true, false);
+
+        let deferred = build_deferred_tools();
+        assert_eq!(deferred.len(), EXPECTED_DEFERRED_TOOL_COUNT);
+        for d in &deferred {
+            assert_eq!(d.get("defer_loading"), Some(&JsonValue::Bool(true)));
+        }
+        check_tool_annotations(&deferred, "interlinked_read_file", true, false);
+        check_tool_annotations(&deferred, "interlinked_edit_file", false, false);
+        check_tool_annotations(&deferred, "interlinked_get_shard", true, false);
+        check_tool_annotations(&deferred, "interlinked_transition", false, false);
     }
 
     fn check_tool_annotations(
