@@ -1,24 +1,40 @@
-//! Zero-dependency post-quantum hybrid cryptography, AEAD, KDF, and Shamir threshold primitives.
+//! Zero-dependency post-quantum hybrid cryptography (`ML-KEM-768`, `ML-DSA-65`, `Ed25519`,
+//! `X25519`), AEAD, hashes (`BLAKE3`, `SHA-256`, `SHA-512`, `SHA3-256`, `SHA3-512`), KDF, and
+//! hardened Shamir threshold primitives.
 
 #![forbid(unsafe_code)]
 
 pub mod aead;
+pub mod ed25519;
 pub mod hashes;
 pub mod kdf;
 pub mod pq_hybrid;
+pub mod sha512;
 pub mod shamir;
 
 use std::fmt;
 
 pub use aead::{chacha20_poly1305_open, chacha20_poly1305_seal, ct_eq};
-pub use hashes::{blake3_hash, blake3_keyed, sha1_bytes, sha3_256, sha256_bytes, siphash24};
+pub use ed25519::{ed25519_public_key, ed25519_sign, ed25519_verify};
+pub use hashes::{
+    blake3_hash, blake3_keyed, hmac_sha256, sha1_bytes, sha3_256, sha3_512, sha256_bytes, siphash24,
+};
 pub use kdf::{argon2id_derive, hkdf_sha256, zeroize_slice};
 pub use pq_hybrid::{
     AgilePeerIdentity, AgilePeerKeypair, HybridKemCiphertext, HybridKemPublicKey,
-    HybridSignPublicKey, HybridSignature, SlhDsaPublicKey,
+    HybridKemSecretKey, HybridSignPublicKey, HybridSignSecretKey, HybridSignature,
+    ML_DSA65_PK_BYTES, ML_DSA65_SIG_BYTES, ML_DSA65_SK_BYTES, ML_KEM768_CT_BYTES,
+    ML_KEM768_DK_BYTES, ML_KEM768_EK_BYTES, ML_KEM768_SS_BYTES, MlDsa65PublicKey, MlDsa65SecretKey,
+    MlDsa65Signature, MlKem768Ciphertext, MlKem768PublicKey, MlKem768SecretKey, SlhDsaPublicKey,
+    hybrid_kem_decaps, hybrid_kem_encaps, hybrid_kem_keygen, hybrid_sign, hybrid_sign_keygen,
+    hybrid_verify, ml_dsa65_keygen, ml_dsa65_sign, ml_dsa65_verify, ml_kem768_decaps,
+    ml_kem768_encaps, ml_kem768_keygen,
 };
+pub use sha512::{Sha512Hasher, sha512_bytes};
 pub use shamir::{
-    ShamirShare, ZeroizingSecret32, shamir_combine, shamir_combine_zeroizing, shamir_split,
+    LockedShareBuffer, PageLockHook, PageUnlockHook, ShamirShare, ZeroizingSecret32,
+    shamir_combine, shamir_combine_locked, shamir_combine_zeroizing, shamir_split,
+    shamir_split_locked,
 };
 
 /// Returns the canonical crate identifier.
@@ -75,14 +91,20 @@ mod tests {
         let h_b3 = blake3_hash(b"root");
         let h_b3k = blake3_keyed(&[1u8; 32], b"root");
         let h_256 = sha256_bytes(b"abc");
+        let h_512 = sha512_bytes(b"abc");
         let h_1 = sha1_bytes(b"abc");
         let h_3 = sha3_256(b"abc");
         let sip = siphash24(1, 2, b"abc");
         assert!(!ct_eq(&h_b3, &h_b3k));
         assert_eq!(h_256.len(), 32);
+        assert_eq!(h_512.len(), 64);
         assert_eq!(h_1.len(), 20);
         assert_eq!(h_3.len(), 32);
         assert_ne!(sip, 0);
+
+        let ed_pk = ed25519_public_key(&[9u8; 32]);
+        let ed_sig = ed25519_sign(&[9u8; 32], b"root-ed25519");
+        assert!(ed25519_verify(&ed_pk, b"root-ed25519", &ed_sig));
 
         let mut okm = [0u8; 32];
         hkdf_sha256(b"salt", b"ikm", b"info", &mut okm);

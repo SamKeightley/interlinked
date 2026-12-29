@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod handshake;
+pub mod jwt_crypto;
 pub mod openpubkey;
 
 use std::fmt;
@@ -13,10 +14,12 @@ pub use handshake::{
     PendingResponderState, QUIC_AMPLIFICATION_FACTOR, ResponderHelloStep, RetryCookie,
     responder_process_client_hello,
 };
+pub use jwt_crypto::{EcP256JwkPublicKey, OidcJwkKey, RsaJwkPublicKey, parse_oidc_jwks_json};
 pub use openpubkey::{
-    JwtClaims, JwtHeader, OfflineJwksKeyring, OpenPubkeyAttestation, ParsedJwt, PkceS256Pair,
-    VerifiedOpkPrincipal, base64url_decode, base64url_encode, compute_opk_nonce, derive_pkce_s256,
-    parse_jwt, salted_principal_commitment, verify_openpubkey_attestation, verify_pkce_s256,
+    JwtClaims, JwtHeader, LoopbackPkceError, LoopbackPkceListener, OfflineJwksKeyring,
+    OpenPubkeyAttestation, ParsedJwt, PkceS256Pair, VerifiedOpkPrincipal, base64url_decode,
+    base64url_encode, compute_opk_nonce, derive_pkce_s256, parse_jwt, salted_principal_commitment,
+    verify_openpubkey_attestation, verify_pkce_s256,
 };
 
 /// Returns the canonical crate identifier.

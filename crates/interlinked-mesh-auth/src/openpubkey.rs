@@ -1,8 +1,14 @@
-//! Serverless `OpenPubkey` OAuth 2.1 `S256` PKCE verifier, `SHA3-256` device-key nonce binder,
-//! strict Base64url JWT parser, offline JWKS signature & commitment verifier, and salted
-//! `(iss, sub)` principal commitments.
+//! Serverless `OpenPubkey` OAuth 2.1 `S256` PKCE verifier, `127.0.0.1:0` loopback OAuth callback
+//! listener, `SHA3-256` device-key nonce binder, strict Base64url JWT parser, offline JWKS
+//! (`PQH-DSA`, `RS256`, `ES256`) signature & commitment verifier, and salted `(iss, sub)`
+//! principal commitments.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_crypto::{
@@ -12,11 +18,28 @@ use interlinked_crypto::{
 use interlinked_identity::IdentityNode;
 
 use crate::MeshAuthError;
+use crate::jwt_crypto::{EcP256JwkPublicKey, OidcJwkKey, RsaJwkPublicKey, parse_oidc_jwks_json};
 
 const OPK_JWT_SIGN_DOMAIN: &[u8] = b"interlinked.openpubkey.jwt_idp.v1";
 const OPK_CIC_SIGN_DOMAIN: &[u8] = b"interlinked.openpubkey.cic_pop.v1";
 const B64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const MAX_CALLBACK_HTTP_BYTES: usize = 8192;
+
+const LOOPBACK_SUCCESS_HTML: &str = concat!(
+    "<!doctype html><html><head><meta charset=\"utf-8\">",
+    "<title>Interlinked Sign-In Complete</title></head>",
+    "<body><h1>Authentication complete</h1>",
+    "<p>You may now close this browser tab and return to Interlinked.</p>",
+    "<script>window.close();</script></body></html>"
+);
+
+const LOOPBACK_ERROR_HTML: &str = concat!(
+    "<!doctype html><html><head><meta charset=\"utf-8\">",
+    "<title>Interlinked Sign-In Failed</title></head>",
+    "<body><h1>Authentication failed</h1>",
+    "<p>Invalid OAuth state or missing authorization code.</p></body></html>"
+);
 
 /// Encodes `data` as unpadded URL-safe Base64 (`RFC 4648 §5`).
 #[must_use]
@@ -127,6 +150,241 @@ pub fn verify_pkce_s256(
         return Err(MeshAuthError::PkceChallengeMismatch);
     }
     Ok(())
+}
+
+/// Errors emitted by [`LoopbackPkceListener`] while awaiting an OAuth 2.1 loopback redirect.
+#[derive(Debug)]
+pub enum LoopbackPkceError {
+    Io(io::Error),
+    TimedOut,
+    MalformedHttpRequest(&'static str),
+    OAuthProviderError(String),
+    StateMismatch,
+    MissingAuthorizationCode,
+}
+
+impl fmt::Display for LoopbackPkceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(err) => write!(f, "Loopback PKCE I/O error: {err}"),
+            Self::TimedOut => f.write_str("Timed out awaiting OAuth loopback callback"),
+            Self::MalformedHttpRequest(msg) => {
+                write!(f, "Malformed OAuth loopback HTTP request: {msg}")
+            }
+            Self::OAuthProviderError(err) => write!(f, "OIDC provider returned error: {err}"),
+            Self::StateMismatch => f.write_str("OAuth callback 'state' failed constant-time check"),
+            Self::MissingAuthorizationCode => {
+                f.write_str("OAuth callback missing 'code' query parameter")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LoopbackPkceError {}
+
+impl From<io::Error> for LoopbackPkceError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+/// Ephemeral `127.0.0.1:0` OAuth 2.1 PKCE redirect listener (`RFC 8252 §7.3`).
+pub struct LoopbackPkceListener {
+    listener: TcpListener,
+    port: u16,
+    redirect_uri: String,
+}
+
+impl LoopbackPkceListener {
+    /// Binds an ephemeral local socket on `127.0.0.1:0` and constructs its `/callback` URI.
+    pub fn bind() -> io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+        Ok(Self {
+            listener,
+            port,
+            redirect_uri,
+        })
+    }
+
+    /// Returns the OS-assigned loopback TCP port.
+    #[must_use]
+    pub const fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Returns the exact OAuth `redirect_uri` (`http://127.0.0.1:<port>/callback`).
+    #[must_use]
+    pub fn redirect_uri(&self) -> &str {
+        &self.redirect_uri
+    }
+
+    /// Accepts a single OAuth redirect HTTP request within `timeout`, verifies `expected_state`
+    /// in constant time, writes an HTML success/error response page, and returns the `code`.
+    pub fn accept_callback(
+        &self,
+        expected_state: &str,
+        timeout: Duration,
+    ) -> Result<String, LoopbackPkceError> {
+        let mut stream = self.accept_with_deadline(timeout)?;
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+
+        let raw_req = read_http_request_head(&mut stream)?;
+        let outcome = extract_verified_oauth_code(&raw_req, expected_state);
+        match outcome {
+            Ok(code) => {
+                let _ = write_http_html_response(&mut stream, "200 OK", LOOPBACK_SUCCESS_HTML);
+                Ok(code)
+            }
+            Err(err) => {
+                let _ =
+                    write_http_html_response(&mut stream, "400 Bad Request", LOOPBACK_ERROR_HTML);
+                Err(err)
+            }
+        }
+    }
+
+    fn accept_with_deadline(&self, timeout: Duration) -> Result<TcpStream, LoopbackPkceError> {
+        self.listener.set_nonblocking(true)?;
+        let started = Instant::now();
+        let poll = Duration::from_millis(5);
+        loop {
+            match self.listener.accept() {
+                Ok((stream, _peer)) => {
+                    stream.set_nonblocking(false)?;
+                    return Ok(stream);
+                }
+                Err(ref err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    let elapsed = started.elapsed();
+                    if elapsed >= timeout {
+                        return Err(LoopbackPkceError::TimedOut);
+                    }
+                    thread::sleep((timeout.saturating_sub(elapsed)).min(poll));
+                }
+                Err(err) => return Err(LoopbackPkceError::Io(err)),
+            }
+        }
+    }
+}
+
+fn read_http_request_head(stream: &mut TcpStream) -> Result<String, LoopbackPkceError> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 512];
+    loop {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        let keep = (MAX_CALLBACK_HTTP_BYTES.saturating_sub(buf.len())).min(n);
+        buf.extend_from_slice(&chunk[..keep]);
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() >= MAX_CALLBACK_HTTP_BYTES {
+            break;
+        }
+    }
+    if buf.is_empty() {
+        return Err(LoopbackPkceError::MalformedHttpRequest(
+            "empty HTTP request",
+        ));
+    }
+    std::str::from_utf8(&buf)
+        .map(str::to_string)
+        .map_err(|_| LoopbackPkceError::MalformedHttpRequest("non-UTF8 HTTP request line"))
+}
+
+fn extract_verified_oauth_code(
+    raw_http: &str,
+    expected_state: &str,
+) -> Result<String, LoopbackPkceError> {
+    let first_line = raw_http
+        .lines()
+        .next()
+        .ok_or(LoopbackPkceError::MalformedHttpRequest(
+            "missing request line",
+        ))?;
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+    if method != "GET" {
+        return Err(LoopbackPkceError::MalformedHttpRequest(
+            "expected HTTP GET callback",
+        ));
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if path != "/callback" {
+        return Err(LoopbackPkceError::MalformedHttpRequest(
+            "unexpected callback path",
+        ));
+    }
+
+    let params = parse_query_params(query);
+    if let Some(err_code) = params.get("error") {
+        return Err(LoopbackPkceError::OAuthProviderError(err_code.clone()));
+    }
+    let state = params
+        .get("state")
+        .ok_or(LoopbackPkceError::StateMismatch)?;
+    if expected_state.is_empty() || !ct_eq(state.as_bytes(), expected_state.as_bytes()) {
+        return Err(LoopbackPkceError::StateMismatch);
+    }
+    let code = params
+        .get("code")
+        .filter(|c| !c.is_empty())
+        .ok_or(LoopbackPkceError::MissingAuthorizationCode)?;
+    Ok(code.clone())
+}
+
+fn parse_query_params(query: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        map.insert(percent_decode(k), percent_decode(v));
+    }
+    map
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+        } else if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn write_http_html_response(stream: &mut TcpStream, status: &str, body: &str) -> io::Result<()> {
+    let resp = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(resp.as_bytes())?;
+    stream.flush()
 }
 
 /// Computes the 32-byte `OpenPubkey` OIDC `nonce` commitment binding `device_pk`, `alg`, and
@@ -273,10 +531,11 @@ pub fn parse_jwt(token: &str) -> Result<ParsedJwt, MeshAuthError> {
     })
 }
 
-/// Cached offline JWKS verification keyring mapping `(iss, kid)` to post-quantum hybrid IdP keys.
+/// Cached offline JWKS verification keyring mapping `(iss, kid)` to `PQH-DSA`, `RS256`, or `ES256`
+/// IdP signing keys.
 #[derive(Debug, Clone, Default)]
 pub struct OfflineJwksKeyring {
-    keys: BTreeMap<(String, String), HybridSignPublicKey>,
+    keys: BTreeMap<(String, String), OidcJwkKey>,
 }
 
 impl OfflineJwksKeyring {
@@ -286,20 +545,106 @@ impl OfflineJwksKeyring {
         Self::default()
     }
 
-    /// Registers a trusted offline JWKS signing key for `(issuer, kid)`.
+    /// Registers a trusted post-quantum hybrid signing key for `(issuer, kid)`.
     pub fn insert_key(
         &mut self,
         issuer: impl Into<String>,
         kid: impl Into<String>,
         pk: HybridSignPublicKey,
     ) {
-        self.keys.insert((issuer.into(), kid.into()), pk);
+        self.keys
+            .insert((issuer.into(), kid.into()), OidcJwkKey::HybridPq(pk));
     }
 
-    /// Looks up a cached signing key for `(issuer, kid)`.
+    /// Registers an algorithm-typed OIDC JWK (`PQH-DSA`, `RS256`, or `ES256`) for `(issuer, kid)`.
+    pub fn insert_oidc_key(
+        &mut self,
+        issuer: impl Into<String>,
+        kid: impl Into<String>,
+        key: OidcJwkKey,
+    ) {
+        self.keys.insert((issuer.into(), kid.into()), key);
+    }
+
+    /// Registers a validated RSA `RS256` public key for `(issuer, kid)`.
+    pub fn insert_rsa_jwk(
+        &mut self,
+        issuer: impl Into<String>,
+        kid: impl Into<String>,
+        rsa_pk: RsaJwkPublicKey,
+    ) {
+        self.insert_oidc_key(issuer, kid, OidcJwkKey::RsaRs256(rsa_pk));
+    }
+
+    /// Registers a validated NIST P-256 `ES256` public key for `(issuer, kid)`.
+    pub fn insert_ec_p256_jwk(
+        &mut self,
+        issuer: impl Into<String>,
+        kid: impl Into<String>,
+        ec_pk: EcP256JwkPublicKey,
+    ) {
+        self.insert_oidc_key(issuer, kid, OidcJwkKey::EcEs256(ec_pk));
+    }
+
+    /// Parses an RFC 7517 JWKS JSON document (`{"keys":[...]}`) and inserts all `RS256` / `ES256`
+    /// signing keys under `issuer`, returning the number of keys loaded.
+    pub fn load_jwks_json(
+        &mut self,
+        issuer: &str,
+        jwks_json: &str,
+    ) -> Result<usize, MeshAuthError> {
+        let parsed_keys = parse_oidc_jwks_json(jwks_json)?;
+        let count = parsed_keys.len();
+        for (kid, key) in parsed_keys {
+            self.insert_oidc_key(issuer.to_string(), kid, key);
+        }
+        Ok(count)
+    }
+
+    /// Looks up a cached post-quantum hybrid signing key for `(issuer, kid)`.
     #[must_use]
     pub fn get_key(&self, issuer: &str, kid: &str) -> Option<&HybridSignPublicKey> {
+        match self.keys.get(&(issuer.to_string(), kid.to_string()))? {
+            OidcJwkKey::HybridPq(pk) => Some(pk),
+            OidcJwkKey::RsaRs256(_) | OidcJwkKey::EcEs256(_) => None,
+        }
+    }
+
+    /// Looks up any cached OIDC JWK (`PQH-DSA`, `RS256`, or `ES256`) for `(issuer, kid)`.
+    #[must_use]
+    pub fn get_oidc_key(&self, issuer: &str, kid: &str) -> Option<&OidcJwkKey> {
         self.keys.get(&(issuer.to_string(), kid.to_string()))
+    }
+}
+
+fn verify_jwt_signature_with_key(
+    parsed: &ParsedJwt,
+    key: &OidcJwkKey,
+) -> Result<(), MeshAuthError> {
+    match (parsed.header.alg.as_str(), key) {
+        ("PQH-DSA", OidcJwkKey::HybridPq(idp_pk)) => {
+            let sig_arr: [u8; 96] = parsed
+                .signature_bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| MeshAuthError::InvalidJwtSignature)?;
+            if !AgilePeerIdentity::verify_sig(
+                idp_pk,
+                OPK_JWT_SIGN_DOMAIN,
+                parsed.signing_input.as_bytes(),
+                &HybridSignature(sig_arr),
+            ) {
+                return Err(MeshAuthError::InvalidJwtSignature);
+            }
+            Ok(())
+        }
+        ("RS256", OidcJwkKey::RsaRs256(rsa_pk)) => {
+            rsa_pk.verify_rs256(parsed.signing_input.as_bytes(), &parsed.signature_bytes)
+        }
+        ("ES256", OidcJwkKey::EcEs256(ec_pk)) => {
+            ec_pk.verify_es256(parsed.signing_input.as_bytes(), &parsed.signature_bytes)
+        }
+        _ => Err(MeshAuthError::ForbiddenJwtAlgorithm),
     }
 }
 
@@ -350,12 +695,23 @@ impl OpenPubkeyAttestation {
         let signing_input = format!("{hdr_b64}.{pay_b64}");
         let idp_sig = idp_kp.sign(OPK_JWT_SIGN_DOMAIN, signing_input.as_bytes());
         let id_token = format!("{signing_input}.{}", base64url_encode(&idp_sig.0));
-        let cic_device_sig = device_kp.sign(OPK_CIC_SIGN_DOMAIN, id_token.as_bytes());
+        Self::from_oidc_id_token(id_token, device_kp, cic_alg, cic_salt)
+    }
 
+    /// Wraps an already-signed OIDC `id_token` (`RS256`, `ES256`, or `PQH-DSA`) whose `nonce`
+    /// commits to `device_kp` with a hardware-bound CIC device proof-of-possession signature.
+    #[must_use]
+    pub fn from_oidc_id_token(
+        id_token: String,
+        device_kp: &AgilePeerKeypair,
+        cic_alg: &str,
+        cic_salt: [u8; 16],
+    ) -> Self {
+        let cic_device_sig = device_kp.sign(OPK_CIC_SIGN_DOMAIN, id_token.as_bytes());
         Self {
             id_token,
             device_key_id: device_kp.identity().key_id,
-            device_pk,
+            device_pk: device_kp.identity().sign_pub,
             cic_alg: cic_alg.to_string(),
             cic_salt,
             cic_device_sig,
@@ -374,7 +730,7 @@ pub struct VerifiedOpkPrincipal {
 
 /// Verifies an [`OpenPubkeyAttestation`] **100% offline** against `jwks`:
 /// 1. Parses the JWT and checks `iss == expected_issuer` and `now_unix_secs < exp`.
-/// 2. Verifies the IdP's offline JWKS signature over `header.payload`.
+/// 2. Verifies the IdP's offline JWKS signature (`RS256`, `ES256`, or `PQH-DSA`) over `header.payload`.
 /// 3. Recomputes `compute_opk_nonce(device_pk, cic_alg, cic_salt)` and checks constant-time parity
 ///    against `claims.nonce`.
 /// 4. Verifies the device key's Client-Issued Credential proof-of-possession signature (and
@@ -404,22 +760,10 @@ pub fn verify_openpubkey_attestation(
         .kid
         .as_deref()
         .ok_or(MeshAuthError::MissingJwtClaim("kid"))?;
-    let idp_pk = jwks
-        .get_key(&parsed.claims.iss, kid)
+    let idp_key = jwks
+        .get_oidc_key(&parsed.claims.iss, kid)
         .ok_or(MeshAuthError::UnknownJwksKey)?;
-    let sig_arr: [u8; 96] = parsed
-        .signature_bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| MeshAuthError::InvalidJwtSignature)?;
-    if !AgilePeerIdentity::verify_sig(
-        idp_pk,
-        OPK_JWT_SIGN_DOMAIN,
-        parsed.signing_input.as_bytes(),
-        &HybridSignature(sig_arr),
-    ) {
-        return Err(MeshAuthError::InvalidJwtSignature);
-    }
+    verify_jwt_signature_with_key(&parsed, idp_key)?;
 
     let expected_nonce = base64url_encode(&compute_opk_nonce(
         &attestation.device_pk,
@@ -463,6 +807,9 @@ pub fn verify_openpubkey_attestation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jwt_crypto::{
+        test_only_es256_sign_deterministic, test_only_rs256_mersenne_3482_keypair_and_sign,
+    };
 
     #[test]
     fn pkce_s256_rfc7636_roundtrip_and_rejection() {
@@ -561,6 +908,205 @@ mod tests {
             ),
             Err(MeshAuthError::OpkNonceMismatch)
         );
+    }
+
+    #[test]
+    fn openpubkey_verifies_es256_jwks_end_to_end_and_rejects_tampering() {
+        let device_kp = AgilePeerKeypair::from_seed(&[0x44u8; 32]);
+        let cic_salt = [0x99u8; 16];
+        let nonce_b64 = base64url_encode(&compute_opk_nonce(
+            &device_kp.identity().sign_pub,
+            "PQH-DSA",
+            &cic_salt,
+        ));
+
+        let hdr_b64 = base64url_encode(br#"{"alg":"ES256","kid":"gh-es256-1","typ":"JWT"}"#);
+        let payload_str = format!(
+            r#"{{"iss":"https://token.actions.githubusercontent.com","sub":"repo:org/app:ref:refs/heads/main","nonce":"{nonce_b64}","exp":2500000}}"#
+        );
+        let pay_b64 = base64url_encode(payload_str.as_bytes());
+        let signing_input = format!("{hdr_b64}.{pay_b64}");
+
+        let d_bytes = [0x2Au8; 32];
+        let k_bytes = [0x5Bu8; 32];
+        let (qx, qy, sig) =
+            test_only_es256_sign_deterministic(&d_bytes, &k_bytes, signing_input.as_bytes());
+
+        let jwks_json = format!(
+            r#"{{"keys":[{{"kty":"EC","crv":"P-256","use":"sig","kid":"gh-es256-1","x":"{}","y":"{}"}}]}}"#,
+            base64url_encode(&qx),
+            base64url_encode(&qy)
+        );
+        let mut jwks = OfflineJwksKeyring::new();
+        assert_eq!(
+            jwks.load_jwks_json("https://token.actions.githubusercontent.com", &jwks_json)
+                .unwrap(),
+            1
+        );
+
+        let id_token = format!("{signing_input}.{}", base64url_encode(&sig));
+        let att =
+            OpenPubkeyAttestation::from_oidc_id_token(id_token, &device_kp, "PQH-DSA", cic_salt);
+        let verified = verify_openpubkey_attestation(
+            &att,
+            &jwks,
+            "https://token.actions.githubusercontent.com",
+            2_000_000,
+            &[0x33u8; 32],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            verified.issuer,
+            "https://token.actions.githubusercontent.com"
+        );
+
+        // Tampered payload with re-signed device CIC must fail offline ES256 JWKS verification!
+        let bad_pay = base64url_encode(
+            format!(
+                r#"{{"iss":"https://token.actions.githubusercontent.com","sub":"repo:evil/app","nonce":"{nonce_b64}","exp":2500000}}"#
+            )
+            .as_bytes(),
+        );
+        let forged_token = format!("{hdr_b64}.{bad_pay}.{}", base64url_encode(&sig));
+        let forged_att = OpenPubkeyAttestation::from_oidc_id_token(
+            forged_token,
+            &device_kp,
+            "PQH-DSA",
+            cic_salt,
+        );
+        assert_eq!(
+            verify_openpubkey_attestation(
+                &forged_att,
+                &jwks,
+                "https://token.actions.githubusercontent.com",
+                2_000_000,
+                &[0x33u8; 32],
+                None,
+            ),
+            Err(MeshAuthError::InvalidJwtSignature)
+        );
+    }
+
+    #[test]
+    fn openpubkey_verifies_rs256_jwks_end_to_end_and_rejects_tampering() {
+        let device_kp = AgilePeerKeypair::from_seed(&[0x66u8; 32]);
+        let cic_salt = [0xABu8; 16];
+        let nonce_b64 = base64url_encode(&compute_opk_nonce(
+            &device_kp.identity().sign_pub,
+            "PQH-DSA",
+            &cic_salt,
+        ));
+
+        let hdr_b64 = base64url_encode(br#"{"alg":"RS256","kid":"goog-rs256-1","typ":"JWT"}"#);
+        let payload_str = format!(
+            r#"{{"iss":"https://accounts.google.com","sub":"10987654321","nonce":"{nonce_b64}","exp":2500000}}"#
+        );
+        let pay_b64 = base64url_encode(payload_str.as_bytes());
+        let signing_input = format!("{hdr_b64}.{pay_b64}");
+
+        let (n_be, e_be, sig_be) =
+            test_only_rs256_mersenne_3482_keypair_and_sign(signing_input.as_bytes());
+        let jwks_json = format!(
+            r#"{{"keys":[{{"kty":"RSA","use":"sig","kid":"goog-rs256-1","n":"{}","e":"{}"}}]}}"#,
+            base64url_encode(&n_be),
+            base64url_encode(&e_be)
+        );
+
+        let mut jwks = OfflineJwksKeyring::new();
+        assert_eq!(
+            jwks.load_jwks_json("https://accounts.google.com", &jwks_json)
+                .unwrap(),
+            1
+        );
+
+        let id_token = format!("{signing_input}.{}", base64url_encode(&sig_be));
+        let att =
+            OpenPubkeyAttestation::from_oidc_id_token(id_token, &device_kp, "PQH-DSA", cic_salt);
+        let verified = verify_openpubkey_attestation(
+            &att,
+            &jwks,
+            "https://accounts.google.com",
+            2_000_000,
+            &[0x19u8; 32],
+            None,
+        )
+        .unwrap();
+        assert_eq!(verified.issuer, "https://accounts.google.com");
+
+        // Tampered RS256 payload must be rejected!
+        let bad_pay = base64url_encode(
+            format!(
+                r#"{{"iss":"https://accounts.google.com","sub":"attacker","nonce":"{nonce_b64}","exp":2500000}}"#
+            )
+            .as_bytes(),
+        );
+        let bad_tok = format!("{hdr_b64}.{bad_pay}.{}", base64url_encode(&sig_be));
+        let bad_att =
+            OpenPubkeyAttestation::from_oidc_id_token(bad_tok, &device_kp, "PQH-DSA", cic_salt);
+        assert_eq!(
+            verify_openpubkey_attestation(
+                &bad_att,
+                &jwks,
+                "https://accounts.google.com",
+                2_000_000,
+                &[0x19u8; 32],
+                None,
+            ),
+            Err(MeshAuthError::InvalidJwtSignature)
+        );
+    }
+
+    #[test]
+    fn loopback_pkce_listener_accepts_valid_redirect_and_rejects_bad_state() {
+        let listener = LoopbackPkceListener::bind().unwrap();
+        let port = listener.port();
+        assert!(port > 0);
+        assert_eq!(
+            listener.redirect_uri(),
+            format!("http://127.0.0.1:{port}/callback")
+        );
+
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .write_all(
+                    b"GET /callback?code=auth_code_xyz%2B123&state=csrf_state_token_99 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                )
+                .unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            resp
+        });
+
+        let code = listener
+            .accept_callback("csrf_state_token_99", Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(code, "auth_code_xyz+123");
+        let html_resp = client.join().unwrap();
+        assert!(html_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(html_resp.contains("window.close()"));
+
+        // State mismatch returns HTTP 400 and StateMismatch error
+        let listener2 = LoopbackPkceListener::bind().unwrap();
+        let port2 = listener2.port();
+        let bad_client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port2)).unwrap();
+            stream
+                .write_all(
+                    b"GET /callback?code=stolen_code&state=wrong_state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                )
+                .unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            resp
+        });
+        let err = listener2
+            .accept_callback("expected_state", Duration::from_secs(5))
+            .unwrap_err();
+        assert!(matches!(err, LoopbackPkceError::StateMismatch));
+        let err_html = bad_client.join().unwrap();
+        assert!(err_html.starts_with("HTTP/1.1 400 Bad Request"));
     }
 
     #[test]

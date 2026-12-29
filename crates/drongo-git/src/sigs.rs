@@ -14,6 +14,9 @@ use interlinked_policy::{Decision, evaluate_command};
 use interlinked_sandbox::{ExecRequest, ExecResult, NetworkMode, run_sandboxed_with_network};
 
 use crate::GitError;
+use crate::ed25519_ssh::{
+    build_sshsig_signed_data, ed25519_public_key_from_seed, ed25519_sign, ed25519_verify,
+};
 
 /// Domain-separation label for `drongosig-pq` commit and `ShadowCapsule` signatures.
 pub const DRONGO_PQ_SIG_DOMAIN: &[u8] = b"drongosig-pq-v1";
@@ -67,6 +70,10 @@ pub struct ParsedSshSig {
 
 /// Parses an OpenSSH `-----BEGIN SSH SIGNATURE-----` PEM armor block in pure Rust.
 pub fn parse_sshsig_pem(pem: &str) -> Result<ParsedSshSig, GitError> {
+    parse_sshsig_pem_with_reserved(pem).map(|(parsed, _reserved)| parsed)
+}
+
+fn parse_sshsig_pem_with_reserved(pem: &str) -> Result<(ParsedSshSig, Vec<u8>), GitError> {
     let raw = extract_pem_payload(pem, SSHSIG_BEGIN, SSHSIG_END)?;
     if raw.len() < 10 || &raw[..6] != b"SSHSIG" {
         return Err(GitError::SignatureInvalid(
@@ -88,7 +95,7 @@ pub fn parse_sshsig_pem(pem: &str) -> Result<ParsedSshSig, GitError> {
             "SSHSIG namespace must not be empty".to_string(),
         ));
     }
-    let _reserved = read_ssh_bytes(&raw, &mut pos)?;
+    let reserved = read_ssh_bytes(&raw, &mut pos)?.to_vec();
     let hash_algorithm = read_ssh_string(&raw, &mut pos)?;
     if !matches!(hash_algorithm.as_str(), "sha256" | "sha512") {
         return Err(GitError::SignatureInvalid(format!(
@@ -105,15 +112,18 @@ pub fn parse_sshsig_pem(pem: &str) -> Result<ParsedSshSig, GitError> {
     let (key_type, public_key) = parse_nested_ssh_pair(pubkey_blob, "public key")?;
     let (sig_type, signature) = parse_nested_ssh_pair(sig_blob, "signature")?;
 
-    Ok(ParsedSshSig {
-        version,
-        key_type,
-        public_key,
-        namespace,
-        hash_algorithm,
-        sig_type,
-        signature,
-    })
+    Ok((
+        ParsedSshSig {
+            version,
+            key_type,
+            public_key,
+            namespace,
+            hash_algorithm,
+            sig_type,
+            signature,
+        },
+        reserved,
+    ))
 }
 
 /// Encodes a [`ParsedSshSig`] into an OpenSSH `SSHSIG` PEM armor block.
@@ -178,6 +188,110 @@ fn match_single_allowed_line(line: &str, key_type: &str, expected_wire: &[u8]) -
     (decoded == expected_wire).then(|| principal.to_string())
 }
 
+/// Signs `payload` as an OpenSSH `PROTOCOL.sshsig` v1 `ssh-ed25519` (`sha512`) PEM signature block.
+#[must_use]
+pub fn sign_sshsig_ed25519(seed: &[u8; 32], namespace: &str, payload: &[u8]) -> String {
+    let pub_key = ed25519_public_key_from_seed(seed);
+    let signed_data =
+        build_sshsig_signed_data(namespace, b"", "sha512", payload).unwrap_or_default();
+    let sig = ed25519_sign(seed, &signed_data);
+    let envelope = ParsedSshSig {
+        version: 1,
+        key_type: "ssh-ed25519".to_string(),
+        public_key: pub_key.to_vec(),
+        namespace: namespace.to_string(),
+        hash_algorithm: "sha512".to_string(),
+        sig_type: "ssh-ed25519".to_string(),
+        signature: sig.to_vec(),
+    };
+    encode_sshsig_pem(&envelope)
+}
+
+/// Cryptographically verifies a [`ParsedSshSig`] (`ssh-ed25519`, `sha512` / `sha256`) over
+/// `payload` under `expected_namespace`, returning the verified 32-byte `Ed25519` public key.
+pub fn verify_sshsig_parsed(
+    parsed: &ParsedSshSig,
+    expected_namespace: &str,
+    payload: &[u8],
+) -> Result<[u8; 32], GitError> {
+    verify_sshsig_with_reserved(parsed, b"", expected_namespace, payload)
+}
+
+fn verify_sshsig_with_reserved(
+    parsed: &ParsedSshSig,
+    reserved: &[u8],
+    expected_namespace: &str,
+    payload: &[u8],
+) -> Result<[u8; 32], GitError> {
+    if parsed.version != 1 {
+        return Err(GitError::SignatureInvalid(format!(
+            "unsupported SSHSIG version {}",
+            parsed.version
+        )));
+    }
+    if parsed.namespace != expected_namespace {
+        return Err(GitError::SignatureInvalid(format!(
+            "SSHSIG namespace '{}' != expected '{}'",
+            parsed.namespace, expected_namespace
+        )));
+    }
+    if parsed.key_type != "ssh-ed25519" || parsed.sig_type != "ssh-ed25519" {
+        return Err(GitError::SignatureInvalid(format!(
+            "unsupported SSHSIG key/signature algorithm '{}/{}' (expected ssh-ed25519)",
+            parsed.key_type, parsed.sig_type
+        )));
+    }
+    let pk: [u8; 32] = parsed.public_key.as_slice().try_into().map_err(|_| {
+        GitError::SignatureInvalid("ssh-ed25519 public key must be 32 bytes".to_string())
+    })?;
+    let sig: [u8; 64] = parsed.signature.as_slice().try_into().map_err(|_| {
+        GitError::SignatureInvalid("ssh-ed25519 signature must be 64 bytes".to_string())
+    })?;
+
+    let signed_data =
+        build_sshsig_signed_data(&parsed.namespace, reserved, &parsed.hash_algorithm, payload)?;
+    if !ed25519_verify(&pk, &signed_data, &sig) {
+        return Err(GitError::SignatureInvalid(
+            "SSHSIG ssh-ed25519 cryptographic signature verification failed".to_string(),
+        ));
+    }
+    Ok(pk)
+}
+
+/// Parses and cryptographically verifies an OpenSSH `-----BEGIN SSH SIGNATURE-----` PEM envelope
+/// against its embedded `ssh-ed25519` public key and `payload`.
+pub fn verify_sshsig_pem(
+    pem: &str,
+    expected_namespace: &str,
+    payload: &[u8],
+) -> Result<ParsedSshSig, GitError> {
+    let (parsed, reserved) = parse_sshsig_pem_with_reserved(pem)?;
+    let _ = verify_sshsig_with_reserved(&parsed, &reserved, expected_namespace, payload)?;
+    Ok(parsed)
+}
+
+/// Extracts the `gpgsig` header from raw Git commit bytes, reconstructs the canonical unsigned
+/// commit payload, cryptographically verifies its `ssh-ed25519` `SSHSIG` envelope under namespace
+/// `"git"`, and optionally authorizes the signer against `allowed_signers`.
+pub fn verify_sshsig_commit(
+    raw_commit: &[u8],
+    allowed_signers: Option<&str>,
+) -> Result<(ParsedSshSig, Option<String>), GitError> {
+    let (sig_armor, unsigned_commit) = split_commit_gpgsig(raw_commit)?;
+    let parsed = verify_sshsig_pem(&sig_armor, "git", unsigned_commit.as_bytes())?;
+    let matched_principal = if let Some(allowed_text) = allowed_signers {
+        let Some(principal) = match_ssh_allowed_signer(allowed_text, "git", &parsed) else {
+            return Err(GitError::SignatureInvalid(
+                "SSHSIG public key not present in allowed_signers for namespace 'git'".to_string(),
+            ));
+        };
+        Some(principal)
+    } else {
+        None
+    };
+    Ok((parsed, matched_principal))
+}
+
 /// Signs `payload` with `keypair` under `DRONGO_PQ_SIG_DOMAIN` and returns a
 /// `-----BEGIN DRONGO PQ SIGNATURE-----` PEM armor block (`64B pub || 96B sig`).
 #[must_use]
@@ -233,6 +347,11 @@ pub fn verify_drongo_pq_commit(
     raw_commit: &[u8],
     expected_pub: Option<&HybridSignPublicKey>,
 ) -> Result<HybridSignPublicKey, GitError> {
+    let (sig_armor, unsigned_commit) = split_commit_gpgsig(raw_commit)?;
+    verify_drongo_pq(&sig_armor, unsigned_commit.as_bytes(), expected_pub)
+}
+
+fn split_commit_gpgsig(raw_commit: &[u8]) -> Result<(String, String), GitError> {
     let text = std::str::from_utf8(raw_commit)
         .map_err(|_| GitError::CorruptObject("non-UTF8 signed commit".to_string()))?;
     let (hdr_block, body) = text.split_once("\n\n").ok_or_else(|| {
@@ -268,7 +387,7 @@ pub fn verify_drongo_pq_commit(
     let mut unsigned_commit = unsigned_lines.join("\n");
     unsigned_commit.push_str("\n\n");
     unsigned_commit.push_str(body);
-    verify_drongo_pq(&sig_armor, unsigned_commit.as_bytes(), expected_pub)
+    Ok((sig_armor, unsigned_commit))
 }
 
 // ---------------------------------------------------------------------------
@@ -685,6 +804,57 @@ mod tests {
             Some("sam@interlinked.dev")
         );
         assert_eq!(match_ssh_allowed_signer(&allowed, "file", &parsed), None);
+    }
+
+    #[test]
+    fn sshsig_ed25519_cryptographic_verification_and_bit_flip_rejection() {
+        let seed = [0x3C; 32];
+        let pk = ed25519_public_key_from_seed(&seed);
+        let mut commit = GitCommit {
+            tree: GitOid20([0x22; 20]),
+            parents: vec![GitOid20([0x33; 20])],
+            author: "Sam <sam@interlinked.dev> 1767000123 +0000".to_string(),
+            committer: "Sam <sam@interlinked.dev> 1767000123 +0000".to_string(),
+            extra_headers: vec![],
+            message: "feat(git): verify real SSHSIG Ed25519 commit signatures\n".to_string(),
+        };
+        let unsigned_payload = encode_commit(&commit);
+        let pem = sign_sshsig_ed25519(&seed, "git", &unsigned_payload);
+
+        let verified = verify_sshsig_pem(&pem, "git", &unsigned_payload).unwrap();
+        assert_eq!(verified.public_key, pk);
+        assert!(verify_sshsig_pem(&pem, "file", &unsigned_payload).is_err());
+
+        // 1-bit payload tampering must fail verification!
+        let mut tampered_payload = unsigned_payload.clone();
+        let last_idx = tampered_payload.len() - 2;
+        tampered_payload[last_idx] ^= 0x01;
+        assert!(verify_sshsig_pem(&pem, "git", &tampered_payload).is_err());
+
+        // 1-bit signature tampering inside PEM must fail verification!
+        let mut bad_parsed = verified;
+        bad_parsed.signature[9] ^= 0x04;
+        let bad_pem = encode_sshsig_pem(&bad_parsed);
+        assert!(verify_sshsig_pem(&bad_pem, "git", &unsigned_payload).is_err());
+
+        // End-to-end signed Git commit + allowed_signers authorization
+        let mut key_wire = Vec::new();
+        write_ssh_bytes(&mut key_wire, b"ssh-ed25519");
+        write_ssh_bytes(&mut key_wire, &pk);
+        let allowed_signers = format!(
+            "sam@interlinked.dev namespaces=\"git\" ssh-ed25519 {}\n",
+            base64_encode(&key_wire)
+        );
+        commit.extra_headers.push(("gpgsig".to_string(), pem));
+        let signed_commit = encode_commit(&commit);
+        let (_parsed_ok, principal) =
+            verify_sshsig_commit(&signed_commit, Some(&allowed_signers)).unwrap();
+        assert_eq!(principal.as_deref(), Some("sam@interlinked.dev"));
+
+        let mut tampered_commit = signed_commit;
+        let end = tampered_commit.len() - 2;
+        tampered_commit[end] ^= 0x01;
+        assert!(verify_sshsig_commit(&tampered_commit, Some(&allowed_signers)).is_err());
     }
 
     #[test]

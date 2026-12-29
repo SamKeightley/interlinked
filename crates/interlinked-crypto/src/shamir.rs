@@ -1,5 +1,6 @@
 //! Exact `GF(2^8)` Shamir Secret Sharing over the Rijndael/AES irreducible polynomial
-//! `x^8 + x^4 + x^3 + x + 1` (`0x11b`).
+//! `x^8 + x^4 + x^3 + x + 1` (`0x11b`), plus [`ZeroizingSecret32`] and [`LockedShareBuffer`]
+//! secret memory hardening.
 //!
 //! Uses constant-time branchless field multiplication and Fermat's Little Theorem (`a^254`)
 //! inversion with zero lookup tables (preventing cache-timing side-channels).
@@ -292,6 +293,232 @@ pub fn shamir_combine_zeroizing(shares: &[ShamirShare]) -> Result<ZeroizingSecre
     Ok(secret)
 }
 
+/// Optional callback invoked by [`LockedShareBuffer`] to pin sensitive share pages in physical RAM
+/// (e.g. via an outer OS `VirtualLock`/`mlock` adapter). Returns `true` when page locking succeeded.
+pub type PageLockHook = fn(&[u8]) -> bool;
+
+/// Optional callback invoked by [`LockedShareBuffer`] on `Drop` **after** zeroization completes.
+pub type PageUnlockHook = fn(&[u8]);
+
+/// Hardened fixed-allocation Shamir threshold share container enforcing:
+/// - Non-reallocating `Box<[u8]>` backing storage
+/// - `std::hint::black_box` + `compiler_fence(Ordering::SeqCst)` zeroization on `Drop`
+/// - `Debug` and `Display` secret redaction
+/// - Optional [`PageLockHook`] / [`PageUnlockHook`] integration without `unsafe` code
+pub struct LockedShareBuffer {
+    index: u8,
+    data: Box<[u8]>,
+    page_locked: bool,
+    unlock_hook: Option<PageUnlockHook>,
+}
+
+impl LockedShareBuffer {
+    /// Wraps a `32`-byte share slice at non-zero `GF(2^8)` abscissa `index` (`1..=255`).
+    pub fn from_bytes(index: u8, bytes: &[u8]) -> Result<Self, CryptoError> {
+        Self::from_bytes_with_hooks(index, bytes, None, None)
+    }
+
+    /// Wraps a `32`-byte share slice at `index` and invokes optional `(lock_hook, unlock_hook)`.
+    pub fn from_bytes_with_hooks(
+        index: u8,
+        bytes: &[u8],
+        lock_hook: Option<PageLockHook>,
+        unlock_hook: Option<PageUnlockHook>,
+    ) -> Result<Self, CryptoError> {
+        if index == 0 {
+            return Err(CryptoError::InvalidShamirParams(
+                "Shamir share index 0 is forbidden",
+            ));
+        }
+        if bytes.len() != SECRET_LEN {
+            return Err(CryptoError::MismatchedShareLength);
+        }
+        let data: Box<[u8]> = bytes.into();
+        let page_locked = lock_hook.is_some_and(|lock| lock(&data));
+        Ok(Self {
+            index,
+            data,
+            page_locked,
+            unlock_hook,
+        })
+    }
+
+    /// Consumes a [`ShamirShare`], copying its payload into a non-reallocating [`LockedShareBuffer`]
+    /// and zeroizing the source `Vec<u8>` buffer before dropping it.
+    pub fn from_share(share: ShamirShare) -> Result<Self, CryptoError> {
+        Self::from_share_with_hooks(share, None, None)
+    }
+
+    /// Consumes a [`ShamirShare`] with optional `(lock_hook, unlock_hook)`, zeroizing the source buffer.
+    pub fn from_share_with_hooks(
+        mut share: ShamirShare,
+        lock_hook: Option<PageLockHook>,
+        unlock_hook: Option<PageUnlockHook>,
+    ) -> Result<Self, CryptoError> {
+        let res = Self::from_bytes_with_hooks(share.index, &share.data, lock_hook, unlock_hook);
+        wipe_vec_before_truncate(&mut share.data);
+        res
+    }
+
+    /// Non-zero `GF(2^8)` share abscissa (`1..=255`).
+    #[must_use]
+    pub const fn index(&self) -> u8 {
+        self.index
+    }
+
+    /// Borrows the protected share payload bytes.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// Byte length of the protected share payload (`32`).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    /// Returns `true` if the share buffer has zero length.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    /// Whether an attached [`PageLockHook`] reported active physical-page locking.
+    #[must_use]
+    pub const fn is_page_locked(&self) -> bool {
+        self.page_locked
+    }
+
+    /// Materializes a [`ShamirShare`] view for compatibility with [`shamir_combine`].
+    #[must_use]
+    pub fn to_shamir_share(&self) -> ShamirShare {
+        ShamirShare {
+            index: self.index,
+            data: self.data.to_vec(),
+        }
+    }
+}
+
+impl fmt::Debug for LockedShareBuffer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LockedShareBuffer")
+            .field("index", &self.index)
+            .field("len", &self.data.len())
+            .field("page_locked", &self.page_locked)
+            .field("data", &"<redacted>")
+            .finish()
+    }
+}
+
+impl fmt::Display for LockedShareBuffer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "LockedShareBuffer(index={}, len={}, locked={}, data=<redacted>)",
+            self.index,
+            self.data.len(),
+            self.page_locked
+        )
+    }
+}
+
+impl Drop for LockedShareBuffer {
+    fn drop(&mut self) {
+        for byte in &mut *self.data {
+            *byte = std::hint::black_box(0u8);
+        }
+        self.index = std::hint::black_box(0u8);
+        std::hint::black_box(&mut *self.data);
+        compiler_fence(Ordering::SeqCst);
+        if self.page_locked
+            && let Some(unlock) = self.unlock_hook
+        {
+            unlock(&self.data);
+        }
+    }
+}
+
+/// Splits a 32-byte `secret` directly into hardened [`LockedShareBuffer`] shares, wiping all
+/// intermediate buffers before returning.
+pub fn shamir_split_locked(
+    secret: &[u8; 32],
+    threshold: u8,
+    shares: u8,
+    seed: &[u8; 32],
+    hooks: Option<(PageLockHook, PageUnlockHook)>,
+) -> Result<Vec<LockedShareBuffer>, CryptoError> {
+    let raw_shares = shamir_split(secret, threshold, shares, seed)?;
+    let (lock_hook, unlock_hook) = match hooks {
+        Some((l, u)) => (Some(l), Some(u)),
+        None => (None, None),
+    };
+    let mut locked = Vec::with_capacity(raw_shares.len());
+    for raw in raw_shares {
+        locked.push(LockedShareBuffer::from_share_with_hooks(
+            raw,
+            lock_hook,
+            unlock_hook,
+        )?);
+    }
+    Ok(locked)
+}
+
+/// Reconstructs the 32-byte secret directly from at least `threshold` [`LockedShareBuffer`]s
+/// without cloning heap share vectors.
+pub fn shamir_combine_locked(
+    shares: &[LockedShareBuffer],
+    threshold: u8,
+) -> Result<[u8; 32], CryptoError> {
+    if threshold < 2 {
+        return Err(CryptoError::InvalidShamirParams(
+            "Shamir threshold must be >= 2",
+        ));
+    }
+    let k = usize::from(threshold);
+    if shares.len() < k {
+        return Err(CryptoError::InvalidShamirParams(
+            "Insufficient Shamir shares for threshold",
+        ));
+    }
+
+    let active = &shares[..k];
+    let mut xs = Vec::with_capacity(k);
+    for share in active {
+        if share.index == 0 {
+            return Err(CryptoError::InvalidShamirParams(
+                "Shamir share index 0 is forbidden",
+            ));
+        }
+        if share.data.len() != SECRET_LEN {
+            return Err(CryptoError::MismatchedShareLength);
+        }
+        if xs.contains(&share.index) {
+            return Err(CryptoError::DuplicateShamirShareIndex(share.index));
+        }
+        xs.push(share.index);
+    }
+
+    let mut weights = lagrange_weights_at_zero(&xs);
+    let mut secret = [0u8; SECRET_LEN];
+    for (byte_pos, dst) in secret.iter_mut().enumerate() {
+        let mut acc = 0u8;
+        for (share, &w) in active.iter().zip(weights.iter()) {
+            let mut term = gf256_mul(share.data[byte_pos], w);
+            acc ^= term;
+            term = std::hint::black_box(0u8);
+            std::hint::black_box(&term);
+        }
+        *dst = acc;
+        acc = std::hint::black_box(0u8);
+        std::hint::black_box(&acc);
+    }
+    zeroize_slice(&mut weights);
+    zeroize_slice(&mut xs);
+    compiler_fence(Ordering::SeqCst);
+    Ok(secret)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +680,57 @@ mod tests {
         drop(z_exact);
         drop(z_all);
         drop(shares);
+    }
+
+    #[test]
+    fn locked_share_buffer_redacts_display_debug_and_zeroizes_before_page_unlock_on_drop() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        static LOCK_CALLED: AtomicUsize = AtomicUsize::new(0);
+        static UNLOCK_CALLED: AtomicUsize = AtomicUsize::new(0);
+        static UNLOCK_SAW_ALL_ZERO: AtomicBool = AtomicBool::new(false);
+
+        fn mock_lock(buf: &[u8]) -> bool {
+            assert_eq!(buf.len(), 32);
+            assert!(buf.iter().any(|&b| b != 0));
+            LOCK_CALLED.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+
+        fn mock_unlock(buf: &[u8]) {
+            UNLOCK_SAW_ALL_ZERO.store(buf.iter().all(|&b| b == 0), Ordering::SeqCst);
+            UNLOCK_CALLED.fetch_add(1, Ordering::SeqCst);
+        }
+
+        let secret = [0xdeu8; 32];
+        let seed = [0xefu8; 32];
+        let locked_shares =
+            shamir_split_locked(&secret, 3, 4, &seed, Some((mock_lock, mock_unlock))).unwrap();
+        assert_eq!(LOCK_CALLED.load(Ordering::SeqCst), 4);
+        assert!(locked_shares[0].is_page_locked());
+        assert_eq!(locked_shares[0].len(), 32);
+        assert!(!locked_shares[0].is_empty());
+
+        // Debug & Display must redact share material
+        let dbg_out = format!("{:?}", locked_shares[0]);
+        let disp_out = format!("{}", locked_shares[0]);
+        assert!(dbg_out.contains("<redacted>"));
+        assert!(disp_out.contains("<redacted>"));
+        let hex_leak = format!(
+            "{:02x}{:02x}",
+            locked_shares[0].as_bytes()[0],
+            locked_shares[0].as_bytes()[1]
+        );
+        assert!(!dbg_out.contains(&hex_leak));
+
+        let recovered = shamir_combine_locked(&locked_shares[1..4], 3).unwrap();
+        assert_eq!(recovered, secret);
+
+        drop(locked_shares);
+        assert_eq!(UNLOCK_CALLED.load(Ordering::SeqCst), 4);
+        assert!(
+            UNLOCK_SAW_ALL_ZERO.load(Ordering::SeqCst),
+            "Drop must zeroize buffer bytes via black_box + compiler_fence prior to page unlock"
+        );
     }
 }

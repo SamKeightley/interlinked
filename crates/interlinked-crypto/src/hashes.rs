@@ -1,7 +1,7 @@
-//! Pure-Rust zero-dependency cryptographic hash functions and MAC primitives:
+//! Pure-Rust zero-dependency cryptographic hash functions, XOF sponges, and MAC primitives:
 //! - FIPS 180-4 SHA-256 & HMAC-SHA256
 //! - FIPS 180-4 SHA-1 (for Git 20-byte OID compatibility)
-//! - FIPS 202 SHA3-256 (`Keccak-f[1600]`)
+//! - FIPS 202 SHA3-256, SHA3-512, SHAKE128, and SHAKE256 (`Keccak-f[1600]`)
 //! - BLAKE3 (7-round G permutation + 1024-byte chunk Merkle CV tree, standard & keyed)
 //! - SipHash-2-4 (64-bit keyed short-ID PRF)
 
@@ -336,26 +336,124 @@ pub fn sha3_256(data: &[u8]) -> [u8; 32] {
     const SHA3_SUFFIX: u64 = 0x06;
 
     let mut state = [0u64; 25];
-    let (blocks, rem) = data.as_chunks::<RATE>();
-    for block in blocks {
-        for (lane, chunk) in state.iter_mut().zip(block.as_chunks::<8>().0) {
-            *lane ^= u64::from_le_bytes(*chunk);
-        }
-        keccak_f1600(&mut state);
-    }
-
-    for (i, &byte) in rem.iter().enumerate() {
-        state[i / 8] ^= u64::from(byte) << (8 * (i % 8));
-    }
-    state[rem.len() / 8] ^= SHA3_SUFFIX << (8 * (rem.len() % 8));
-    state[(RATE - 1) / 8] ^= 0x80u64 << (8 * ((RATE - 1) % 8));
-    keccak_f1600(&mut state);
+    keccak_absorb_padded::<RATE>(&mut state, data, SHA3_SUFFIX);
 
     let mut out = [0u8; 32];
     for (chunk, &lane) in out.as_chunks_mut::<8>().0.iter_mut().zip(state.iter()) {
         *chunk = lane.to_le_bytes();
     }
     out
+}
+
+/// Computes the 64-byte FIPS 202 SHA3-512 digest of `data` (FIPS 203 `G` function).
+#[must_use]
+pub fn sha3_512(data: &[u8]) -> [u8; 64] {
+    const RATE: usize = 72;
+    const SHA3_SUFFIX: u64 = 0x06;
+
+    let mut state = [0u64; 25];
+    keccak_absorb_padded::<RATE>(&mut state, data, SHA3_SUFFIX);
+
+    let mut out = [0u8; 64];
+    for (chunk, &lane) in out.as_chunks_mut::<8>().0.iter_mut().zip(state.iter()) {
+        *chunk = lane.to_le_bytes();
+    }
+    out
+}
+
+fn keccak_absorb_padded<const RATE: usize>(state: &mut [u64; 25], data: &[u8], suffix: u64) {
+    let (blocks, rem) = data.as_chunks::<RATE>();
+    for block in blocks {
+        for (lane, chunk) in state.iter_mut().zip(block.as_chunks::<8>().0) {
+            *lane ^= u64::from_le_bytes(*chunk);
+        }
+        keccak_f1600(state);
+    }
+
+    for (i, &byte) in rem.iter().enumerate() {
+        state[i / 8] ^= u64::from(byte) << (8 * (i % 8));
+    }
+    state[rem.len() / 8] ^= suffix << (8 * (rem.len() % 8));
+    state[(RATE - 1) / 8] ^= 0x80u64 << (8 * ((RATE - 1) % 8));
+    keccak_f1600(state);
+}
+
+/// Streaming FIPS 202 extendable-output sponge (`SHAKE128` at `RATE = 168`, `SHAKE256` at `RATE = 136`).
+#[derive(Clone)]
+pub(crate) struct ShakeXof<const RATE: usize> {
+    state: [u64; 25],
+    pos: usize,
+    squeezing: bool,
+}
+
+pub(crate) type Shake128 = ShakeXof<168>;
+pub(crate) type Shake256 = ShakeXof<136>;
+
+impl<const RATE: usize> Drop for ShakeXof<RATE> {
+    fn drop(&mut self) {
+        for word in &mut self.state {
+            *word = std::hint::black_box(0);
+        }
+    }
+}
+
+impl<const RATE: usize> ShakeXof<RATE> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            state: [0u64; 25],
+            pos: 0,
+            squeezing: false,
+        }
+    }
+
+    pub(crate) fn absorb(&mut self, data: &[u8]) {
+        if self.squeezing {
+            return;
+        }
+        for &byte in data {
+            self.state[self.pos / 8] ^= u64::from(byte) << (8 * (self.pos % 8));
+            self.pos += 1;
+            if self.pos == RATE {
+                keccak_f1600(&mut self.state);
+                self.pos = 0;
+            }
+        }
+    }
+
+    pub(crate) fn finalize_absorb(&mut self) {
+        if self.squeezing {
+            return;
+        }
+        const SHAKE_SUFFIX: u64 = 0x1f;
+        self.state[self.pos / 8] ^= SHAKE_SUFFIX << (8 * (self.pos % 8));
+        self.state[(RATE - 1) / 8] ^= 0x80u64 << (8 * ((RATE - 1) % 8));
+        keccak_f1600(&mut self.state);
+        self.pos = 0;
+        self.squeezing = true;
+    }
+
+    pub(crate) fn squeeze(&mut self, out: &mut [u8]) {
+        if !self.squeezing {
+            self.finalize_absorb();
+        }
+        for dst in out {
+            if self.pos == RATE {
+                keccak_f1600(&mut self.state);
+                self.pos = 0;
+            }
+            *dst = ((self.state[self.pos / 8] >> (8 * (self.pos % 8))) & 0xff) as u8;
+            self.pos += 1;
+        }
+    }
+}
+
+/// One-shot FIPS 202 `SHAKE256` squeeze over concatenated `parts`.
+pub(crate) fn shake256_squeezed(parts: &[&[u8]], out: &mut [u8]) {
+    let mut xof = Shake256::new();
+    for part in parts {
+        xof.absorb(part);
+    }
+    xof.squeeze(out);
 }
 
 const BLAKE3_IV: [u32; 8] = SHA256_IV;
@@ -717,6 +815,36 @@ mod tests {
         assert_eq!(
             hex_str(&sha3_256(&two_blocks)),
             "79f38adec5c20307a98ef76e8324afbfd46cfd81b22e3973c65fa1bd9de31787"
+        );
+    }
+
+    #[test]
+    fn fips_202_sha3_512_and_shake_xof_vectors() {
+        assert_eq!(
+            hex_str(&sha3_512(b"")),
+            "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a6\
+             15b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26"
+        );
+        assert_eq!(
+            hex_str(&sha3_512(b"abc")),
+            "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e\
+             10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0"
+        );
+
+        let mut s128 = [0u8; 32];
+        let mut x128 = Shake128::new();
+        x128.absorb(b"");
+        x128.squeeze(&mut s128);
+        assert_eq!(
+            hex_str(&s128),
+            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"
+        );
+
+        let mut s256 = [0u8; 32];
+        shake256_squeezed(&[b"abc"], &mut s256);
+        assert_eq!(
+            hex_str(&s256),
+            "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739"
         );
     }
 

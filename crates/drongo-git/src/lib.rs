@@ -8,6 +8,7 @@ pub mod bloom;
 pub mod bridge;
 pub mod deflate;
 pub mod dirc;
+pub mod ed25519_ssh;
 pub mod odb;
 pub mod pack;
 pub mod sigs;
@@ -28,6 +29,10 @@ pub use deflate::{
     zlib_decompress, zlib_decompress_with_consumed,
 };
 pub use dirc::{DircEntry, DircIndex, DircStampKey, is_hidden_tool_ref};
+pub use ed25519_ssh::{
+    build_sshsig_signed_data, ed25519_public_key_from_seed, ed25519_sign, ed25519_verify,
+    sha512_bytes,
+};
 pub use odb::{
     GitCommit, GitObject, GitObjectKind, GitTreeEntry, OdbReader, compute_git_oid, encode_commit,
     encode_tree, parse_commit, parse_tree, read_loose_header_only, read_loose_object, write_blob,
@@ -37,7 +42,8 @@ pub use pack::{EraPackReader, MidxV1, PackIdxV2, apply_git_delta, build_pack_and
 pub use sigs::{
     DRONGO_PQ_SIG_DOMAIN, GitCliSandbox, ParsedSshSig, SignatureKind, classify_signature,
     encode_sshsig_pem, has_local_gpg_override, match_ssh_allowed_signer, parse_sshsig_pem,
-    sanitize_global_gpg_program, sign_drongo_pq, verify_drongo_pq, verify_drongo_pq_commit,
+    sanitize_global_gpg_program, sign_drongo_pq, sign_sshsig_ed25519, verify_drongo_pq,
+    verify_drongo_pq_commit, verify_sshsig_commit, verify_sshsig_parsed, verify_sshsig_pem,
 };
 
 /// Returns the canonical crate identifier.
