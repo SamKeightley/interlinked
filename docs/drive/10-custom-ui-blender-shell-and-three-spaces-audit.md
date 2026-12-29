@@ -1,22 +1,22 @@
-# Custom Pure-Rust UI/GPU Engine, Blender Shell & Clean-Room Three-Spaces Synthesis
+# Custom Pure-Rust `mia-gpu` / `mia-ui` / `mia-gui` Stack, Blender Shell & Clean-Room Three-Spaces Synthesis
 
-**Scope & Provenance:** Complete five-part first-principles architectural synthesis for Interlinked's native desktop workstation (**Sovereign Forge**): (1) zero-dependency pure-Rust UI & explicit GPU RHI engine (`interlinked-gpu`, `interlinked-hal`, `interlinked-ui`) synthesized from first-party `miagui` (`vellum`) and `Monorok RHI` vs. `gpui`, `egui`/`epaint`, and `wgpu`; (2) Blender-inspired non-overlapping planar-mesh workspace shell & 7 shared Common Base primitives (~85% cross-Space runtime reuse); (3) clean-room `SpaceEditor` text, CRDT, multi-buffer, 6-stage display lens, and `stria-syntax` CST engine; (4) clean-room `SpaceVcs` 2M-commit pure-Rust Git + Stria post-Jujutsu repository engine; and (5) `SpaceAgent` cybernetic harness synthesized from an empirical source audit of MIT-licensed `vakandi/opencode-rust` elevated onto Common Base & Stria.  
+**Scope & Provenance:** Complete five-part first-principles architectural synthesis for Interlinked's native desktop workstation (**Sovereign Forge**, `--features mia-gui`): (1) zero-dependency pure-Rust graphics & UI engine (**`mia-gpu`** and **`mia-ui`**) synthesized from our Dekker `miagui` (`vellum`) predecessor and `Monorok RHI` vs. `gpui`, `egui`/`epaint`, and `wgpu`; (2) **`mia-gui`** Blender-inspired non-overlapping planar-mesh GUI workstation shell & 7 shared Common Base primitives (~85% cross-Space runtime reuse); (3) clean-room `SpaceEditor` text, CRDT, multi-buffer, 6-stage display lens, and `drongo-syntax` CST engine; (4) clean-room `SpaceVcs` 2M-commit pure-Rust Git + Drongo post-Jujutsu repository engine; and (5) `SpaceAgent` cybernetic harness synthesized from an empirical source audit of MIT-licensed `vakandi/opencode-rust` elevated onto Common Base & Drongo.  
 **Companion Specifications:** [`01-interlinked-v22-architecture.md`](./01-interlinked-v22-architecture.md), [`03-stria-vcs-specification.md`](./03-stria-vcs-specification.md), [`06-site-implementation-plan.md`](./06-site-implementation-plan.md), [`07-chat-sovereign-forge-and-agent-workflows.md`](./07-chat-sovereign-forge-and-agent-workflows.md), [`08-chat-deployment-postures-and-local-bridge.md`](./08-chat-deployment-postures-and-local-bridge.md), and [`09-chat-specializations-and-stria-mesh-deep-dives.md`](./09-chat-specializations-and-stria-mesh-deep-dives.md).
 
 > **Clean-Room & Licensing Boundary:** Zero source code, struct layouts, or identifier hierarchies are copied or translated from copyleft repositories (`GitComet` AGPL-3.0, `Zed` editor crates GPL-3.0, or Blender GPL C/C++). All architectures combine first-party `miagui` and `Monorok` designs, permissive algebraic concepts (`gpui_sum_tree` Apache-2.0 counted B+ monoid trees, `opencode-rust` MIT session/provider protocols), and uncopyrightable computer-science algorithms (Clay water-filling, Flutter relayout boundaries, Evan Wallace `erf` shadows, Slug analytic quadratic winding, RGA/Fugue CRDTs, Myers/Histogram LCS, Murmur3 Bloom filters, and Curry-Howard session typestates).
 
 ---
 
-## Part 1 — Custom Pure-Rust Zero-Dep UI & GPU Engine (`miagui` + `Monorok RHI` vs. `gpui` / `egui` / `wgpu`)
+## Part 1 — Custom Pure-Rust Zero-Dep Graphics & UI Engine (`mia-gpu` + `mia-ui` vs. `gpui` / `egui` / `wgpu`)
 
 ### 1.1 Five-Way Comparative Matrix & Seven Eliminated GUI Failure Modes
 
-Auditing 16 industrial GUI engines in `miagui` alongside `Monorok`'s 29-crate `std`-only RHI (`1,803.5 KiB` full 3D/2D release binary) and contrasting them against `gpui`, `egui` + `epaint`, and `wgpu` establishes our target architecture (`interlinked-gpu` + `interlinked-hal` + `interlinked-ui`):
+Carrying forward the **MIA** (*Memory-Invariant Analytic*) lineage from Dekker's `miagui` (`vellum`, auditing 16 industrial GUI engines) alongside `Monorok`'s 29-crate `std`-only RHI (`1,803.5 KiB` full 3D/2D release binary) and contrasting them against `gpui`, `egui` + `epaint`, and `wgpu` establishes our canonical graphics, UI, and GUI crate stack (**`mia-gpu`** + **`mia-ui`** + **`mia-gui`**):
 
-| Architectural Dimension | `miagui` (`vellum`) | `Monorok RHI` + UI | `gpui` (Apache-2.0) | `egui` + `epaint` | `wgpu` Ecosystem | **Interlinked Target (`interlinked-gpu` + `interlinked-ui`)** |
+| Architectural Dimension | `miagui` (`vellum`, Dekker) | `Monorok RHI` + UI | `gpui` (Apache-2.0) | `egui` + `epaint` | `wgpu` Ecosystem | **Interlinked Target (`mia-gpu` + `mia-ui` + `mia-gui`)** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **External Crates (`crates.io`)** | `0` (Dekker native) | **`0` (`std`-only)** | `~120+` workspace crates | `~35–60+` (+ backend) | `~250+` transitive (`naga`, `ash`, etc.) | **`0` (`100%` Pure Rust `std`-only)** |
-| **`unsafe` TCB Footprint** | `0` in core (`Forbid Ffi`) | **4 thin `L2` HAL crates** (`forbid` in 25/29) | Spread across platform, arena & renderers | Low in core, heavy in transitive HALs | Massive transitive FFI/validation tree | **`#![forbid(unsafe_code)]` in `L1`/`L3`; isolated `L2` `LoadLibraryW`/`dlopen` `interlinked-hal`** |
+| **`unsafe` TCB Footprint** | `0` in core (`Forbid Ffi`) | **4 thin `L2` HAL crates** (`forbid` in 25/29) | Spread across platform, arena & renderers | Low in core, heavy in transitive HALs | Massive transitive FFI/validation tree | **`#![forbid(unsafe_code)]` in `mia-ui`, `mia-gui` & `mia_gpu::rhi`; isolated `LoadLibraryW`/`dlopen` `mia_gpu::hal`** |
 | **Memory & Node Storage** | Guard-paged static SoA (`~2.75 MiB` / `8,192` nodes) | `MultiFrameArena` + `FixedPool` + `Handle<T>` | Chunked `Arena` + `Arc`/`Box<dyn>` + `Taffy` | Per-frame `Vec<Vertex>`/`Vec<u32>` + `IdTypeMap` | `Arc`-tracked registries & epoch locks | **Pre-reserved `UiSoaSlabs` (`~3.15 MiB` / `8,192` nodes) + 2-frame `MultiFrameArena` (`0` steady-state `alloc`)** |
 | **Authoring Ergonomics** | Retained `SignalCell` + FNV-1a keyed builder | Borrow-free 4-layer `ImmediateUi` | Entity-retained + 3-phase `Element` (`ArenaBox<dyn>`) | Single-pass immediate `if ui.button().clicked()` | Low-level bind-group / pass API | **Immediate declarative builder (`ui.row`, `ui.button().clicked()`) reconciled via FNV `PathHash` onto retained SoA** |
 | **Idle CPU / GPU Cost** | **`0.0%` CPU / `0.0%` GPU** | Game loop (`16x16` tile early-exit) | Near-`0%` reactive, rebuilds dirty views | Near-`0%` reactive, full pass on hover | N/A | **`0.0%` CPU / `0.0%` GPU** (`DirtyMask == 0` skips layout, paint & swapchain submit; FNV-1a `FrameFingerprint`) |
@@ -27,9 +27,9 @@ Auditing 16 industrial GUI engines in `miagui` alongside `Monorok`'s 29-crate `s
 | **Arbitrary 2D Vector Paths** | Analytic SDF primitives | MSDF / compute | **Slug-style `PathCurve` / `PathTile` GPU winding** | CPU polygon fan tessellation | External (`vello`/`lyon`) | **Slug-style CPU-binned $xy$-monotone quadratic `PathTile` (`16x16 px`) + analytic GPU fractional winding** |
 | **Batching & Overdraw** | Coalesced batches + per-instance `clip_rect` | **`16x16` tile bitmask (~85% empty skip)** | **8-lane R-tree `BoundsTree` + Front-to-Back Early-Z** | **Breaks draw call on every scissor / texture** | Per-draw validation lock tax | **8-lane SoA `BoundsTree` Z-coalescing + Front-to-Back Opaque Early-Z + bindless textures + analytic rounded `clip_px`** |
 | **Typography & Subpixel AA** | UTF-8 runs + shelf atlas + `5x7` fallback + OS shaper | UAX #9 BiDi + `DynamicMsdfFontAtlas` | **Native `DirectWrite`/`CoreText` + 4x Dual-Source** | `ab_glyph` grayscale, gamma-space blended | N/A | **`DirectWrite`/`CoreText`/Linux HAL + pure-Rust TTF quadratic outline & UAX #9 fallback + 4x Dual-Source ClearType** |
-| **Shader Strategy & Present** | **AOT shaders + `DamageRects[64]`** | **AOT DXIL/SPIR-V/MSL + `.mrkpso` cache** | AOT shaders (`9` PSOs), full-window clear | Runtime WGSL -> `naga`, full redraw | Runtime `naga`, full `Surface::present` | **100% AOT embedded DXIL/SPIR-V/Metallib + `.ilkpso` PCI cache + `DamageRects[64]` (`Present1` / `VK_KHR_incremental_present`)** |
+| **Shader Strategy & Present** | **AOT shaders + `DamageRects[64]`** | **AOT DXIL/SPIR-V/MSL + `.mrkpso` cache** | AOT shaders (`9` PSOs), full-window clear | Runtime WGSL -> `naga`, full redraw | Runtime `naga`, full `Surface::present` | **100% AOT embedded DXIL/SPIR-V/Metallib + `.miapso` PCI cache + `DamageRects[64]` (`Present1` / `VK_KHR_incremental_present`)** |
 | **Deterministic CI & A11y** | **Tier-C CPU strip rasterizer** + `A11yDirtyBatch` | Math verifiers, Win32 input | Stub test platform; `AccessKit` crate | `wgpu` test filter; `AccessKit` crate | Requires Lavapipe / WARP | **Bit-exact pure-Rust SIMD Tier-C CPU strip rasterizer + zero-dep `UIAutomation` / `NSAccessibility` / `AT-SPI2` D-Bus wire** |
-| **Release Binary Overhead** | `< 200 KiB` | **`1.80 MiB` (all 29 crates)** | `15–35+ MiB` | `8–18+ MiB` | `6–12+ MiB` alone | **`< 1.2 MiB` combined UI + GPU + Windowing + Font + A11y/IME engine** |
+| **Release Binary Overhead** | `< 200 KiB` | **`1.80 MiB` (all 29 crates)** | `15–35+ MiB` | `8–18+ MiB` | `6–12+ MiB` alone | **`< 1.2 MiB` combined `mia-gpu` + `mia-ui` + `mia-gui` engine** |
 
 This architecture eliminates **seven universal GUI failure modes**:
 1. **Heap pointer-chasing widget trees** (`Box<dyn Widget>`, `ArenaBox<dyn ElementObject>`, `Arc<[ElementId]>`) causing L1/L2 cache misses and per-frame allocator churn.
@@ -40,9 +40,9 @@ This architecture eliminates **seven universal GUI failure modes**:
 6. **Bolted-on Focus, IME, and Accessibility** (unanchored CJK candidate windows covering typed text, broken modal focus traps, and `accesskit`/`zbus` crate bloat).
 7. **Flaky GPU-driver-dependent screenshot CI** (solved by evaluating the exact same analytic SDF/winding display list on a deterministic pure-Rust CPU strip rasterizer).
 
-### 1.2 Pre-Reserved `~3.15 MiB` `UiSoaSlabs`, `NodeId(NonZeroU32)`, Split `DirtyMask` & `0.0%` Idle
+### 1.2 Pre-Reserved `~3.15 MiB` `UiSoaSlabs`, `NodeId(NonZeroU32)`, Split `DirtyMask` & `0.0%` Idle (`mia-ui`)
 
-All retained widget state lives in `64-byte`-aligned Structure-of-Arrays slabs inside `interlinked-ui` (`#![forbid(unsafe_code)]`), paired with a 2-frame `MultiFrameArena` for transient UTF-8 formatting and `PathCurve` scratch. Lowest-free-slot bitmap allocation (`FixedPool`) packs active widgets tightly at the start of L2 cache:
+All retained widget state lives in `64-byte`-aligned Structure-of-Arrays slabs inside `crates/mia-ui` (`#![forbid(unsafe_code)]`), paired with a 2-frame `MultiFrameArena` for transient UTF-8 formatting and `PathCurve` scratch. Lowest-free-slot bitmap allocation (`FixedPool`) packs active widgets tightly at the start of L2 cache:
 
 ```rust
 /// 32-bit generational NodeId: bits [19:0] = slot `0..1_048_575`; bits [31:20] = gen `1..=4095` (wraps `4095 -> 1`).
@@ -120,20 +120,20 @@ pub struct UiSoaSlabs {
      $$\text{px}_0 = \lfloor x \cdot s + 0.5 \rfloor, \quad \text{px}_1 = \lfloor (x + w) \cdot s + 0.5 \rfloor, \quad w_{\text{phys}} = \text{px}_1 - \text{px}_0$$
      eliminating 1 px seam gaps and cumulative fractional-DPI (`125%`, `150%`, `175%`) drift while clamping borders to $\max(1, \lfloor t \cdot s + 0.5 \rfloor)$.
 
-### 1.4 Zero-Crate `LoadLibraryW` / `dlopen` `interlinked-hal`
+### 1.4 Zero-Crate `LoadLibraryW` / `dlopen` `mia-gpu` (`rhi` + `hal`)
 
-Following `Monorok`'s Kahn-DAG safety boundary, `L1` (`interlinked-gpu`) and `L3` (`interlinked-ui`) declare `#![forbid(unsafe_code)]`; `unsafe` is strictly quarantined to `L2` `interlinked-hal` (`#![deny(unsafe_op_in_unsafe_fn)]`) using runtime dynamic loading with **zero `*-sys` crates**:
+Following `Monorok`'s Kahn-DAG safety boundary, `L1` (`mia_gpu::rhi`) and `L3` (`crates/mia-ui` + `crates/mia-gui`) enforce `#[forbid(unsafe_code)]`; `unsafe` is strictly quarantined to `L2` `mia_gpu::hal` inside `crates/mia-gpu` (`#![deny(unsafe_op_in_unsafe_fn)]`) using runtime dynamic loading with **zero `*-sys` crates**:
 
 ```text
-L3  crates/interlinked-ui    #![forbid(unsafe_code)]            SoA retained tree, FNV reconciler, 6-pass layout,
-                                                                8-lane BoundsTree, pure-Rust TTF, Tier-C CPU rasterizer
-L2  crates/interlinked-hal   #![deny(unsafe_op_in_unsafe_fn)]   ONLY crate permitted `unsafe` (LoadLibraryW / dlopen):
+L3  crates/mia-ui            #![forbid(unsafe_code)]            SoA retained tree, FNV reconciler, 6-pass layout,
+                                                                8-lane BoundsTree, pure-Rust TTF, VirtualTrack, Tier-C CPU rasterizer
+L2  crates/mia-gpu (hal)     #![deny(unsafe_op_in_unsafe_fn)]   ONLY graphics module permitted `unsafe` (LoadLibraryW / dlopen):
       ├── gpu/{dx12, vk13, metal3}                              COM vtables, Vulkan 1.3 fn tables, objc_msgSend trampolines
       ├── window/{win32, wayland, x11, cocoa}                   Per-Monitor-V2 DPI, fractional scale, raw HID, clipboard
       ├── text/{dwrite, coretext, linux_fonts}                  Native complex-script shaping & ClearType gamma/contrast
       └── a11y_ime/{uia_imm32, nsaccess_ime, atspi_wayland}     Dormant-first screen-reader deltas & physical-caret IME
-L1  crates/interlinked-gpu   #![forbid(unsafe_code)]            RhiBackend trait, Handle<T>, 2x4 MiB UploadRing,
-                                                                80B UberPrimitiveInstance ABI, AOT blobs, .ilkpso cache
+L1  crates/mia-gpu (rhi)     #[forbid(unsafe_code)]             RhiBackend trait, Handle<T>, 2x4 MiB UploadRing,
+                                                                80B UberPrimitiveInstance ABI, AOT blobs, .miapso cache
 ```
 - **GPU RHI (`dx12`, `vk13`, `metal3`):**
   - *Windows DX12:* Links only `kernel32`/`user32`/`gdi32`; `LoadLibraryW` loads `dxgi.dll`, `d3d12.dll`, `dcomp.dll`, `dwmapi.dll`, invoking frozen Microsoft COM vtable slots via `#[repr(C)] struct ComPtr<I>(NonNull<*const *const c_void>, PhantomData<I>)` (`CreateCommandQueue` = 8, `CreateFence` = 36, `CreateSwapChainForHwnd` = 15), `DXGI_SWAP_EFFECT_FLIP_DISCARD` + VRR `ALLOW_TEARING`, and `DeviceBreadcrumbLog`.
@@ -147,7 +147,7 @@ L1  crates/interlinked-gpu   #![forbid(unsafe_code)]            RhiBackend trait
 
 ### 1.5 Single `80-Byte` `UberPrimitiveInstance`, 2 AOT PSOs & Tier-C CPU Strip Rasterizer
 
-Instead of `gpui`'s 9 PSOs or `egui`'s per-scissor `draw_indexed` fragmentation, the entire UI renders through **one `80-byte` (`5 x 16 B`) `UberPrimitiveInstance`** (`SV_VertexID`/`vertex_index` `0..5` register quad synthesis, zero VBOs) and **at most 2 offline-AOT-compiled PSOs** (embedded DXIL, SPIR-V, Metallib + `.ilkpso` PCI-vendor/device/driver disk cache, `0` runtime shader compiler):
+Instead of `gpui`'s 9 PSOs or `egui`'s per-scissor `draw_indexed` fragmentation, the entire UI renders through **one `80-byte` (`5 x 16 B`) `UberPrimitiveInstance`** (`SV_VertexID`/`vertex_index` `0..5` register quad synthesis, zero VBOs) and **at most 2 offline-AOT-compiled PSOs** (embedded DXIL, SPIR-V, Metallib + `.miapso` PCI-vendor/device/driver disk cache, `0` runtime shader compiler):
 
 ```rust
 #[repr(C, align(16))]
@@ -171,21 +171,21 @@ pub struct UberPrimitiveInstance {
 
 ---
 
-## Part 2 — Blender UI Philosophy & 7 Shared Common Base Primitives
+## Part 2 — `mia-gui` Blender GUI Philosophy & 7 Shared Common Base Primitives
 
-### 2.1 Three Iron Paradigms & Six-Layer Containment Hierarchy
+### 2.1 Three Iron Paradigms & Six-Layer Containment Hierarchy (`crates/mia-gui`)
 
-To prevent bolting together three redundant apps, Interlinked enforces Blender's three iron paradigms — **Non-Overlapping** (space-filling planar mesh), **Non-Modal** (`Select -> Operate` with transient `F9` Redo HUDs instead of blocking dialogs), and **Non-Blocking** (`wmJob` workers over `O(1)` immutable snapshots) — across six decoupled tiers:
+To prevent bolting together three redundant apps, `crates/mia-gui` enforces Blender's three iron GUI paradigms — **Non-Overlapping** (space-filling planar mesh), **Non-Modal** (`Select -> Operate` with transient `F9` Redo HUDs instead of blocking dialogs), and **Non-Blocking** (`wmJob` workers over `O(1)` immutable snapshots) — across six decoupled tiers:
 
 ```mermaid
 flowchart TD
-    GHOST["1. GHOST HAL (interlinked-hal & interlinked-gpu)\nNative Window, Raw HID, Physical-Caret IME, Swapchain + DamageRects[64]"]
-    WM["2. WindowManager (shell-wm: WmWindowManager -> Vec<WmWindow>)\n5-Tier Event Router, Modal Stack, 64-Bit Notifier Bus, Chord KeyMaps, wmJob Pool"]
+    GHOST["1. OS Display & GPU HAL (mia-gpu::hal & mia-gpu::rhi)\nNative Window, Raw HID, Physical-Caret IME, Swapchain + DamageRects[64]"]
+    WM["2. WindowManager (mia-gui::wm: WmWindowManager -> Vec<WmWindow>)\n5-Tier Event Router, Modal Stack, 64-Bit Notifier Bus, Chord KeyMaps, wmJob Pool"]
     WS["3. WorkSpace & Screen (WorkSpace -> bScreen + Pinned TopBar & StatusBar)\n2D Planar Mesh (ScrVert / ScrEdge / ScrArea) + Ctrl+Space Maximized Override"]
     AREA["4. Screen Area (ScrArea + 8 Corner/Edge ActionZones)\nShared-Vertex Snapped Rect + spacedata MRU Stack of Dormant SpaceInstances"]
-    SPACE["5. Polymorphic SpaceType (SpaceEditor | SpaceVcs | SpaceAgent | SpaceTerminal | SpaceCommandCentre)\nView-Local Config Only — Zero Cross-Space Crate Dependencies"]
-    REG["6. Area Region (ARegion + f64 View2D + RegionUiSlab + GizmoMap)\nONLY Unit That Draws Pixels: Header | ToolHeader | Nav(T) | Main | Inspector(N) | Footer | Hud(F9)"]
-    DNA["0. Data Core (DNA Immutable Snapshots + RNA Typed Introspection — shell-rna)\nStriaStore (CAS/CST/Buffers) | SimplexCortex (Symbol/Proof Graph) | SessionGraph (Agent Turn DAG)"]
+    SPACE["5. Polymorphic SpaceType (SpaceEditor | SpaceVcs | SpaceAgent | SpaceTerminal | SpaceCommandCentre)\nView-Local Config Only — Zero Cross-Space Dependencies inside mia-gui"]
+    REG["6. Area Region (ARegion + f64 View2D + mia-ui RegionUiSlab + GizmoMap)\nONLY Unit That Draws Pixels: Header | ToolHeader | Nav(T) | Main | Inspector(N) | Footer | Hud(F9)"]
+    DNA["0. Data Core (DNA Immutable Snapshots + RNA Typed Introspection — mia-gui::rna)\nDrongoStore (CAS/CST/Buffers) | SimplexCortex (Symbol/Proof Graph) | SessionGraph (Agent Turn DAG)"]
 
     GHOST --> WM --> WS --> AREA --> SPACE --> REG
     REG -->|"Read-Only &DataCoreSnapshot"| DNA
@@ -226,7 +226,7 @@ pub struct ScrArea {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SpaceKind {
     SpaceEditor        = 0, // Shift+F5: Common Base ProjectionBuffer code & @cone editor
-    SpaceVcs           = 1, // Shift+F6: Pure-Rust Git + Stria DAG, DAW Striations & Superposition diffs
+    SpaceVcs           = 1, // Shift+F6: Pure-Rust Git + Drongo DAG, DAW Layers & Superposition diffs
     SpaceAgent         = 2, // Shift+F7: Cybernetic Two-Pass Architect, Swimlanes & MultiBuffer transcript
     SpaceTerminal      = 3, // Shift+F8: GPU-virtualized ConPTY/openpty VT500 ring-grid & task runner
     SpaceCommandCentre = 4, // Shift+F9: Reserved final-phase Project Command Centre extension seam
@@ -234,7 +234,7 @@ pub enum SpaceKind {
 ```
 
 - **Planar Mesh Operations:** Because adjacent `ScrArea`s reference the **exact same `VertId`s**, snapping `px_x`/`px_y` once per `ScrVert` guarantees `left.right == right.left` to the physical pixel. Dragging any `ScrEdge` or 4-way `+` `ScrVert` slides the entire maximal collinear edge chain across the screen; inward corner `ActionZone` drag splits perpendicular edges and clones view state via `duplicate_view_state()` (`< 20 us`, with `Ctrl` fractional/collinear `+-8 px` snap); outward corner drag across *any* shared full-span `ScrEdge` joins the tiles (auto-subdividing a wider target first if needed) followed by a linear degree-2 collinear weld pass. `Ctrl+Space` (`Maximized`) and `Ctrl+Alt+Space` (`DistractionFree`) set a window-level viewport override without mutating the `bScreen` mesh (`O(1)` restore), flanked by pinned global `TopBar` (`WorkSpace` tabs) and `StatusBar` (live modal operator key-hint strip).
-- **`< 40 us` `SpaceType` Hot-Swap & Zero-Refactor `SpaceCommandCentre` Seam:** Switching `ScrArea::switch_space(target)` snapshots active `ARegion` `View2D`/splitter states into `spaces[0]`, rotates a matching dormant `SpaceInstance` from `spaces[1..]` to `spaces[0]` (`0` heap allocations on cache hit, `~15–40 us` total), and rehydrates its saved `ARegion`s with zero scroll or selection loss. All `space-*` crates obey a strict **zero cross-Space dependency firewall**, communicating solely via `DataCoreTx`, `RnaPointer`, `NotifierMask`, and `Operator`. Reserving `SpaceKind::CommandCentre`, `NotifierMask::ND_COMMAND_CENTRE`, `RnaDomain::CommandCentre`, `SpacePlugin`, and `EvalContext::custom_entities: SmallVec<[RnaPointer; 4]>` lets the final-phase Project Command Centre plug in with zero shell refactoring.
+- **`< 40 us` `SpaceType` Hot-Swap & Zero-Refactor `SpaceCommandCentre` Seam:** Switching `ScrArea::switch_space(target)` snapshots active `ARegion` `View2D`/splitter states into `spaces[0]`, rotates a matching dormant `SpaceInstance` from `spaces[1..]` to `spaces[0]` (`0` heap allocations on cache hit, `~15–40 us` total), and rehydrates its saved `ARegion`s with zero scroll or selection loss. All `mia_gui::space_*` modules obey a strict **zero cross-Space dependency firewall**, communicating solely via `DataCoreTx`, `RnaPointer`, `NotifierMask`, and `Operator`. Reserving `SpaceKind::CommandCentre`, `NotifierMask::ND_COMMAND_CENTRE`, `RnaDomain::CommandCentre`, `SpacePlugin`, and `EvalContext::custom_entities: SmallVec<[RnaPointer; 4]>` lets the final-phase Project Command Centre plug in with zero `mia-gui` shell refactoring.
 
 ### 2.3 The 7 `ARegion` Slots, Data-First `DNA/RNA` & 5-Tier `Operator` Calculus
 
@@ -243,14 +243,14 @@ Only `ARegion`s draw pixels and hold `f64` `View2D` coordinate transforms:
 | `RegionSlot` | Toggle / Dock | `SpaceEditor` | `SpaceVcs` | `SpaceAgent` | `SpaceCommandCentre` (Seam) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`Header`** | Top (`F5` flip) | `[Editor]` Buffer/`@cone` tabs, skin & split mode | `[VCS]` Repo mode pill, branch, `rewind --green` | `[Agent]` Session, Architect/Worker mode, `L0..L4` | `[Cmd]` Arch Graph / Swarm / Tasks / Gates |
-| **`ToolHeader`** | Top (optional) | Regex & `stria-syntax` structural CST search/replace | Revset/author/path filter & `AST \| Line \| Stream` | `@SymbolId`/`@file` pins, model & quota policy | Time-range brush & live Cortex query bar |
-| **`Navigation` (`T`)** | Left (`T` key) | File tree, open buffers, CST symbol outline | DAW Striations `[M][S]`, branches, worktrees, mesh | Session branch tree & parallel Worker swimlanes | Epic/Milestone tree & crate/module hierarchy |
+| **`ToolHeader`** | Top (optional) | Regex & `drongo-syntax` structural CST search/replace | Revset/author/path filter & `AST \| Line \| Stream` | `@SymbolId`/`@file` pins, model & quota policy | Time-range brush & live Cortex query bar |
+| **`Navigation` (`T`)** | Left (`T` key) | File tree, open buffers, CST symbol outline | DAW Layers `[M][S]`, branches, worktrees, mesh | Session branch tree & parallel Worker swimlanes | Epic/Milestone tree & crate/module hierarchy |
 | **`Main`** | Center (`Grow`) | Virtualized `ProjectionBuffer` + `DisplayPipeline` | Dense-quad commit DAG / `unbraid` + `MultiBuffer` | `MultiBuffer` turn/diff stream + prompt composer | Interactive Cortex DAG / Kanban / Swarm timeline |
 | **`Inspector` (`N`)** | Right (`N` key) | Cortex callers/callees, H2 proofs & buffer `RNA` | Commit details, PQ/SSH/GPG receipts, `SymbolId` tree | Pending tool `RNA` args, `WorkSpec`s, token/5h ledger | Selected node/agent `RNA` props & gate proofs |
 | **`Footer`** | Bottom | `Ln:Col`, cursors, line ending, skin, Cortex health | `OpLog` undo scrubber + green `ShadowCapsule` ticks | Context gauge, tok/s, `head_green` tree status | Active/waiting swarm counts & CI budget pass rate |
 | **`HudOverlay` (`F9`)** | Bottom-Left float | Adjust Last Refactor / Format `Operator` `RNA` props | Adjust Last Commit/Squash/Rebase `RNA` options | Inline `L2..L4` `AgentGrant` approval / arg editor | Adjust Last Swarm Dispatch batch parameters |
 
-- **Data-First `DNA / RNA` & 64-Bit `Notifier` Bus (`0.0%` Idle):** Closing every `ScrArea` destroys zero domain state. `ARegion::draw()` takes `&DataCoreSnapshot` (strictly read-only `Arc` roots over `StriaStore`, `SimplexCortex`, and `SessionGraph`). Compile-time `RnaStructDesc` / `RnaPropertyDesc` tables address every setting and entity via `RnaPointer` (`rna://buffer/42/tab_size`, `rna://agent/session_7/policy_ceiling`), auto-generating 2-column `N`-panel property sheets with math-enabled scrubbers and automatically emitting 64-bit scoped `Notifier { mask: NotifierMask, action, target: Option<EntityUid> }` events (`ND_BUFFER`, `ND_VCS`, `ND_AGENT`, `ND_CORTEX`, `ND_TERMINAL`, `ND_COMMAND_CENTRE`, `ND_WORKSPACE`). Regions viewing unrelated spaces or `EntityUid`s return `DirtyMask(0)` in `O(1)`.
+- **Data-First `DNA / RNA` & 64-Bit `Notifier` Bus (`0.0%` Idle):** Closing every `ScrArea` destroys zero domain state. `ARegion::draw()` takes `&DataCoreSnapshot` (strictly read-only `Arc` roots over `DrongoStore`, `SimplexCortex`, and `SessionGraph`). Compile-time `RnaStructDesc` / `RnaPropertyDesc` tables address every setting and entity via `RnaPointer` (`rna://buffer/42/tab_size`, `rna://agent/session_7/policy_ceiling`), auto-generating 2-column `N`-panel property sheets with math-enabled scrubbers and automatically emitting 64-bit scoped `Notifier { mask: NotifierMask, action, target: Option<EntityUid> }` events (`ND_BUFFER`, `ND_VCS`, `ND_AGENT`, `ND_CORTEX`, `ND_TERMINAL`, `ND_COMMAND_CENTRE`, `ND_WORKSPACE`). Regions viewing unrelated spaces or `EntityUid`s return `DirtyMask(0)` in `O(1)`.
 - **5-Tier Context-Routed `Operator` Pipeline:** Every mutation implements `Operator { descriptor, rna_schema, poll, invoke, execute, modal }`. Events route strictly through: **(1)** active LIFO `modal_handlers` stack $\to$ **(2)** `ActionZones` & `GizmoMap` spatial hit targets $\to$ **(3)** focused widget / IME composition $\to$ **(4)** localized `ARegion` then `SpaceType` keymaps gated by `Operator::poll(&EvalContext)` $\to$ **(5)** `bScreen`/`WmWindow` global keymaps. Hotkeys, menus, `F3` search, headless CI, `F9` Redo HUD (popping 1 `DataCore` snapshot and re-running `execute` with tweaked `RnaPropBag`), and AI agent UI automation all share one codepath — returning `PollResult::Disabled(&'static str)` guard reasons when preconditions fail:
 
 ```rust
@@ -289,38 +289,38 @@ pub trait Operator: Send {
 
 ```mermaid
 flowchart TD
-    subgraph Spaces["Layer 3: Hot-Swappable Space Crates (ZERO Cross-Space Dependencies!)"]
-        SE["space-editor (SpaceEditor)"]
-        SV["space-vcs (SpaceVcs)"]
-        SA["space-agent (SpaceAgent)"]
-        ST["space-terminal (SpaceTerminal)"]
-        SC["space-command-centre (Final-Phase Seam)"]
+    subgraph Spaces["Layer 3: Hot-Swappable GUI Space Modules in mia-gui (ZERO Cross-Space Dependencies!)"]
+        SE["mia_gui::space_editor (SpaceEditor)"]
+        SV["mia_gui::space_vcs (SpaceVcs)"]
+        SA["mia_gui::space_agent (SpaceAgent)"]
+        ST["mia_gui::space_terminal (SpaceTerminal)"]
+        SC["mia_gui::space_command_centre (Final-Phase Seam)"]
     end
     subgraph Base["Layer 2: 7 Shared Common Base Primitives (~85% Cross-App Runtime)"]
-        BR["base-rope (P1: SumTree, TextCord, ProjectionBuffer, DisplayPipeline)"]
-        BC["base-cst (P2: stria-syntax Red/Green CST + Simplex Cortex Spans)"]
-        BD["base-diff (P4: Histogram/SymbolId Diff, Sub-Hunk PatchSet, CodeLensStrip)"]
-        BF["base-fuzzy (P5: Bit-Parallel Smith-Waterman Matcher & Universal Picker)"]
+        BR["interlinked-base::rope (P1: SumTree, TextCord, ProjectionBuffer, DisplayPipeline)"]
+        BC["drongo-syntax + cortex (P2: Red/Green CST + Simplex Cortex Spans)"]
+        BD["interlinked-base::diff (P4: Histogram/SymbolId Diff, Sub-Hunk PatchSet, CodeLensStrip)"]
+        BF["interlinked-base::fuzzy (P5: Bit-Parallel Smith-Waterman Matcher & Universal Picker)"]
     end
-    subgraph Shell["Layer 1: Blender Shell, RNA Core & Zero-Dep UI/GPU Engine"]
-        SWM["shell-wm (WmWindow, bScreen Planar Mesh, SpaceType, Operator, wmJob)"]
-        SUI["shell-ui + interlinked-ui (P3 VirtualTrack/Lanes, P6 SoA SDF/GizmoMap, P7 RnaForm)"]
-        SRNA["shell-rna (DataCoreSnapshot/Tx, RnaPointer, 64-Bit NotifierMask)"]
+    subgraph Shell["Layer 1: mia-gui Blender Shell, RNA Core & Zero-Dep mia-ui / mia-gpu Engine"]
+        SWM["mia-gui::wm (WmWindow, bScreen Planar Mesh, SpaceType, Operator, wmJob)"]
+        SUI["mia-ui + mia-gpu (P3 VirtualTrack/Lanes, P6 SoA SDF/GizmoMap, P7 RnaForm)"]
+        SRNA["mia-gui::rna (DataCoreSnapshot/Tx, RnaPointer, 64-Bit NotifierMask)"]
     end
     SE & SV & SA & SC --> SWM & SUI & BR & BC & BD & BF
     ST --> SWM & SUI & BR & BF
     SWM & SUI --> SRNA
 ```
 
-| Common Base Primitive | Crate | Shared Mechanism Powering `SpaceEditor`, `SpaceVcs`, `SpaceAgent` & `SpaceCommandCentre` |
+| Common Base Primitive | Crate / Module | Shared Mechanism Powering `SpaceEditor`, `SpaceVcs`, `SpaceAgent` & `SpaceCommandCentre` |
 | :--- | :--- | :--- |
-| **P1. `SumTree` + `TextCord` + `ProjectionBuffer`** | `base-rope` | Counted B+ monoid rope + multi-file anchor-bounded `ExcerptNode` projection: single files, `@cone` slices, multi-file search, unified/split VCS diffs, and streaming `SpaceAgent` prose/code/patch cards all render in one editable surface. |
-| **P2. `stria-syntax` CST & Cortex Highlighter** | `base-cst` | Synchronous `< 1 ms` relative-length Red/Green CST reparse + async `ND_CORTEX` semantic overlay queried strictly on `[vis_byte_start..vis_byte_end]` in $O(\log N + K_{\text{vis}})$. |
-| **P3. `f64` `VirtualTrack` & `LaneLayoutEngine`** | `shell-ui` | `O(1)` uniform (`2M` commits, `1M` diagnostics) + `O(log N)` scroll-pinned variable-height (`10k` polymorphic chat turns) `SumTree` tracks + `tzcnt`/frontier subway-lane DAG layout. |
-| **P4. Histogram/`SymbolId` Diff & `PatchSet`** | `base-diff` | Histogram + intraline token diff + `SymbolId`/`BodyHash` structural move detection, in-memory sub-hunk line/symbol forward & reverse patch synthesis, and `CodeLensStrip` eyebrows. |
-| **P5. `Operator` Registry & SIMD Fuzzy Picker** | `base-fuzzy` | Bit-parallel Smith-Waterman affine-gap matcher (`100k` items `< 3 ms`) driving one universal popover for `F3` operators (with live `poll` reasons), `Ctrl+P` files, `@SymbolId`, and `/slash`. |
-| **P6. SoA SDF Display List, `GizmoMap` & Damage** | `interlinked-ui` | 4-layer Z-staged `UberPrimitiveInstance` emitter (`Underlay -> RegionPanel -> GizmoHud -> Popover`), interactive inline `[Stage]`/`[ASSUMPTION]` gizmo pills, and `DamageRects[64]`. |
-| **P7. Declarative `RNA` Property & Gate Form** | `shell-ui` | Zero-glue 2-column property sheets over any `&RnaPointer`, buffer/commit inspectors, `F9` Redo HUDs, and schema-validated interactive `SpaceAgent` tool-argument editors. |
+| **P1. `SumTree` + `TextCord` + `ProjectionBuffer`** | `interlinked-base` | Counted B+ monoid rope + multi-file anchor-bounded `ExcerptNode` projection: single files, `@cone` slices, multi-file search, unified/split VCS diffs, and streaming `SpaceAgent` prose/code/patch cards all render in one editable surface. |
+| **P2. `drongo-syntax` CST & Cortex Highlighter** | `drongo-syntax` | Synchronous `< 1 ms` relative-length Red/Green CST reparse + async `ND_CORTEX` semantic overlay queried strictly on `[vis_byte_start..vis_byte_end]` in $O(\log N + K_{\text{vis}})$. |
+| **P3. `f64` `VirtualTrack` & `LaneLayoutEngine`** | `mia-ui` | `O(1)` uniform (`2M` commits, `1M` diagnostics) + `O(log N)` scroll-pinned variable-height (`10k` polymorphic chat turns) `SumTree` tracks + `tzcnt`/frontier subway-lane DAG layout. |
+| **P4. Histogram/`SymbolId` Diff & `PatchSet`** | `interlinked-base` | Histogram + intraline token diff + `SymbolId`/`BodyHash` structural move detection, in-memory sub-hunk line/symbol forward & reverse patch synthesis, and `CodeLensStrip` eyebrows. |
+| **P5. `Operator` Registry & SIMD Fuzzy Picker** | `interlinked-base` + `mia-gui` | Bit-parallel Smith-Waterman affine-gap matcher (`100k` items `< 3 ms`) driving one universal popover for `F3` operators (with live `poll` reasons), `Ctrl+P` files, `@SymbolId`, and `/slash`. |
+| **P6. SoA SDF Display List, `GizmoMap` & Damage** | `mia-ui` + `mia-gpu` | 4-layer Z-staged `UberPrimitiveInstance` emitter (`Underlay -> RegionPanel -> GizmoHud -> Popover`), interactive inline `[Stage]`/`[ASSUMPTION]` gizmo pills, and `DamageRects[64]`. |
+| **P7. Declarative `RNA` Property & Gate Form** | `mia-ui` + `mia-gui` | Zero-glue 2-column property sheets over any `&RnaPointer`, buffer/commit inspectors, `F9` Redo HUDs, and schema-validated interactive `SpaceAgent` tool-argument editors. |
 
 ---
 
@@ -333,7 +333,7 @@ L7  Workspace Spaces           SpaceEditor │ SpaceVcs │ SpaceAgent │ Space
 L6  Virtualized Surface        Viewport Virtualizer (O(V) rows), Multi-Cursor Algebra, ScrollPin, Sweep Underline
 L5  DisplayPipeline (BiMeasure) 0:SkinLens -> 1:Inlay -> 2:Fold -> 3:TabStop -> 4:AsyncWrap -> 5:Block + CompanionBalancer
 L4  ProjectionBuffer           Singleton Fast-Path │ Disjoint Excerpt SumTree │ DeletedBaseHunk Diff │ @cone Call-Cones
-L3  Language & Protocol Spine  stria-syntax Red/Green CST + TriviaSidecar │ Simplex Cortex H1/H2 │ UTF-16 LSP │ VT500 Grid
+L3  Language & Protocol Spine  drongo-syntax Red/Green CST + TriviaSidecar │ Simplex Cortex H1/H2 │ UTF-16 LSP │ VT500 Grid
 L2  CausalBuffer (Text CRDT)   live_cord + tombstone_cord │ Biased-Radix PositionId │ 20B CausalPin │ UndoCounterTree
 L1  TextCord                   128-Byte UTF-8 TextChunk + 4x u128 POPCNT/TZCNT Bitplanes + Non-Commutative TextMeasure
 L0  SumTree<T> (Apache-2.0)    Persistent CoW Counted B+ Tree (B=6, Fanout 6..=12), Homomorphic Product Dimensions
@@ -386,9 +386,9 @@ Each stage $L_k$ maps $\mathcal{C}_{k-1} \leftrightarrow \mathcal{C}_k$ via a `S
 5. **`BlockStage` + `CompanionBalancer`:** Injects integer-row UI blocks (`Above | Near | Below | Replace`: sticky file/`ShadowCapsule` headers, inline Cortex counterexamples, hunk toolbars). In split diffs, **`CompanionBalancer`** maintains a bijection `custom_block_id <-> balancing_spacer_id`, inserting hatched `SpacerBlock`s of height $|\Delta R_{\text{rhs}} - \Delta R_{\text{lhs}}|$ so unchanged code lines stay horizontally pixel-aligned across soft-wraps and asymmetric insertions.
 - **Viewport Virtualization (`< 1.5 ms` for `V ~ 80` visible rows on 5M-line files):** Edit-immune `ScrollPin { top_pin: ProjectedPin, sub_offset: [f64; 2] }` keeps visible code pixel-stationary when agents insert 200 lines above the viewport; `SelectionSet` coalesces colliding multi-cursors in $O(C)$ and unifies rectangular block mode via `ColumnarProjector`; `ensure_minimum_contrast` splits shaped text runs over highlights; and a 1D sweep-line painter renders highest-severity wavy diagnostic underlines with zero double-wave mud.
 
-### 3.5 `stria-syntax` Red/Green CST, Horizon-1/2 Cortex, UTF-16 LSP & `FairMutex` VT500 Grid
+### 3.5 `drongo-syntax` Red/Green CST, Horizon-1/2 Cortex, UTF-16 LSP & `FairMutex` VT500 Grid
 
-- **Pure-Rust `stria-syntax` Red/Green CST:** Eliminates C Tree-sitter's off-thread `free()` teardown storms, in-place `ts_tree_edit` offset mutation, and FFI overhead. Immutable arena-interned `GreenNode`s store **purely relative widths** (`text_len`, `utf16_len`, `line_delta`, `trivia_hash`, `body_hash: Blake3_128`) for $O(1)$ drop, $O(1)$ `BodyHash` equality, and `< 1 ms` $O(D \log N)$ rope-native spine reparsing; ephemeral Red `SyntaxCursor` computes absolute offsets on the fly, paired with `16 KiB`-chunked multi-language injection `SumTree<SyntaxLayer>` and flicker-free synchronous `EditPatch` token interpolation.
+- **Pure-Rust `drongo-syntax` Red/Green CST:** Eliminates C Tree-sitter's off-thread `free()` teardown storms, in-place `ts_tree_edit` offset mutation, and FFI overhead. Immutable arena-interned `GreenNode`s store **purely relative widths** (`text_len`, `utf16_len`, `line_delta`, `trivia_hash`, `body_hash: Blake3_128`) for $O(1)$ drop, $O(1)$ `BodyHash` equality, and `< 1 ms` $O(D \log N)$ rope-native spine reparsing; ephemeral Red `SyntaxCursor` computes absolute offsets on the fly, paired with `16 KiB`-chunked multi-language injection `SumTree<SyntaxLayer>` and flicker-free synchronous `EditPatch` token interpolation.
 - **Horizon-1/2 Simplex Cortex & Causal UTF-16 LSP:** Horizon-1 updates `DiagnosticTree` synchronously (`< 16 ms`) on dirtied `BodyHash` items. Horizon-2 runs lock-free SMT/call-cone proofs over `O(1)` `ProjectSnapshot` cuts memoized by $\texttt{ProofCacheKey}(f) = \text{BLAKE3}(\texttt{BodyHash}(f) \parallel \bigoplus_{g \in \text{Callees}(f)} \texttt{SignatureHash}(g))$, reconciling diagnostic spans and LSP responses (`req_snapshot` at $V_{\text{req}} \to \text{Range<CausalPin>} \to V_{\text{now}}$ via `< 1 us` `POPCNT` UTF-16 translation, background `PendingSerialization`, and `$/cancelRequest`) with zero stale line-delta drift.
 - **`SpaceTerminal` (`FairMutex` VT500 Ring-Grid):** Dedicated `ConPTY`/`openpty` (+ `ENOTTY` headless pipe fallback) I/O loop feeds a zero-alloc Paul Williams VT500 state machine and `10,000+`-row circular `TerminalGrid`. Under `500 MB/s` `stdout` floods, a `FairMutex` prevents UI starvation: render wakeups hold the lock `< 0.2 ms` to copy only the visible $R \times C$ `RenderableGridSnapshot` before GPU glyph batching.
 
@@ -415,46 +415,46 @@ pub struct BiMeasure<InM, OutM> {
 | Lazy `20-Byte` `CausalPin` resolution | $O(B \log_B F + B \log_B C)$ (`0` eager diagnostic/anchor shifts) | `< 2 us` / pin |
 | `DisplayPipeline` 6-stage incremental `EditPatch` `sync` | $O(K_{\text{edits}} \cdot \sum_{k=0}^5 \log_B T_k)$ (sync `1:1` wrap interp) | `< 150 us` |
 | Viewport layout & GPU quad/glyph prep (`V` visible rows) | $O(\log_B N + V \cdot \overline{L}_{\text{line}})$, independent of file size $N$ | `< 1.5 ms` (`120–240 Hz`) |
-| `stria-syntax` incremental relative-width Green CST reparse | $O(K_{\text{edits}} \cdot \log N)$ spine rebuild + `BodyHash` interning | `< 1.0 ms` (H1 reflex) |
+| `drongo-syntax` incremental relative-width Green CST reparse | $O(K_{\text{edits}} \cdot \log N)$ spine rebuild + `BodyHash` interning | `< 1.0 ms` (H1 reflex) |
 | Parallel `100 MB` file ingestion (`SumTree::from_par_iter`) | $O(N / P + \log_B N)$ across $P$ worker cores | `< 45 ms` (8 cores) |
 
 ---
 
-## Part 4 — Clean-Room `SpaceVcs` Synthesis (from `GitComet` Concepts + `Stria`)
+## Part 4 — Clean-Room `SpaceVcs` Synthesis (from `GitComet` Concepts + `Drongo`)
 
 ### 4.1 Ambient-Free MVU Store, Resource Budgets & 4-Mode `WorkspaceOpener`
 
 ```mermaid
 flowchart LR
     subgraph Host["SpaceVcs (Blender ScrArea Regions)"]
-        UI["Header Mode Pill | T-Panel DAW Striations & Refs | Main Dense-Quad DAG + Common Base MultiBuffer | N-Panel PQ/SSH & SymbolId"]
+        UI["Header Mode Pill | T-Panel DAW Layers & Refs | Main Dense-Quad DAG + Common Base MultiBuffer | N-Panel PQ/SSH & SymbolId"]
     end
     subgraph Engine["Pure-Rust Unified Repository Engine (Zero libgit2 / Zero gix)"]
         Store["VcsStore (Ambient-Free MVU + Pre-Lock Facts + Priority Barrier Queue + Warm-3 Tab Budget)"]
-        Graph["stria-graph (SoA 16-Bit Fanout CSR DAG + OpLog + DAW Striation Algebra + unbraid SCC Splitter)"]
-        CAS["stria-cas (256-Bit BLAKE3 + SymbolId Merkle-AST + Zero-Marker Superposition Trees + ShadowCapsules)"]
-        Git["stria-git (OdbReader MIDX/IdxV2/Loose + Era-Rotated Pack mmap + Murmur3 Bloom + DIRC + GitCliSandbox)"]
-        Mesh["stria-mesh (QUIC + 1-RTT IBLT Gossip + Pre-Commit SymbolTouchSet Collision Radar)"]
+        Graph["drongo-graph (SoA 16-Bit Fanout CSR DAG + OpLog + DAW Layer Algebra + unbraid SCC Splitter)"]
+        CAS["drongo-cas (256-Bit BLAKE3 + SymbolId Merkle-AST + Zero-Marker Superposition Trees + ShadowCapsules)"]
+        Git["drongo-git (OdbReader MIDX/IdxV2/Loose + Era-Rotated Pack mmap + Murmur3 Bloom + DIRC + GitCliSandbox)"]
+        Mesh["drongo-mesh (QUIC + 1-RTT IBLT Gossip + Pre-Commit SymbolTouchSet Collision Radar)"]
     end
     UI --> Store --> Graph
     Graph --> CAS & Git & Mesh
     Git <-->|"Bijective mmap Blake3Id <-> GitOid"| CAS
 ```
 
-`SpaceVcs` eliminates both `libgit2` (C FFI locks/CVEs) and `gix` (100+ sub-crates) across four pure-Rust crates (`stria-cas`, `stria-git`, `stria-graph`, `stria-mesh`) driven by an **ambient-free deterministic MVU reducer** (pre-lock fact preparation + pure `(State, Msg, PreparedFacts) -> (Arc<State>, Vec<Effect>)` transitions + priority barrier queue where interactive user messages bypass background completions up to causal mutation barriers + hierarchical atomic `CancellationToken`s). A 3-tier repository registry shares immutable DAG topologies across linked worktrees (Level 1 Weak), validates config/`includeIf.onbranch:` stamps in `~32 us` (Level 2 Weak), and enforces a **Warm-3 tab budget** (`1` active + `2` MRU warm tabs per window, raising soft `RLIMIT_NOFILE` toward `8,192` and dropping warm budget to `0` for `30 s` on `EMFILE`/`ENFILE`).
+`SpaceVcs` eliminates both `libgit2` (C FFI locks/CVEs) and `gix` (100+ sub-crates) across four pure-Rust crates (`drongo-cas`, `drongo-git`, `drongo-graph`, `drongo-mesh`) driven by an **ambient-free deterministic MVU reducer** (pre-lock fact preparation + pure `(State, Msg, PreparedFacts) -> (Arc<State>, Vec<Effect>)` transitions + priority barrier queue where interactive user messages bypass background completions up to causal mutation barriers + hierarchical atomic `CancellationToken`s). A 3-tier repository registry shares immutable DAG topologies across linked worktrees (Level 1 Weak), validates config/`includeIf.onbranch:` stamps in `~32 us` (Level 2 Weak), and enforces a **Warm-3 tab budget** (`1` active + `2` MRU warm tabs per window, raising soft `RLIMIT_NOFILE` toward `8,192` and dropping warm budget to `0` for `30 s` on `EMFILE`/`ENFILE`).
 
-| `WorkspaceOpener` Mode | On-Disk Layout | Object & Ref Authority | Stria Capabilities (`Striations`, `ShadowCapsule`, `Superposition`, `OpLog`, `unbraid`) |
+| `WorkspaceOpener` Mode | On-Disk Layout | Object & Ref Authority | Drongo Capabilities (`Layers`, `ShadowCapsule`, `Superposition`, `OpLog`, `unbraid`) |
 | :--- | :--- | :--- | :--- |
-| **1. Pure `.git`** | Standard `.git/` or linked worktree | `.git/objects` + `.git/refs` (SHA-1/256) | **100% active immediately** via `$XDG_CACHE_HOME/interlinked/stria-sidecar/<common-dir-id>/` (`0` foreign files written inside `.git/`!). |
-| **2. Symbiotic `.git/stria`** | Colocated `.git/` + `.git/stria/` | Native Git objects + `.git/stria/cas` | Bijective `mmap` `Blake3Id <-> GitOid` bridge; unmaterialized Striation/Capsule trees rooted under hidden `refs/stria/keep/*` (GC-safe). |
-| **3. Bare `.git` / `.stria`** | `core.bare = true` or bare `.stria` | `WorkspaceMode::GraphOnly` | Full DAG, `SymbolId` AST diffs, ref/striation surgery, `unbraid`, remote/mesh sync + journaled atomic **Bare $\leftrightarrow$ Worktree conversion**. |
-| **4. Standalone `.stria`** | Pure `.stria/` workspace | 256-bit BLAKE3 + FastCDC `stria-cas` | Native Merkle-AST & Superposition trees, PQ signatures, QUIC/IBLT `stria-mesh`, and on-demand Git pack v2 synthesis on push. |
+| **1. Pure `.git`** | Standard `.git/` or linked worktree | `.git/objects` + `.git/refs` (SHA-1/256) | **100% active immediately** via `$XDG_CACHE_HOME/interlinked/drongo-sidecar/<common-dir-id>/` (`0` foreign files written inside `.git/`!). |
+| **2. Symbiotic `.git/drongo`** | Colocated `.git/` + `.git/drongo/` | Native Git objects + `.git/drongo/cas` | Bijective `mmap` `Blake3Id <-> GitOid` bridge; unmaterialized Layer/Capsule trees rooted under hidden `refs/drongo/keep/*` (GC-safe). |
+| **3. Bare `.git` / `.drongo`** | `core.bare = true` or bare `.drongo` | `WorkspaceMode::GraphOnly` | Full DAG, `SymbolId` AST diffs, ref/layer surgery, `unbraid`, remote/mesh sync + journaled atomic **Bare $\leftrightarrow$ Worktree conversion**. |
+| **4. Standalone `.drongo`** | Pure `.drongo/` workspace | 256-bit BLAKE3 + FastCDC `drongo-cas` | Native Merkle-AST & Superposition trees, PQ signatures, QUIC/IBLT `drongo-mesh`, and on-demand Git pack v2 synthesis on push. |
 
-### 4.2 Pure-Rust `OdbReader` (`stria-git`), Rotating `.pack` `mmap`, Murmur3 Bloom & `GitCliSandbox`
+### 4.2 Pure-Rust `OdbReader` (`drongo-git`), Rotating `.pack` `mmap`, Murmur3 Bloom & `GitCliSandbox`
 
 1. **`OdbReader` & Era-Rotated `.pack` `mmap` (`< 900 MiB` RSS on 66 GB Repos):** Binary-searches `multi-pack-index` (`MIDX` v1: `PNAM`, `OIDF`, `OIDL`, `OOFF`, `LOFF`) in one $O(\log N)$ lookup with `.idx` v2 (`\xfftOc`) fallback, iterative `OFS_DELTA`/`REF_DELTA` arena reconstruction (8 MiB/worker base LRU), and loose RFC 1951 **header-only short-circuiting** (inflating `<kind> <size>\0` + `tree`/`parent`/`committer` without decompressing multi-KB commit bodies). To prevent `mmap` page-fault RSS blowup across 66 GB Chromium packs without `unsafe` `madvise`, range readers rotate and reopen `.pack` mappings every $B_{\text{rot}} = 64 + \lfloor \text{IdxBytes} / 1\text{ MiB} \rfloor$ 256-row blocks (capping peak RSS `< 900 MiB` vs. `1.91 GiB`, paired with a `32 MiB` process-wide decoded commit-block LRU).
 2. **Murmur3 `BIDX`/`BDAT` Changed-Path Bloom `--follow` History:** Evaluates `commit-graph` 32-bit Murmur3 double-hashed Bloom filters (seeds `0x293ae76f` and `0x7e646e2c`, checking both signed and unsigned byte widening for v1 non-ASCII compatibility) across all path prefixes to prune `~95%+` of commits without tree inflation, plus memoized `(TreeOid -> Entry)` lookups and a `100 ms` interactive rename cursor — cutting Linux `kernel/sched/core.c` full history from `20 s -> 2.1 s` (first 200 rows: **`0.2 s`**).
-3. **Refs, Read-Only Hardened `DIRC` Index & `GitCliSandbox`:** Lazy k-way merge over loose refs, stamp-checked `packed-refs`, and `reftable` (`REFT`) pre-filters hidden tool namespaces (`refs/stria/*`, `refs/jj/*`, `refs/claude/*`, `refs/t3/*`, `refs/wip/*`, `refs/prefetch/*`, `refs/notes/*`, `refs/pull/*`) before seeding walks. `.git/index` (`DIRC` v2–v4) skips redundant full-body SHA verification on read, keying staged `HEAD^{tree} <-> Index` caches on `(head_oid, 20_or_32B_trailer, inode, ctime_nanos)` (plus `uncacheable_nonce` when `skipHash`/locked) with an in-memory clean-stat overlay so status never mutates disk. `GitCliSandbox` isolates user hooks, smart-transport push/fetch (paced `>= 2 s`/host via process-wide coordinator), LFS, GPG web-of-trust, and consent-gated `.gitattributes` filters inside Windows Job Objects / Unix Process Groups with a 300 s Trace2/LFS watchdog.
+3. **Refs, Read-Only Hardened `DIRC` Index & `GitCliSandbox`:** Lazy k-way merge over loose refs, stamp-checked `packed-refs`, and `reftable` (`REFT`) pre-filters hidden tool namespaces (`refs/drongo/*`, `refs/jj/*`, `refs/claude/*`, `refs/t3/*`, `refs/wip/*`, `refs/prefetch/*`, `refs/notes/*`, `refs/pull/*`) before seeding walks. `.git/index` (`DIRC` v2–v4) skips redundant full-body SHA verification on read, keying staged `HEAD^{tree} <-> Index` caches on `(head_oid, 20_or_32B_trailer, inode, ctime_nanos)` (plus `uncacheable_nonce` when `skipHash`/locked) with an in-memory clean-stat overlay so status never mutates disk. `GitCliSandbox` isolates user hooks, smart-transport push/fetch (paced `>= 2 s`/host via process-wide coordinator), LFS, GPG web-of-trust, and consent-gated `.gitattributes` filters inside Windows Job Objects / Unix Process Groups with a 300 s Trace2/LFS watchdog.
 
 ### 4.3 SoA 16-Bit Fanout CSR 2M-Commit Topology, `5-Byte/Col` Checkpoints & `0.84 ms` Quad Scroll
 
@@ -464,13 +464,13 @@ flowchart LR
   - *DAG-Shape Stash Pruning & Sparse `hidden` Projection:* Detects stashes purely from parent topology (`[base, idx]` with `parents(idx) == [base]`, or 3-parent untracked variant) without inflating bodies (`72 ms -> 17 ms`), storing hidden rows in sorted `hidden: Arc<[u32]>`. Because $d(k) = \text{hidden}[k] - k$ is monotonically non-decreasing, mapping `visible -> raw` takes one $O(\log |\text{hidden}|)$ binary partition point.
 - **Stable-Column Frontier, `5-Byte/Col` Checkpoints & `0.84 ms` GPU Painting:** Allocated lanes never shift diagonally (terminated lanes become reusable `HOLE`s via `BTreeSet::range(prefer..)`), and `plain_step` (`~85–95%` of commits) updates `lane.target` in place (`50–88 ms` for 1.92M rows). Every `1,024` rows, dense checkpoints store **`5 bytes/column`** (`u32` target + `u8` 7-bit palette | MSB local-unpublished dashed flag = `51.3 MiB` even on `2M rows x 5,261 lanes`, `1.13 ms p95` random seek). Straight lanes emit hardware **GPU SDF quads** (`0` tessellated paths), merge turns emit SDF cubic Béziers with `6 px` under-pass cutouts, and excess columns coalesce onto a right-edge overflow rail — sustaining **`0.84 ms p50` scroll frames** identically at `64` or `5,261` lanes.
 
-### 4.4 Pure-Rust SSH/PQ Signatures & Unified `MultiBuffer` Stria Fusion
+### 4.4 Pure-Rust SSH/PQ Signatures & Unified `MultiBuffer` Drongo Fusion
 
-- **Two-Stage Signature Pipeline:** Stage 1 (`4,096`-entry LRU) classifies raw headers into `Unsigned`, `SshEd25519`, `StriaHybridPq`, `OpenPgp`, or `X509` in nanoseconds. Stage 2 verifies visible/selected `SSHSIG` armored signature blocks against `allowedSignersFile` and Stria dual **`Ed25519 + ML-DSA-65` (FIPS 204)** signatures **in-process in pure Rust (`< 200 us`, zero subprocesses)**, while batching legacy GPG/X.509 (`<= 16` commits, `10 s` timeout, strict `0x1f`/`0x1e` delimiter field-count anti-forgery check, verifier paths resolved *only* from global/system config to prevent `.git/config` RCE).
-- **Fusing Classic Git & Post-Jujutsu Stria Inside Common Base `MultiBuffer`:**
-  1. **Classic Staging + DAW Striation Mixer:** Models working edits as $K$ named parallel tracks $T_{\text{effective}} = T_0 \oplus \bigoplus_{i : \text{active}(S_i)} \Delta(S_i)$ with **Mute (`M`)** and **Solo (`S`)** (Track 0 = `.git/index`, Track 1 = Working Tree in pure Git). `[+ Stage]` or `[-> Track k]` synthesizes exact CRLF/rename/EOF-newline-preserving forward & reverse patches.
+- **Two-Stage Signature Pipeline:** Stage 1 (`4,096`-entry LRU) classifies raw headers into `Unsigned`, `SshEd25519`, `DrongoHybridPq`, `OpenPgp`, or `X509` in nanoseconds. Stage 2 verifies visible/selected `SSHSIG` armored signature blocks against `allowedSignersFile` and Drongo dual **`Ed25519 + ML-DSA-65` (FIPS 204)** signatures **in-process in pure Rust (`< 200 us`, zero subprocesses)**, while batching legacy GPG/X.509 (`<= 16` commits, `10 s` timeout, strict `0x1f`/`0x1e` delimiter field-count anti-forgery check, verifier paths resolved *only* from global/system config to prevent `.git/config` RCE).
+- **Fusing Classic Git & Post-Jujutsu Drongo Inside Common Base `MultiBuffer`:**
+  1. **Classic Staging + DAW Layer Mixer:** Models working edits as $K$ named parallel tracks $T_{\text{effective}} = T_0 \oplus \bigoplus_{i : \text{active}(S_i)} \Delta(S_i)$ with **Mute (`M`)** and **Solo (`S`)** (Track 0 = `.git/index`, Track 1 = Working Tree in pure Git). `[+ Stage]` or `[-> Track k]` synthesizes exact CRLF/rename/EOF-newline-preserving forward & reverse patches.
   2. **`SymbolId` AST Move Portals & `unbraid` PR Splitter:** Replaces `difftastic`'s 2M-vertex whole-file graph with $O(S)$ `SymbolId` `(Kind, SignatureHash)` matching + intra-body Histogram/tree-edit (`<= 2 ms`), rendering cross-file moves as clickable **Move Portals**. `unbraid` builds the induced `SymbolId` call/type dependency graph $G_\Delta$, condenses $\text{SCC}(G_\Delta)$, and partitions tangled changes into stacked, independently compilable PR branches.
-  3. **Zero-Marker Compilable `TreeEntry::Superposition` Forks & `rewind --green` `ShadowCapsule`s:** Conflicts live algebraically in `stria-cas` (`Superposition { bases, variants }`) while materializing valid, marker-free source files on disk (with KDiff3 `<= 2,000`-line / `>= 25%`-shared quadratic guard, contributor `B <-> C` alignment, and Pass-1/Pass-2 autosolve) so **live compiler/LSP diagnostics appear inline on every variant fork card** (`Alt+[` / `Alt+]`). Every green build/test writes a `128-byte` `ShadowCapsule` (`< 2 MiB` per 1,000 capsules); scrubbing footer ticks re-anchors `MultiBuffer` or restores green state in one keystroke, while `stria-mesh` broadcasts QUIC/IBLT `SymbolTouchSet` beacons for pre-commit semantic collision warnings across Continuous `∞` Diff Streams (`VariableHeightList` + `FlowUniformList` + `20 px` $\sqrt{N}$ minimap).
+  3. **Zero-Marker Compilable `TreeEntry::Superposition` Forks & `rewind --green` `ShadowCapsule`s:** Conflicts live algebraically in `drongo-cas` (`Superposition { bases, variants }`) while materializing valid, marker-free source files on disk (with KDiff3 `<= 2,000`-line / `>= 25%`-shared quadratic guard, contributor `B <-> C` alignment, and Pass-1/Pass-2 autosolve) so **live compiler/LSP diagnostics appear inline on every variant fork card** (`Alt+[` / `Alt+]`). Every green build/test writes a `128-byte` `ShadowCapsule` (`< 2 MiB` per 1,000 capsules); scrubbing footer ticks re-anchors `MultiBuffer` or restores green state in one keystroke, while `drongo-mesh` broadcasts QUIC/IBLT `SymbolTouchSet` beacons for pre-commit semantic collision warnings across Continuous `∞` Diff Streams (`VariableHeightList` + `FlowUniformList` + `20 px` $\sqrt{N}$ minimap).
 
 $$\text{SymbolRecord} = (\text{SymbolId},\; \text{Kind},\; \text{QualifiedPathHash},\; \text{SignatureHash},\; \text{BodyAstHash},\; \text{ByteSpan},\; \text{CalleeRefs})$$
 
@@ -493,15 +493,15 @@ $$\text{TreeEntry} \in \Bigl\{\, \text{Clean}(\text{Mode}, \text{Blake3Id}),\;\;
 
 ### 5.1 Collapsing 14/20 Standalone Crates & Monotonic `(TurnSeq, PartSeq)` `SpacePart` Lattice
 
-Auditing `vakandi/opencode-rust` (20 crates, ~115–442 MiB RSS @ 100 sessions) shows that **14 of its 20 crates duplicate infrastructure already owned by Interlinked's Common Base and Stria**:
+Auditing `vakandi/opencode-rust` (20 crates, ~115–442 MiB RSS @ 100 sessions) shows that **14 of its 20 crates duplicate infrastructure already owned by Interlinked's Common Base and Drongo**:
 
 | `opencode-rust` Layer (20 Crates) | Audited Crates | Disposition in Interlinked `SpaceAgent` |
 | :--- | :--- | :--- |
-| **Duplicate Workspace Infra (4)** | `opencode-grep`, `opencode-lsp`, `opencode-watcher`, `opencode-storage` | **100% Eliminated:** Bound directly to Common Base trigram search, version-gated LSP multiplexer, single VFS watcher, and append-only Stria/WAL event log. |
+| **Duplicate Workspace Infra (4)** | `opencode-grep`, `opencode-lsp`, `opencode-watcher`, `opencode-storage` | **100% Eliminated:** Bound directly to Common Base trigram search, version-gated LSP multiplexer, single VFS watcher, and append-only Drongo/WAL event log. |
 | **Standalone UI / Loopback (3)** | `opencode-tui`, `opencode-server`, `opencode-cli` | **100% Replaced:** In-process GPU `ProjectionBuffer` inside any `ScrArea` (`0` localhost HTTP/SSE) + outbound E2EE `interlinked bridge` for remote `@` access. |
-| **Split Base & Sidecar Host (6)** | `opencode-core`, `opencode-types`, `opencode-config`, `opencode-paths`, `opencode-util`, `opencode-plugin` | **Collapsed (6 -> 0):** Unified into `shell-rna` & canonical `SpacePart` (`0` Node/Bun sidecars; in-process Rust traits + capability-sandboxed Wasm). |
-| **String Tools & Wildcards (3)** | `opencode-tool`, `opencode-permission`, `opencode-mcp` | **Replaced / Hardened:** Text `read`/`edit`/`apply_patch` -> `StriaAgentTool` (`SymbolId` CST ops); wildcard paths -> `L0..L4` `interlinked-policy` + `interlinked-sandbox` (`strict-no-net`) + NDJSON/HTTP MCP. |
-| **Session & Agent Loop (3)** | `opencode-session`, `opencode-agent`, `opencode-command` | **Elevated into `space-agent`:** Upgraded to Two-Pass Architect (`<= 150`-tok `WorkSpec`) + Zero-History Scoped Workers + `< 1 us` `stria rewind --green`. |
+| **Split Base & Sidecar Host (6)** | `opencode-core`, `opencode-types`, `opencode-config`, `opencode-paths`, `opencode-util`, `opencode-plugin` | **Collapsed (6 -> 0):** Unified into `mia-gui::rna` & canonical `SpacePart` (`0` Node/Bun sidecars; in-process Rust traits + capability-sandboxed Wasm). |
+| **String Tools & Wildcards (3)** | `opencode-tool`, `opencode-permission`, `opencode-mcp` | **Replaced / Hardened:** Text `read`/`edit`/`apply_patch` -> `DrongoAgentTool` (`SymbolId` CST ops); wildcard paths -> `L0..L4` `interlinked-policy` + `interlinked-sandbox` (`strict-no-net`) + NDJSON/HTTP MCP. |
+| **Session & Agent Loop (3)** | `opencode-session`, `opencode-agent`, `opencode-command` | **Elevated into `mia-gui::space_agent`:** Upgraded to Two-Pass Architect (`<= 150`-tok `WorkSpec`) + Zero-History Scoped Workers + `< 1 us` `drongo rewind --green`. |
 | **Streaming Providers (1)** | `opencode-provider` | **Elevated into `interlinked-broker`:** Shared byte-ring SSE framer, `[stable_header, dynamic_tail]` cache pinning, and proactive 5h rolling quota-header failover. |
 
 ```rust
@@ -514,7 +514,7 @@ pub struct PartSeq(pub u32);
 pub enum ToolLifecycle {
     Pending   { raw_json: String },
     Running   { input: JsonVal, started_ms: i64 },
-    Completed { input: JsonVal, output_seg: BufferSegmentId, stria_delta: Option<(GreenSnapshotId, GreenSnapshotId)>,
+    Completed { input: JsonVal, output_seg: BufferSegmentId, drongo_delta: Option<(GreenSnapshotId, GreenSnapshotId)>,
                 started_ms: i64, ended_ms: i64, compacted_ms: Option<i64> },
     Failed    { input: JsonVal, error: String, denied_by_policy: bool, started_ms: i64, ended_ms: i64 },
 }
@@ -522,7 +522,7 @@ pub enum ToolLifecycle {
 pub enum SpacePart {
     Prose            { seg: BufferSegmentId, synthetic: bool },
     Reasoning        { seg: BufferSegmentId, collapsed: bool, duration_ms: Option<u64> },
-    SymbolAttachment { snapshot: GreenSnapshotId, symbol: SymbolId }, // Live zero-copy Stria CST MultiBuffer slice!
+    SymbolAttachment { snapshot: GreenSnapshotId, symbol: SymbolId }, // Live zero-copy Drongo CST MultiBuffer slice!
     Assumption(AssumptionPill),
     WorkSpecBatch    { specs: Vec<WorkSpec>, dag_edges: Vec<(WorkSpecId, WorkSpecId)> },
     SwimlaneCard     { spec_id: WorkSpecId, lock: CurryHowardLock, overlay: GreenSnapshotId, policy: PolicyLevel },
@@ -544,7 +544,7 @@ Every empirical post-mortem and **7 newly uncovered latent source defects** in `
 | # | Audited `opencode-rust` Defect (Post-Mortem + Latent Source Bugs) | `SpaceAgent` Structural Immunity Invariant |
 | :--- | :--- | :--- |
 | **1** | **2,000 whole-session clones/sec** (`20 Hz` streaming snapshot channel) | Append directly to tail `TextCord`; broadcast typed `(TurnSeq, PartSeq, PartDelta)` offsets (`0` transcript clones). |
-| **2** | **SQLite delete-reinsert `UNIQUE` storm** (`84%` timeouts / `20 s` global lock) | Append-only WAL event log of `(TurnSeq, PartSeq)` upserts & Stria CAS pointers; never delete-and-reinsert history. |
+| **2** | **SQLite delete-reinsert `UNIQUE` storm** (`84%` timeouts / `20 s` global lock) | Append-only WAL event log of `(TurnSeq, PartSeq)` upserts & Drongo CAS pointers; never delete-and-reinsert history. |
 | **3** | **4-way message schema drift & silent `?` batch drops** | Single canonical `SpacePart` AST in-process; boundary decoders fail-closed per item with explicit telemetry. |
 | **4** | **Random UUID string `<` chronology coin-flip** (*still latent in `revert.rs:167`!*) | Ordering and revert truncation operate strictly on monotonic `(TurnSeq, PartSeq)` integers and `SumTree` positions. |
 | **5** | **CLI / `prompt_async` dropped turns & prose+tool early loop exit** | All surfaces (GPU `ScrArea`, headless CLI, `interlinked bridge`) drive one `TurnActor`; any tool call forces follow-up drain. |
@@ -552,29 +552,29 @@ Every empirical post-mortem and **7 newly uncovered latent source defects** in `
 | **7** | **MCP stdio `Content-Length` bug & `#[serde(untagged)]` config drop** | Distinct types for MCP NDJSON vs. LSP `Content-Length` framers; strictly tagged configuration enums. |
 | **8** | **TUI `15 Hz` HTTP refetch storm & `96-col` ratatui bubble overflow** | Direct in-process GPU `ProjectionBuffer` + `DisplayPipeline` inside any `ScrArea` (`0` HTTP loopback). |
 | **9** | **LATENT SECURITY BUG (`external_directory.rs:77`):** `starts_with("../")` returns `true` (`../../../etc/passwd` bypass!) | Never check paths by string prefix; enforce kernel VFS capability descriptors (`openat2` `RESOLVE_BENEATH` / Landlock / Seatbelt / AppContainer). |
-| **10** | **LATENT CORRUPTION BUG (`apply_patch.rs:707`):** Dead-code context ignored; blind line deletion at `old_start + offset` | Eliminate text line-offset patching; mutate via CAS-verified Stria `(GreenSnapshotId, SymbolId, CstPatchOp)`. |
+| **10** | **LATENT CORRUPTION BUG (`apply_patch.rs:707`):** Dead-code context ignored; blind line deletion at `old_start + offset` | Eliminate text line-offset patching; mutate via CAS-verified Drongo `(GreenSnapshotId, SymbolId, CstPatchOp)`. |
 | **11** | **LATENT STREAMING BUG (`anthropic.rs:234`, `google.rs:260`):** Unbuffered TCP chunk split & block-0 premature `Done` | Single shared byte-ring SSE line accumulator emitting `VecDeque<StreamEvent>` across every provider driver. |
 | **12** | **LATENT HANG BUG (`question.rs:146`):** Blocking `stdin.read_line()` on Tokio worker thread | Non-blocking `[ASSUMPTION]` pills in `MultiBuffer` with speculative Green-Tree execution & selective rewind. |
-| **13** | **LATENT INFRA BUGS:** `.lines()` LSP reader, `200 ms` diagnostic sleep, 1-slot watcher overwrite, `git add -A` per step | Delete all 4 duplicate crates; bind to Common Base VFS/LSP version barriers & `< 1 us` `stria rewind --green`. |
+| **13** | **LATENT INFRA BUGS:** `.lines()` LSP reader, `200 ms` diagnostic sleep, 1-slot watcher overwrite, `git add -A` per step | Delete all 4 duplicate crates; bind to Common Base VFS/LSP version barriers & `< 1 us` `drongo rewind --green`. |
 
 ### 5.3 In-Process `SymbolId` CST Ops, Two-Pass Architect (`<= 150`-Tok `WorkSpec`) & `[ASSUMPTION]` Pills
 
-1. **In-Process `StriaAgentTool` + `< 1 us` `stria rewind --green`:** Replaces full-file `ReadTool` and 9-stage fuzzy Levenshtein `CompositeReplacer` with `QuerySymbol` (cutting prompt tokens **`60–85%`** via exact CST/interface skeletons), `PatchSymbol { base_snapshot: GreenSnapshotId, target: SymbolId, op: CstPatchOp, new_source }` (splicing CoW `OverlayGreenTree`s in `O(depth)` `< 1 ms` with immediate overlay diagnostics and conflict-free intra-file parallel worker merges), and `SemanticGraph`. Every step captures a 32-byte BLAKE3 `GreenSnapshotId` in **`< 1 us`** for instant atomic `stria.rewind_green(id)`.
+1. **In-Process `DrongoAgentTool` + `< 1 us` `drongo rewind --green`:** Replaces full-file `ReadTool` and 9-stage fuzzy Levenshtein `CompositeReplacer` with `QuerySymbol` (cutting prompt tokens **`60–85%`** via exact CST/interface skeletons), `PatchSymbol { base_snapshot: GreenSnapshotId, target: SymbolId, op: CstPatchOp, new_source }` (splicing CoW `OverlayGreenTree`s in `O(depth)` `< 1 ms` with immediate overlay diagnostics and conflict-free intra-file parallel worker merges), and `SemanticGraph`. Every step captures a 32-byte BLAKE3 `GreenSnapshotId` in **`< 1 us`** for instant atomic `drongo.rewind_green(id)`.
 2. **Two-Pass Architect $\to$ Zero-History Scoped Worker Swimlanes:**
-   - *Pass 1 (`Diverge`, Policy `L0`):* Read-only Stria graph probe mapping blast radius and emitting non-blocking **`AssumptionPill`** chips (`{ id, checkpoint_green, question_short, chosen_default, alternatives, dependent_specs }`). Execution proceeds immediately on `chosen_default`; clicking an alternative pill in `MultiBuffer` (or mobile `interlinked bridge`) selectively rewinds *only* `dependent_specs` back to `checkpoint_green` and re-dispatches those workers.
-   - *Pass 2 (`Converge`):* Synthesizes a DAG of typed **`WorkSpec`** structs `{ spec_id, base_green, write_set: Vec<SymbolId>, read_set: Vec<SymbolId>, verify_tests: Vec<SymbolId>, policy_tier, contract, assumption_deps }` **hard-gated at `T_hat(spec) <= 150` BPE tokens**. Each `WorkSpec` spawns an isolated **Zero-History Scoped Worker** receiving *only* `[System Kernel + Hydrated Stria CSTs + WorkSpec]` (`WORKER_MAX_STEPS = 16`, dual handshake + per-chunk `timeout_at` deadlines, and structural `(Tool, SymbolId, InputHash)` + `S_t == S_{t-2}` state-cycle doom-loop detection), returning only `(OverlayGreenSnapshotId, PqPatchAttestation, VerificationReceipt)`:
+   - *Pass 1 (`Diverge`, Policy `L0`):* Read-only Drongo graph probe mapping blast radius and emitting non-blocking **`AssumptionPill`** chips (`{ id, checkpoint_green, question_short, chosen_default, alternatives, dependent_specs }`). Execution proceeds immediately on `chosen_default`; clicking an alternative pill in `MultiBuffer` (or mobile `interlinked bridge`) selectively rewinds *only* `dependent_specs` back to `checkpoint_green` and re-dispatches those workers.
+   - *Pass 2 (`Converge`):* Synthesizes a DAG of typed **`WorkSpec`** structs `{ spec_id, base_green, write_set: Vec<SymbolId>, read_set: Vec<SymbolId>, verify_tests: Vec<SymbolId>, policy_tier, contract, assumption_deps }` **hard-gated at `T_hat(spec) <= 150` BPE tokens**. Each `WorkSpec` spawns an isolated **Zero-History Scoped Worker** receiving *only* `[System Kernel + Hydrated Drongo CSTs + WorkSpec]` (`WORKER_MAX_STEPS = 16`, dual handshake + per-chunk `timeout_at` deadlines, and structural `(Tool, SymbolId, InputHash)` + `S_t == S_{t-2}` state-cycle doom-loop detection), returning only `(OverlayGreenSnapshotId, PqPatchAttestation, VerificationReceipt)`:
 
 ```rust
 /// Enforced T_hat(spec) <= 150 BPE tokens by tokenizer gate prior to worker dispatch.
 pub struct WorkSpec {
     pub spec_id: WorkSpecId,
     pub base_green: GreenSnapshotId,
-    pub write_set: Vec<SymbolId>,          // ONLY symbols mutable by worker (enforced by Stria + PQ AgentGrant)
-    pub read_set: Vec<SymbolId>,           // Hydrated deterministically as Stria CST interface skeletons
+    pub write_set: Vec<SymbolId>,          // ONLY symbols mutable by worker (enforced by Drongo + PQ AgentGrant)
+    pub read_set: Vec<SymbolId>,           // Hydrated deterministically as Drongo CST interface skeletons
     pub verify_tests: Vec<SymbolId>,       // Propositions frozen read-only once Curry-Howard RedWitness is inhabited!
     pub policy_tier: PolicyLevel,          // e.g. PolicyLevel::L1 (strict-no-net hermetic test runner)
     pub contract: String,                  // Concise imperative post-condition predicate
-    pub assumption_deps: Vec<AssumptionId>,// Selective `stria rewind --green` dependency edges
+    pub assumption_deps: Vec<AssumptionId>,// Selective `drongo rewind --green` dependency edges
 }
 
 /// Non-blocking clarification pill rendered inline in MultiBuffer & over `interlinked bridge`.
@@ -588,8 +588,8 @@ pub struct AssumptionPill {
     pub dependent_specs: Vec<WorkSpecId>,  // Only these swimlanes rewind & re-run if user clicks an alternative!
 }
 
-/// Canonical Stria CST tools replacing text-based `read` / 9-stage fuzzy `edit` / blind-offset `apply_patch`.
-pub enum StriaAgentTool {
+/// Canonical Drongo CST tools replacing text-based `read` / 9-stage fuzzy `edit` / blind-offset `apply_patch`.
+pub enum DrongoAgentTool {
     QuerySymbol   { symbols: Vec<SymbolSelector>, projection: SymbolProjection }, // Cuts prompt tokens 60-85%
     PatchSymbol   { base_snapshot: GreenSnapshotId, target: SymbolId, op: CstPatchOp, new_source: String },
     SemanticGraph { target: SymbolId, direction: GraphDirection },                // Callers/Callees/Diagnostics
@@ -599,10 +599,10 @@ pub enum StriaAgentTool {
 ```mermaid
 flowchart TB
     subgraph ScrArea["SpaceAgent ScrArea (Common Base ProjectionBuffer)"]
-        MB["Virtualized MultiBuffer Transcript & Swimlanes (Folds, Tool Cards, [ASSUMPTION] Pills, Live Stria AST Diffs)"]
+        MB["Virtualized MultiBuffer Transcript & Swimlanes (Folds, Tool Cards, [ASSUMPTION] Pills, Live Drongo AST Diffs)"]
         Comp["MultiBuffer Prompt Composer (@SymbolId, @file, @worker, /spec, Policy Ceiling L0..L4)"]
     end
-    subgraph Harness["Cybernetic Two-Pass Swarm Engine (space-agent)"]
+    subgraph Harness["Cybernetic Two-Pass Swarm Engine (mia-gui::space_agent)"]
         Arch["Two-Pass Architect: Pass 1 Diverge (L0 Probe) -> Pass 2 Converge (<= 150-Tok WorkSpec + PQ AgentGrant)"]
         Pill["Non-Blocking [ASSUMPTION] Pill Broker (Speculative Execution + Selective dependent_specs Rewind)"]
         W1["Zero-History Scoped Worker #1 (OverlayGreenTree #1 + Curry-Howard Red/Green/RefactorPure Lock)"]
@@ -616,7 +616,7 @@ flowchart TB
     Comp --> Arch
     Arch -->|"<= 150-tok WorkSpec"| W1 & W2
     Arch -.-> Pill
-    Pill -->|"Override -> stria rewind --green"| W1
+    Pill -->|"Override -> drongo rewind --green"| W1
     W1 & W2 --> Pol --> MB
     Arch & W1 & W2 <--> Brk
     Brg <--> Arch & Pill & Pol
@@ -630,11 +630,11 @@ stateDiagram-v2
     AwaitingRed --> AwaitingRed : "PatchSymbol ONLY on WorkSpec.verify_tests"
     AwaitingRed --> AwaitingGreen : "Hermetic L1 Runner yields RedWitness (expected assertion failure)"
     AwaitingGreen --> AwaitingGreen : "PatchSymbol ONLY on WorkSpec.write_set (verify_tests FROZEN read-only!)"
-    AwaitingGreen --> RefactorPure : "Hermetic L1 Runner + Stria Diagnostics yield GreenWitness (0 errors)"
+    AwaitingGreen --> RefactorPure : "Hermetic L1 Runner + Drongo Diagnostics yield GreenWitness (0 errors)"
     RefactorPure --> RefactorPure : "PatchSymbol on write_set preserving GreenWitness & public SignatureHash"
     RefactorPure --> [*] : "Verify write_set subset-of AgentGrant -> Emit PqPatchAttestation & Merge"
 ```
 
 - **`L0..L4` `interlinked-policy` + `interlinked-sandbox` (`strict-no-net`):** `L0` = in-process read-only `GreenSnapshotId`; `L1` = `WorkSpec.write_set` overlay + hermetic test runner under kernel **`strict-no-net`** (network namespace / Windows `ZeroNetAppContainer` / Seatbelt + `RESOLVE_BENEATH` VFS handles); `L2` = worktree file creation/build scripts (`strict-no-net` + JobObject/cgroup caps); `L3` = local Git / arity-scoped local MCP / approved external fd; `L4` = allowlisted network egress / push requiring human WebAuthn/PQ signature.
-- **Curry-Howard Proof-Carrying Locks & Hybrid PQ `AgentGrant`:** Freezing `WorkSpec.verify_tests` read-only upon entering `AwaitingGreen` makes test-deletion reward hacking impossible. Every dispatch or `L2..L4` approval mints a short-lived hybrid **`Ed25519 + ML-DSA-65` `AgentGrant`** over `(agent_id || H(WorkSpec) || write_set || policy_level || base_green || expires_at)`; `Stria::commit_overlay` rejects any mutation outside `grant.write_set`.
+- **Curry-Howard Proof-Carrying Locks & Hybrid PQ `AgentGrant`:** Freezing `WorkSpec.verify_tests` read-only upon entering `AwaitingGreen` makes test-deletion reward hacking impossible. Every dispatch or `L2..L4` approval mints a short-lived hybrid **`Ed25519 + ML-DSA-65` `AgentGrant`** over `(agent_id || H(WorkSpec) || write_set || policy_level || base_green || expires_at)`; `Drongo::commit_overlay` rejects any mutation outside `grant.write_set`.
 - **`interlinked-broker` (5h Rolling Quota Failover) & `interlinked bridge` (E2EE Mobile/Web `@`):** `QuotaLedger` tracks `anthropic-ratelimit-unified-5h-*` / `x-ratelimit-*` headers, pinning active Architect turns while `window_5h_remaining > 5%` to keep `90%`-discount prompt caches warm, and proactively failing over Zero-History Workers (zero cache dependency!) across equivalent `(account, provider, model)` pools before `429` stalls. `interlinked bridge` provides an outbound E2EE (`ML-KEM-768 + X25519`) sequence-cursored stream for lag-free mobile/web `@architect`, `@worker-k`, `@SymbolId` fuzzy addressing, `[ASSUMPTION]` pill overrides, and signed `L3`/`L4` `AgentGrant` approvals.

@@ -1,4 +1,6 @@
-# **Stria — Post-Jujutsu Concrete-Syntax & Causal-Layer VCS Specification**
+# **Stria (Canonically Renamed to `Drongo`) — Post-Jujutsu Concrete-Syntax & Causal-Layer VCS Specification**
+
+> **Normative Rename Notice (`v22.1-master`):** Archived here under its original Google Drive draft codename (`Stria`), this VCS and P2P Mesh subsystem is canonically named **`Drongo`** (`crates/drongo-{cas,syntax,graph,fs,git,mesh}`, `.drongo/`, `.git/drongo/`, CLI `drongo` / `interlinked drongo`, 5 nouns: `Timeline`, `Layers`, `Milestones`, `Shadows`, `Forks`) in [`docs/SPECIFICATION.md`](../SPECIFICATION.md).
 
 **Architecture Target:** Standalone 6-Crate Zero-Dependency Rust 2024 Workspace (#![forbid(unsafe_code)] across all graph/syntax/CAS/Git crates; OS Copy-on-Write FFI isolated strictly to stria-fs).  
 **Deployment Modes:** Dual-Mode Symbiotic (.git/stria/ with lossless bidirectional Git and GitHub compatibility) or Standalone Native (.stria/ with zero Git runtime dependency).

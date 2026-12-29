@@ -70,7 +70,7 @@ manifest.json + templates/ + evals/tasks.json ──▶ crates/interlinked-core/
 
 ## Decision & Failure History
 
-- Official Master Specification (`v22.1` Zero-Dep Sovereign Forge, Custom UI/GPU Engine, Blender Shell & `Stria` Baseline): [`docs/SPECIFICATION.md`](./SPECIFICATION.md)
+- Official Master Specification (`v22.1` Zero-Dep Sovereign Forge, `mia-gpu` / `mia-ui` / `mia-gui` Stack & `Drongo` VCS Baseline): [`docs/SPECIFICATION.md`](./SPECIFICATION.md)
 - Drive, Site, Notebook & Clean-Room Reference Design Archive (14 documents): [`docs/drive/README.md`](./drive/README.md)
 - Architectural Decision Records: [`docs/decisions/0000-template.md`](./decisions/0000-template.md) · [`docs/decisions/0001-cli-engine-catalog-in-repo.md`](./decisions/0001-cli-engine-catalog-in-repo.md)
 - Frontier CS & Agentic Engineering Theories: [`docs/frontier-theories.md`](./frontier-theories.md)
