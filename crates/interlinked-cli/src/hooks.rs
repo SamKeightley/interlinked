@@ -336,6 +336,25 @@ fn handle_pre_tool(
     {
         outcome = veto;
     }
+    if outcome.decision != Decision::Deny {
+        let edit_paths = collect_edit_paths(payload);
+        let candidate_code = extract_proposed_content(payload);
+        if let Some(v22_veto) = crate::hooks_v22::evaluate_pre_tool_v22_gates(
+            target,
+            cfg.level,
+            cfg.stop_gate,
+            &edit_paths,
+            candidate_code,
+        ) {
+            outcome = PreToolOutcome {
+                decision: v22_veto.decision,
+                level: v22_veto.level,
+                matched_rule: v22_veto.matched_rule,
+                reason: v22_veto.reason,
+                detail: v22_veto.detail,
+            };
+        }
+    }
 
     record_receipt_locked(
         target,
@@ -992,6 +1011,22 @@ fn handle_post_tool(
         && let Some(code) = content_or_diff
     {
         append_reflexive_and_sec_post_tool(target, file_path, code, &mut rendered, &mut card_ids);
+        crate::hooks_v22::append_domain_epoch_cards(file_path, code, &mut rendered, &mut card_ids);
+    }
+
+    let exit_code =
+        find_value_field(payload, &["exit_code", "exitCode", "status"]).and_then(JsonValue::as_i64);
+    if let Some(ts_note) = crate::hooks_v22::update_typestate_after_command(
+        target,
+        cmd_extracted.as_deref(),
+        stderr,
+        exit_code,
+    ) {
+        if !rendered.is_empty() && !rendered.ends_with('\n') {
+            rendered.push('\n');
+        }
+        rendered.push_str(&ts_note);
+        card_ids.push("typestate-transition".to_string());
     }
 
     if card_ids.is_empty() && rendered.is_empty() {
@@ -1098,7 +1133,8 @@ fn handle_stop(
 }
 
 fn handle_enforced_stop(target: &Path, runtime: RuntimeKind, cfg: &RepoConfig) -> (i32, String) {
-    let report = match interlinked_core::fs_walk::git_dirty_rel_paths(target) {
+    let dirty_opt = interlinked_core::fs_walk::git_dirty_rel_paths(target);
+    let mut report = match dirty_opt.clone() {
         Some(mut dirty) => {
             for &doc in STOP_GATE_CORE_DOCS {
                 dirty.push(doc.to_string());
@@ -1107,6 +1143,13 @@ fn handle_enforced_stop(target: &Path, runtime: RuntimeKind, cfg: &RepoConfig) -
         }
         None => interlinked_mcp::verify::run_verify(target, cfg),
     };
+    if let Some(ref dirty_paths) = dirty_opt {
+        let h2_errs = crate::hooks_v22::collect_horizon2_stop_violations(target, dirty_paths);
+        if !h2_errs.is_empty() {
+            report.ok = false;
+            report.errors.extend(h2_errs);
+        }
+    }
     if report.ok {
         record_receipt_locked(
             target,

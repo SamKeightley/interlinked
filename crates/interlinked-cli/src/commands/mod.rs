@@ -97,6 +97,7 @@ fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
         "daemon" => protocol_spine::cmd_daemon(rest),
         "bridge" => protocol_spine::cmd_bridge(rest),
         "gui" => protocol_spine::cmd_gui(rest),
+        "agent" => crate::agent_tui::cmd_agent(rest),
         other => {
             eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
             2
@@ -147,7 +148,7 @@ COMMANDS:
   mcp             Start MCP JSON-RPC 2.0 server over stdio or Streamable HTTP (--target, --http, --endpoint, --auth-token, --allow-origin, --no-auth, --max-requests)
   hotspots        Rank repository files by CodeScene churn, bugfix density, and branch complexity (--target, --days, --limit, --json)
   quotient        Audit catalog primitives/specializations coverage or ingest external SKILL.md (--target, --audit, --ingest, --json)
-  cortex          Inspect ILCX cortex.bin status, replay topological commits, or sync peer deltas (status | replay | sync)
+  cortex          Inspect ILCX cortex.bin status, replay topological commits, run dream consolidation, or sync peer deltas (status | replay | dream | sync)
   cbom            Emit CycloneDX 1.6 Cryptographic Bill of Materials (--target, --json)
   drongo          Manage Drongo CST/CAS workspace, DAW layers, SCC unbraiding, and green OpLog (init | status | layer | unbraid | rewind | test | shadows | save | sync | detach-git | attach-git)
   lsp             Serve Content-Length framed stdio JSON-RPC 2.0 Language Server (--target, --once)
@@ -155,13 +156,14 @@ COMMANDS:
   daemon          Manage workspace-multiplexed daemon state and TCP IPC router (status | ping | run-once | serve | call) (--target, --addr, --ipc, --max-requests, --json)
   bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
   gui             Launch Mia 3-Space workstation GUI, export BMP screenshot, or render headless golden frame (--target, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
+  agent           Render DEC Mode 2026 synchronized output TUI status frame (--target, --render-frame, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
     );
 }
 
-pub(super) fn resolve_target(opt: Option<&str>) -> PathBuf {
+pub(crate) fn resolve_target(opt: Option<&str>) -> PathBuf {
     match opt {
         Some(p) if !p.trim().is_empty() => PathBuf::from(p),
         _ => env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -176,7 +178,7 @@ pub(super) fn parse_csv(raw: &str) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn next_flag_val<'a>(
+pub(crate) fn next_flag_val<'a>(
     args: &'a [String],
     i: &mut usize,
     flag: &str,
@@ -187,12 +189,12 @@ pub(super) fn next_flag_val<'a>(
         .ok_or_else(|| format!("missing value for {flag}"))
 }
 
-pub(super) fn fail_err(msg: &str) -> i32 {
+pub(crate) fn fail_err(msg: &str) -> i32 {
     eprintln!("error: {msg}");
     1
 }
 
-pub(super) fn fail_usage(msg: &str) -> i32 {
+pub(crate) fn fail_usage(msg: &str) -> i32 {
     eprintln!("error: {msg}");
     2
 }
@@ -602,6 +604,7 @@ mod tests {
             "daemon",
             "bridge",
             "gui",
+            "agent",
         ] {
             assert!(
                 schema::subcommand_flags(cmd).is_some(),
@@ -786,6 +789,10 @@ mod tests {
         );
         assert_eq!(
             dispatch(&s(&["gui", "--target", &t, "--headless-frame", "--json"])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&["agent", "--target", &t, "--render-frame", "--json"])),
             0
         );
 

@@ -15,6 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use mia_gpu::{PrimKind, UberPrimitiveInstance, WindowWaker};
+use mia_ui::{FontAtlas, GlyphRunSpec, TtfFont, premultiply_rgba8};
 
 /// Fixed scrollback ring capacity (`10,000` rows, `0` row-shift copies on wrap).
 pub const TERMINAL_RING_CAPACITY: usize = 10_000;
@@ -947,6 +948,26 @@ impl SpaceTerminalState {
         z_base: u32,
         out_alpha: &mut Vec<UberPrimitiveInstance>,
     ) {
+        let mut local_atlas = FontAtlas::new();
+        self.emit_terminal_primitives_with_atlas(
+            rect_px,
+            z_base,
+            &mut local_atlas,
+            None,
+            out_alpha,
+        );
+    }
+
+    /// Emits visible non-space [`GridCell`] characters (`ch`, `fg_rgba`, `bg_rgba`) and ANSI cell
+    /// background quads from [`TerminalGrid`] backed by the caller's shared [`FontAtlas`].
+    pub fn emit_terminal_primitives_with_atlas(
+        &self,
+        rect_px: [i32; 4],
+        z_base: u32,
+        atlas: &mut FontAtlas,
+        ttf: Option<&TtfFont>,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
         let [rx, ry, rw, rh] = rect_px;
         if rw <= 8 || rh <= 8 {
             return;
@@ -954,6 +975,7 @@ impl SpaceTerminalState {
         let snap = self.snapshot_visible_viewport();
         let clip = [rx as f32, ry as f32, rw as f32, rh as f32];
         let cell_h = 16.0f32;
+        let mut emitted_glyphs = 0usize;
 
         for r in 0..snap.rows {
             let y = (ry + 4) as f32 + (r as f32) * cell_h;
@@ -961,7 +983,31 @@ impl SpaceTerminalState {
                 break;
             }
             let row_slice = &snap.cells[r * snap.cols..(r + 1) * snap.cols];
-            emit_terminal_row(row_slice, (rx, rw), y, clip, z_base, out_alpha);
+            emitted_glyphs += emit_terminal_row(
+                row_slice,
+                (rx, rw),
+                y,
+                clip,
+                z_base,
+                (atlas, ttf),
+                out_alpha,
+            );
+        }
+
+        if emitted_glyphs == 0 {
+            let _ = atlas.shape_text_run(
+                ttf,
+                "$ ready",
+                GlyphRunSpec {
+                    origin_px: [(rx + 6) as f32, (ry + 6) as f32],
+                    font_size_px: 9.0,
+                    color_rgba: 0x5C63_70FF,
+                    clip_px: clip,
+                    z_order: z_base + 2,
+                    subpixel: true,
+                },
+                out_alpha,
+            );
         }
     }
 }
@@ -972,29 +1018,62 @@ fn emit_terminal_row(
     y: f32,
     clip: [f32; 4],
     z_base: u32,
+    shaper: (&mut FontAtlas, Option<&TtfFont>),
     out_alpha: &mut Vec<UberPrimitiveInstance>,
-) {
+) -> usize {
     let (rx, rw) = x_span;
+    let (atlas, ttf) = shaper;
     let cell_w = 8.0f32;
+    let cell_h = 16.0f32;
     let right_limit = (rx + rw) as f32;
-    for (c, cell) in row_cells.iter().enumerate() {
-        if cell.ch == ' ' {
-            continue;
-        }
+    let mut row_glyphs = 0usize;
+
+    for (c, &cell) in row_cells.iter().enumerate() {
         let x = (rx + 6) as f32 + (c as f32) * cell_w;
         if x + cell_w > right_limit {
             break;
         }
-        out_alpha.push(UberPrimitiveInstance {
-            bounds_px: [x, y + 2.0, cell_w - 1.0, 12.0],
-            clip_px: clip,
-            param_a: [1.5; 4],
-            param_b: [0.0; 4],
-            color_fill: cell.fg_rgba,
-            color_alt: cell.bg_rgba,
-            kind_tex_flags: PrimKind::RoundedQuad as u32,
-            z_order: z_base + 1,
-        });
+        let (fg_rgba, bg_rgba) = resolve_cell_colors(cell);
+        if bg_rgba != DEFAULT_BG_RGBA {
+            out_alpha.push(UberPrimitiveInstance {
+                bounds_px: [x, y, cell_w, cell_h],
+                clip_px: clip,
+                param_a: [0.0; 4],
+                param_b: [0.0; 4],
+                color_fill: premultiply_rgba8(bg_rgba),
+                color_alt: premultiply_rgba8(bg_rgba),
+                kind_tex_flags: PrimKind::RoundedQuad as u32,
+                z_order: z_base + 1,
+            });
+        }
+        if cell.ch == ' ' {
+            continue;
+        }
+        if let Some(mut inst) = atlas.shape_glyph_at(
+            ttf,
+            cell.ch,
+            GlyphRunSpec {
+                origin_px: [x + 0.5, y + 2.0],
+                font_size_px: 9.0,
+                color_rgba: fg_rgba,
+                clip_px: clip,
+                z_order: z_base + 2,
+                subpixel: true,
+            },
+        ) {
+            inst.color_alt = premultiply_rgba8(bg_rgba);
+            out_alpha.push(inst);
+            row_glyphs += 1;
+        }
+    }
+    row_glyphs
+}
+
+const fn resolve_cell_colors(cell: GridCell) -> (u32, u32) {
+    if (cell.attrs & cell_attrs::INVERSE) != 0 {
+        (cell.bg_rgba, cell.fg_rgba)
+    } else {
+        (cell.fg_rgba, cell.bg_rgba)
     }
 }
 

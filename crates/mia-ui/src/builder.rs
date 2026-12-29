@@ -4,6 +4,9 @@
 
 pub use crate::engine::{UiEngine, UiFrameOutput};
 
+/// Alias for [`UiBuilder`] used by workstation shell frame composition.
+pub type UiFrameBuilder<'a> = UiBuilder<'a>;
+
 use crate::bounds_slug::QuadCurve;
 use crate::font_atlas::measure_text_5x7;
 use crate::soa::{

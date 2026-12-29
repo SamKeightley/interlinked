@@ -15,6 +15,7 @@
 //!
 //! Zero cross-Space imports (`0` imports from `space_editor`, `space_vcs`, or `space_terminal`).
 
+pub mod compaction;
 mod overlay;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,14 @@ use interlinked_crypto::{HybridSignPublicKey, blake3_hash};
 use interlinked_identity::{IdentityError, PatchAttestation, verify_patch_attestation};
 use mia_gpu::{PrimKind, UberPrimitiveInstance};
 
+pub use self::compaction::{
+    MAX_PTL_HEAD_DROP_RETRIES, POST_COMPACT_PER_SYMBOL_MAX_TOKENS, POST_COMPACT_TOP_SYMBOLS,
+    POST_COMPACT_TOTAL_SYMBOL_MAX_TOKENS, SESSION_MEMORY_MIN_TOKEN_DELTA,
+    SESSION_MEMORY_MIN_TOOL_CALLS, SessionMemoryState, ZeroWaitCompactionReceipt,
+    adjust_cut_to_preserve_api_invariants, compact_from_session_memory_zero_wait,
+    drop_oldest_head_turns_for_ptl_retry, prune_old_tool_outputs_ttl_gated,
+    rehydrate_top5_cst_skeletons,
+};
 pub use self::overlay::{
     DrongoAgentTool, OverlayGreenTree, QueuedToolCall, ToolConcurrencyClass, ToolExecutionBatch,
     ZeroHistoryWorker, contains_unsafe_code_token, partition_tool_batches,

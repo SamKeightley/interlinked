@@ -19,10 +19,12 @@ pub use bounds_slug::{
     BoundsTree, QuadCurve, SLUG_TILE_SIZE, SlugPathTile, SlugScene, eval_quadratic_winding,
     monotonize_quad_curve, pack_kind_tex_flags, split_pso_batches, unpack_kind_tex_flags,
 };
-pub use builder::{TextInputResponse, UiBuilder, UiEngine, UiFrameOutput, WidgetResponse};
+pub use builder::{
+    TextInputResponse, UiBuilder, UiEngine, UiFrameBuilder, UiFrameOutput, WidgetResponse,
+};
 pub use font_atlas::{
-    ATLAS_DIM, AtlasGlyph, FontAtlas, TtfFont, bitmap_font_row_bits, glyph_advance_5x7,
-    line_height_5x7, measure_text_5x7,
+    ATLAS_DIM, AtlasGlyph, FontAtlas, GlyphRunSpec, TtfFont, bitmap_font_row_bits,
+    glyph_advance_5x7, is_glyph_primitive, line_height_5x7, measure_text_5x7,
 };
 pub use layout::{LayoutScratch, LayoutStats, snap_rect_edges, snap_stroke_px, solve_layout};
 pub use raster_tier_c::{

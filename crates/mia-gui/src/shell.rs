@@ -6,7 +6,10 @@
 use std::collections::BTreeMap;
 
 use mia_gpu::{DamageRect, PrimKind, RhiBackend, UberPrimitiveInstance};
-use mia_ui::{DirtyMask, UiEngine, UiFrameOutput, VirtualTrack};
+use mia_ui::{
+    BoxSpec, DirtyMask, FontAtlas, GlyphRunSpec, Sizing, Style, TtfFont, UiEngine, UiFrameBuilder,
+    UiFrameOutput, VirtualTrack, VisualStyle,
+};
 
 use crate::operator::OperatorRegistry;
 use crate::planar_mesh::{
@@ -16,7 +19,7 @@ use crate::rna_notifier::{
     DataCoreHistory, DataCoreSnapshot, Notifier, NotifierAction, NotifierBus, NotifierMask,
     RnaDefault, RnaDomain, RnaPropFlags, RnaPropType, RnaPropertyDesc, RnaStructDesc,
 };
-use crate::space_agent::SpaceAgentState;
+use crate::space_agent::{AgentMode, SpaceAgentState, SpacePart};
 use crate::space_editor::SpaceEditorState;
 use crate::space_terminal::SpaceTerminalState;
 use crate::space_vcs::VcsStore;
@@ -129,6 +132,7 @@ pub struct WorkstationShell {
     virtual_track: Option<VirtualTrack>,
     dirty_areas: BTreeMap<AreaId, DirtyMask>,
     chrome_dirty: bool,
+    chrome_epoch: u64,
     last_viewport: [u32; 2],
     last_scale: f32,
     last_fingerprint: u64,
@@ -168,6 +172,7 @@ impl WorkstationShell {
             virtual_track: None,
             dirty_areas,
             chrome_dirty: true,
+            chrome_epoch: 0,
             last_viewport: [0, 0],
             last_scale: 0.0,
             last_fingerprint: 0,
@@ -271,6 +276,9 @@ impl WorkstationShell {
             self.terminals
                 .entry(area_id)
                 .or_insert_with(|| SpaceTerminalState::new(80, 24));
+        }
+        if hit {
+            self.chrome_dirty = true;
         }
         self.dirty_areas
             .insert(area_id, DirtyMask::REQ_LAYOUT | DirtyMask::REQ_PAINT);
@@ -441,27 +449,44 @@ impl WorkstationShell {
         self.mesh
             .snap_pixels(0, top_bar_h, viewport[0], canvas_h_u32);
 
-        let _ = &*ui;
-        let mut frame_out = UiFrameOutput::default();
-
-        emit_global_bars(
-            vp_w_i32,
-            vp_h_i32,
-            top_bar_h,
-            status_bar_h,
-            &mut frame_out.opaque_instances,
-            &mut frame_out.alpha_instances,
-        );
+        if self.chrome_dirty || self.chrome_epoch == 0 {
+            self.chrome_epoch = self.chrome_epoch.saturating_add(1);
+        }
 
         let visible_ids = self.mesh.visible_area_ids();
-        for (idx, aid) in visible_ids.iter().copied().enumerate() {
-            let z_area = 20 + (idx as u32) * 16;
-            self.emit_area_primitives(
-                aid,
-                z_area,
-                &mut frame_out.opaque_instances,
-                &mut frame_out.alpha_instances,
+        let active_spaces: Vec<SpaceKind> = visible_ids
+            .iter()
+            .filter_map(|&aid| self.mesh.area(aid).map(|a| a.active_space()))
+            .collect();
+        let primary_space = active_spaces.first().copied().unwrap_or(SpaceKind::Editor);
+        let agent_mode = self.agent.mode;
+        let chrome_epoch = self.chrome_epoch;
+
+        ui.request_repaint();
+        let mut frame_out = ui.build_frame(viewport, safe_scale, |builder| {
+            build_workstation_chrome(
+                builder,
+                (top_bar_h, status_bar_h, safe_scale),
+                primary_space,
+                &active_spaces,
+                agent_mode,
+                chrome_epoch,
             );
+        });
+        frame_out.damage.clear();
+
+        {
+            let (atlas, ttf) = ui.font_shaper();
+            for (idx, aid) in visible_ids.iter().copied().enumerate() {
+                let z_area = 20 + (idx as u32) * 16;
+                self.emit_area_primitives(
+                    aid,
+                    z_area,
+                    (atlas, ttf),
+                    &mut frame_out.opaque_instances,
+                    &mut frame_out.alpha_instances,
+                );
+            }
         }
 
         // Opaque Front-to-Back (descending z_order), Alpha Back-to-Front (ascending z_order).
@@ -505,6 +530,7 @@ impl WorkstationShell {
         &self,
         area_id: AreaId,
         z_base: u32,
+        shaper: (&mut FontAtlas, Option<&TtfFont>),
         out_opaque: &mut Vec<UberPrimitiveInstance>,
         out_alpha: &mut Vec<UberPrimitiveInstance>,
     ) {
@@ -539,18 +565,14 @@ impl WorkstationShell {
             ));
 
             if reg.slot == RegionSlot::Header {
-                out_alpha.push(solid_quad(
-                    [
-                        (rx + 6) as f32,
-                        (ry + 5) as f32,
-                        64.0f32.min((rw - 12).max(4) as f32),
-                        (rh - 10).max(4) as f32,
-                    ],
-                    bounds,
-                    4.0,
-                    space_accent_rgba(active_kind),
+                emit_area_header_badge(
+                    reg.rect_px,
+                    active_kind,
+                    self.agent.mode,
                     z_base + 2,
-                ));
+                    (shaper.0, shaper.1),
+                    out_alpha,
+                );
             }
 
             if let Some(plugin) = self.plugins.get(&active_kind) {
@@ -568,6 +590,7 @@ impl WorkstationShell {
                     active_kind,
                     reg.rect_px,
                     z_base + 2,
+                    (shaper.0, shaper.1),
                     out_alpha,
                 );
             }
@@ -580,22 +603,88 @@ impl WorkstationShell {
         kind: SpaceKind,
         rect_px: [i32; 4],
         z_base: u32,
+        shaper: (&mut FontAtlas, Option<&TtfFont>),
         out_alpha: &mut Vec<UberPrimitiveInstance>,
     ) {
+        let (atlas, ttf) = shaper;
         match kind {
             SpaceKind::Editor => {
                 if let Some(ed) = self.editors.get(&area_id) {
-                    ed.emit_editor_primitives(rect_px, z_base, out_alpha);
+                    ed.emit_editor_primitives_with_atlas(rect_px, z_base, atlas, ttf, out_alpha);
                 }
             }
             SpaceKind::Terminal => {
                 if let Some(term) = self.terminals.get(&area_id) {
-                    term.emit_terminal_primitives(rect_px, z_base, out_alpha);
+                    term.emit_terminal_primitives_with_atlas(
+                        rect_px, z_base, atlas, ttf, out_alpha,
+                    );
                 }
             }
-            SpaceKind::Vcs => self.vcs.emit_vcs_primitives(rect_px, z_base, out_alpha),
-            SpaceKind::Agent => self.agent.emit_agent_primitives(rect_px, z_base, out_alpha),
+            SpaceKind::Vcs => {
+                self.vcs
+                    .emit_vcs_primitives_with_atlas(rect_px, z_base, atlas, ttf, out_alpha);
+            }
+            SpaceKind::Agent => {
+                self.agent.emit_agent_primitives(rect_px, z_base, out_alpha);
+                self.emit_agent_shell_overlay_glyphs(rect_px, z_base, atlas, ttf, out_alpha);
+            }
             SpaceKind::CommandCentre => {}
+        }
+    }
+
+    fn emit_agent_shell_overlay_glyphs(
+        &self,
+        rect_px: [i32; 4],
+        z_base: u32,
+        atlas: &mut FontAtlas,
+        ttf: Option<&TtfFont>,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
+        let [rx, ry, rw, rh] = rect_px;
+        if rw <= 16 || rh <= 16 {
+            return;
+        }
+        let banner_clip = [
+            (rx + 8) as f32,
+            (ry + 6) as f32,
+            (rw - 16).max(8) as f32,
+            16.0,
+        ];
+        let mode_label = agent_mode_badge(self.agent.mode);
+        let _ = atlas.shape_text_run(
+            ttf,
+            mode_label,
+            GlyphRunSpec {
+                origin_px: [(rx + 14) as f32, (ry + 9) as f32],
+                font_size_px: 8.5,
+                color_rgba: 0x1115_1CFF,
+                clip_px: banner_clip,
+                z_order: z_base + 3,
+                subpixel: true,
+            },
+            out_alpha,
+        );
+
+        let mut cur_y = (ry + 28) as f32;
+        for part in self.agent.transcript_parts().values().take(12) {
+            if cur_y + 20.0 > (ry + rh) as f32 {
+                break;
+            }
+            let card_clip = [(rx + 8) as f32, cur_y, (rw - 16).max(8) as f32, 18.0];
+            let _ = atlas.shape_text_run(
+                ttf,
+                agent_part_overlay_tag(part),
+                GlyphRunSpec {
+                    origin_px: [(rx + 14) as f32, cur_y + 4.0],
+                    font_size_px: 8.0,
+                    color_rgba: 0x1115_1CFF,
+                    clip_px: card_clip,
+                    z_order: z_base + 3,
+                    subpixel: true,
+                },
+                out_alpha,
+            );
+            cur_y += 22.0;
         }
     }
 
@@ -625,49 +714,201 @@ impl WorkstationShell {
     }
 }
 
-fn emit_global_bars(
-    vp_w: i32,
-    vp_h: i32,
-    top_h: i32,
-    status_h: i32,
-    out_opaque: &mut Vec<UberPrimitiveInstance>,
+fn build_workstation_chrome(
+    builder: &mut UiFrameBuilder<'_>,
+    bars_and_scale: (i32, i32, f32),
+    primary_space: SpaceKind,
+    active_spaces: &[SpaceKind],
+    agent_mode: AgentMode,
+    chrome_epoch: u64,
+) {
+    let (top_h, status_h, scale) = bars_and_scale;
+    if top_h > 0 {
+        let top_logical_h = (top_h as f32) / scale;
+        let top_style = Style {
+            layout: BoxSpec::row()
+                .fill_x()
+                .with_height(Sizing::Fixed(top_logical_h))
+                .pad_xy(8.0, 3.0)
+                .gap(6.0)
+                .align_center()
+                .clipped(true, true),
+            visual: VisualStyle::solid(0x1619_20FF),
+        };
+        builder.row(top_style, |ui| {
+            let tabs = [
+                ("tab_code", SpaceKind::Editor, "1:CODE"),
+                ("tab_vcs", SpaceKind::Vcs, "2:DRONGO"),
+                ("tab_agent", SpaceKind::Agent, "3:AGENT"),
+                ("tab_term", SpaceKind::Terminal, "4:TERM"),
+            ];
+            for (key, kind, label) in tabs {
+                emit_space_strip_tab(
+                    ui,
+                    key,
+                    label,
+                    kind == primary_space,
+                    active_spaces.contains(&kind),
+                    space_accent_rgba(kind),
+                );
+            }
+            if active_spaces.contains(&SpaceKind::CommandCentre) {
+                emit_space_strip_tab(
+                    ui,
+                    "tab_cmd",
+                    "5:CMD",
+                    primary_space == SpaceKind::CommandCentre,
+                    true,
+                    space_accent_rgba(SpaceKind::CommandCentre),
+                );
+            }
+            ui.spacer();
+            ui.label_styled(agent_mode_badge(agent_mode), 8.5, 0xE5C0_7BFF);
+        });
+    }
+
+    builder.spacer();
+
+    if status_h > 0 {
+        let status_logical_h = (status_h as f32) / scale;
+        let status_style = Style {
+            layout: BoxSpec::row()
+                .fill_x()
+                .with_height(Sizing::Fixed(status_logical_h))
+                .pad_xy(8.0, 2.0)
+                .gap(10.0)
+                .align_center()
+                .clipped(true, true),
+            visual: VisualStyle::solid(0x1417_1DFF),
+        };
+        let active_summary = format!(
+            "ACTIVE {} | {}",
+            space_short_badge(primary_space),
+            agent_mode_badge(agent_mode)
+        );
+        let fps_badge = format!("60FPS F{chrome_epoch:04}");
+        builder.row(status_style, |ui| {
+            ui.label_styled(&active_summary, 8.0, 0xABB2_BFFF);
+            ui.spacer();
+            ui.label_styled(&fps_badge, 8.0, 0x98C3_79FF);
+        });
+    }
+}
+
+fn emit_space_strip_tab(
+    ui: &mut UiFrameBuilder<'_>,
+    key: &str,
+    label: &str,
+    is_primary: bool,
+    is_visible: bool,
+    accent_rgba: u32,
+) {
+    let (bg_rgba, border_rgba, text_rgba) = if is_primary {
+        (0x2E34_40FF, accent_rgba, 0xECEF_F4FF)
+    } else if is_visible {
+        (0x252A_34FF, 0x434C_5EFF, 0xD8DE_E9FF)
+    } else {
+        (0x1E22_2BFF, 0x2C31_3CFF, 0x8289_97FF)
+    };
+    let style = Style {
+        layout: BoxSpec::row()
+            .with_height(Sizing::Fixed(20.0))
+            .pad_xy(6.0, 3.0)
+            .align_center(),
+        visual: VisualStyle::solid(bg_rgba)
+            .radius(4.0)
+            .border(1.0, border_rgba),
+    };
+    ui.panel(key, style, |ui| {
+        ui.label_styled(label, 8.5, text_rgba);
+    });
+}
+
+fn emit_area_header_badge(
+    rect_px: [i32; 4],
+    kind: SpaceKind,
+    agent_mode: AgentMode,
+    z_order: u32,
+    shaper: (&mut FontAtlas, Option<&TtfFont>),
     out_alpha: &mut Vec<UberPrimitiveInstance>,
 ) {
-    if vp_w <= 0 {
-        return;
+    let [rx, ry, rw, rh] = rect_px;
+    let bounds = [rx as f32, ry as f32, rw as f32, rh as f32];
+    let pill_w = 72.0f32.min((rw - 12).max(4) as f32);
+    let pill_h = (rh - 10).max(4) as f32;
+    let pill_bounds = [(rx + 6) as f32, (ry + 5) as f32, pill_w, pill_h];
+
+    out_alpha.push(solid_quad(
+        pill_bounds,
+        bounds,
+        4.0,
+        space_accent_rgba(kind),
+        z_order,
+    ));
+
+    let (atlas, ttf) = shaper;
+    let _ = atlas.shape_text_run(
+        ttf,
+        space_short_badge(kind),
+        GlyphRunSpec {
+            origin_px: [(rx + 10) as f32, (ry + 7) as f32],
+            font_size_px: 8.0,
+            color_rgba: 0x1115_1CFF,
+            clip_px: pill_bounds,
+            z_order: z_order + 1,
+            subpixel: true,
+        },
+        out_alpha,
+    );
+
+    if kind == SpaceKind::Agent && rw > 120 {
+        let _ = atlas.shape_text_run(
+            ttf,
+            agent_mode_badge(agent_mode),
+            GlyphRunSpec {
+                origin_px: [(rx + 84) as f32, (ry + 7) as f32],
+                font_size_px: 8.0,
+                color_rgba: 0xE5C0_7BFF,
+                clip_px: bounds,
+                z_order: z_order + 1,
+                subpixel: true,
+            },
+            out_alpha,
+        );
     }
-    if top_h > 0 {
-        let top_bounds = [0.0, 0.0, vp_w as f32, top_h as f32];
-        out_opaque.push(solid_quad(top_bounds, top_bounds, 0.0, 0x1619_20FF, 10));
-        // Workspace preset tabs in TopBar
-        for tab_idx in 0..4i32 {
-            let tx = 12 + tab_idx * 92;
-            if tx + 84 <= vp_w {
-                let color = if tab_idx == 0 {
-                    0x3B42_52FF
-                } else {
-                    0x2327_31FF
-                };
-                out_alpha.push(solid_quad(
-                    [tx as f32, 4.0, 84.0, (top_h - 8).max(4) as f32],
-                    top_bounds,
-                    4.0,
-                    color,
-                    12,
-                ));
-            }
-        }
+}
+
+const fn space_short_badge(kind: SpaceKind) -> &'static str {
+    match kind {
+        SpaceKind::Editor => "1:CODE",
+        SpaceKind::Vcs => "2:DRONGO",
+        SpaceKind::Agent => "3:AGENT",
+        SpaceKind::Terminal => "4:TERM",
+        SpaceKind::CommandCentre => "5:CMD",
     }
-    if status_h > 0 {
-        let sy = (vp_h - status_h).max(0) as f32;
-        let status_bounds = [0.0, sy, vp_w as f32, status_h as f32];
-        out_opaque.push(solid_quad(
-            status_bounds,
-            status_bounds,
-            0.0,
-            0x1417_1DFF,
-            10,
-        ));
+}
+
+const fn agent_mode_badge(mode: AgentMode) -> &'static str {
+    match mode {
+        AgentMode::DivergePlanL0 => "DIVERGE L0",
+        AgentMode::ConvergeExecute => "CONVERGE",
+    }
+}
+
+const fn agent_part_overlay_tag(part: &SpacePart) -> &'static str {
+    match part {
+        SpacePart::Prose { is_user: true, .. } => "USER",
+        SpacePart::Prose { is_user: false, .. } => "AGENT",
+        SpacePart::Reasoning { .. } => "THINK",
+        SpacePart::SymbolAttachment { .. } => "SYMBOL",
+        SpacePart::Assumption(_) => "ASSUMPTION",
+        SpacePart::AdvisorCheckpoint(_) => "ADVISOR",
+        SpacePart::WorkSpecBatch { .. } => "SPECDAG",
+        SpacePart::SwimlaneCard { .. } => "WORKSPEC",
+        SpacePart::ToolCall { .. } => "TOOL",
+        SpacePart::SignedPatch { .. } => "PATCH",
+        SpacePart::StepMetrics { .. } => "METRICS",
+        SpacePart::CompactionBoundary { .. } => "COMPACT",
     }
 }
 
@@ -733,6 +974,12 @@ fn fnv_fold_instance(mut hash: u64, inst: &UberPrimitiveInstance) -> u64 {
         hash = fnv_fold_u32(hash, f.to_bits());
     }
     for f in inst.clip_px {
+        hash = fnv_fold_u32(hash, f.to_bits());
+    }
+    for f in inst.param_a {
+        hash = fnv_fold_u32(hash, f.to_bits());
+    }
+    for f in inst.param_b {
         hash = fnv_fold_u32(hash, f.to_bits());
     }
     hash = fnv_fold_u32(hash, inst.color_fill);

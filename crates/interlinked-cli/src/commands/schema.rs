@@ -300,8 +300,16 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "cortex",
-        description: "Inspect ILCX cortex.bin status, replay topological commits, or merge peer deltas.",
-        flags: &["--target", "--window", "--dream", "--peer-note", "--json"],
+        description: "Inspect ILCX cortex.bin status, replay topological commits, run dream consolidation, or merge peer deltas.",
+        flags: &[
+            "--target",
+            "--window",
+            "--dream",
+            "--force",
+            "--session",
+            "--peer-note",
+            "--json",
+        ],
     },
     CommandSpec {
         name: "cbom",
@@ -363,6 +371,11 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
             "--height",
             "--json",
         ],
+    },
+    CommandSpec {
+        name: "agent",
+        description: "Render DEC Mode 2026 synchronized output TUI status frame with typestate, task queue, and PTY diagnostics.",
+        flags: &["--target", "--render-frame", "--json"],
     },
     CommandSpec {
         name: "schema",

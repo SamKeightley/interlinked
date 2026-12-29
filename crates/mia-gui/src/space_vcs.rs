@@ -18,6 +18,7 @@ use drongo_graph::{
 use drongo_syntax::{SymbolId, SymbolNode, parse_source, reconcile_symbol_ids};
 use interlinked_base::{histogram_diff_lines, synthesize_subhunk_patch};
 use mia_gpu::{PrimKind, UberPrimitiveInstance};
+use mia_ui::{FontAtlas, GlyphRunSpec, TtfFont};
 
 use crate::rna_notifier::NotifierMask;
 
@@ -606,12 +607,26 @@ const fn lane_palette_rgba(color_idx: u8) -> u32 {
 }
 
 impl VcsStore {
-    /// Emits `SpaceVcs` foreground quads (GPU-quad Lane DAG, DAW Layer `[M][S]` pills, and
-    /// Superposition Fork cards) for [`WorkstationShell`](crate::shell::WorkstationShell).
+    /// Emits `SpaceVcs` foreground quads and glyphs (GPU-quad Lane DAG, branch/commit status
+    /// headers, symbol diff labels, and DAW Layer `[M][S]` pills with layer names).
     pub fn emit_vcs_primitives(
         &self,
         rect_px: [i32; 4],
         z_base: u32,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
+        let mut local_atlas = FontAtlas::new();
+        self.emit_vcs_primitives_with_atlas(rect_px, z_base, &mut local_atlas, None, out_alpha);
+    }
+
+    /// Emits `SpaceVcs` Lane DAG quads, branch/commit status headers, symbol diff labels, and
+    /// DAW layer names backed by the caller's shared [`FontAtlas`].
+    pub fn emit_vcs_primitives_with_atlas(
+        &self,
+        rect_px: [i32; 4],
+        z_base: u32,
+        atlas: &mut FontAtlas,
+        ttf: Option<&TtfFont>,
         out_alpha: &mut Vec<UberPrimitiveInstance>,
     ) {
         let [rx, ry, rw, rh] = rect_px;
@@ -637,28 +652,184 @@ impl VcsStore {
             out_alpha.extend(emit_lane_dag_quads(&self.state.visible_lanes, &cfg));
         }
 
-        // DAW Layer mixer badges on top-right
-        let clip = [rx as f32, ry as f32, rw as f32, vh_f32(rh)];
-        for (idx, layer) in self.state.layers.iter().take(4).enumerate() {
-            let pill_y = (ry + 6 + (idx as i32) * 20) as f32;
-            let pill_color = if layer.muted {
-                0x4B52_63FF
-            } else if layer.solo {
-                0xE5C0_7BFF
-            } else {
-                0x98C3_79FF
-            };
-            out_alpha.push(UberPrimitiveInstance {
-                bounds_px: [(rx + rw - 64).max(rx + 4) as f32, pill_y, 56.0, 14.0],
-                clip_px: clip,
-                param_a: [4.0; 4],
-                param_b: [0.0; 4],
-                color_fill: pill_color,
-                color_alt: pill_color,
-                kind_tex_flags: PrimKind::RoundedQuad as u32,
-                z_order: z_base + 2,
-            });
+        let pill_w = 72.0f32.min(((rw / 3).max(28)) as f32);
+        let text_x = (rx + 42).min(rx + rw - 8) as f32;
+        let text_w = ((rx + rw) as f32 - text_x - pill_w - 10.0).max(24.0);
+        let text_clip = [text_x, ry as f32, text_w, vh_f32(rh)];
+
+        let status_header = format!(
+            "HEAD main r{} +{} !{}",
+            self.state.top_row,
+            self.state.clean_merged_count,
+            self.state.superposition_cards.len()
+        );
+        let _ = atlas.shape_text_run(
+            ttf,
+            &status_header,
+            GlyphRunSpec {
+                origin_px: [text_x, (ry + 5) as f32],
+                font_size_px: 8.5,
+                color_rgba: 0xE5C0_7BFF,
+                clip_px: text_clip,
+                z_order: z_base + 3,
+                subpixel: true,
+            },
+            out_alpha,
+        );
+
+        let max_rows = (((rh - 26) / 18).max(1)) as usize;
+        for (idx, (label, color)) in collect_vcs_diff_labels(&self.state, max_rows)
+            .into_iter()
+            .enumerate()
+        {
+            let row_y = (ry + 24 + (idx as i32) * 18) as f32;
+            let _ = atlas.shape_text_run(
+                ttf,
+                &label,
+                GlyphRunSpec {
+                    origin_px: [text_x, row_y],
+                    font_size_px: 8.5,
+                    color_rgba: color,
+                    clip_px: text_clip,
+                    z_order: z_base + 3,
+                    subpixel: true,
+                },
+                out_alpha,
+            );
         }
+
+        emit_daw_layer_pills(&self.state, rect_px, pill_w, z_base, atlas, ttf, out_alpha);
+    }
+}
+
+fn collect_vcs_diff_labels(state: &VcsState, max_rows: usize) -> Vec<(String, u32)> {
+    let mut labels = Vec::with_capacity(max_rows.min(8));
+    for card in &state.superposition_cards {
+        if labels.len() >= max_rows {
+            return labels;
+        }
+        labels.push((
+            format!(
+                "! fork sym#{:04x} ({}v)",
+                card.symbol_id.0 & 0xFFFF,
+                card.variants.len()
+            ),
+            0xE06C_75FF,
+        ));
+    }
+    for portal in &state.move_portals {
+        if labels.len() >= max_rows {
+            return labels;
+        }
+        labels.push((
+            format!("> {}->{}", portal.old_name, portal.new_name),
+            0x56B6_C2FF,
+        ));
+    }
+    for layer in state.layers.iter().filter(|l| !l.muted) {
+        for sym_id in layer.deltas.keys() {
+            if labels.len() >= max_rows {
+                return labels;
+            }
+            labels.push((
+                format!("~ {}:sym#{:04x}", layer.name, sym_id.0 & 0xFFFF),
+                0x98C3_79FF,
+            ));
+        }
+    }
+    if labels.is_empty() {
+        labels.push(("~ HEAD:sym#0000 clean".to_string(), 0xABB2_BFFF));
+    }
+    labels
+}
+
+fn emit_daw_layer_pills(
+    state: &VcsState,
+    rect_px: [i32; 4],
+    pill_w: f32,
+    z_base: u32,
+    atlas: &mut FontAtlas,
+    ttf: Option<&TtfFont>,
+    out_alpha: &mut Vec<UberPrimitiveInstance>,
+) {
+    let [rx, ry, rw, rh] = rect_px;
+    let clip = [rx as f32, ry as f32, rw as f32, vh_f32(rh)];
+    let pill_x = ((rx + rw) as f32 - pill_w - 6.0).max((rx + 4) as f32);
+
+    if state.layers.is_empty() {
+        let pill_y = (ry + 6) as f32;
+        out_alpha.push(make_vcs_pill(
+            [pill_x, pill_y, pill_w, 15.0],
+            clip,
+            0x3238_44FF,
+            z_base + 2,
+        ));
+        let _ = atlas.shape_text_run(
+            ttf,
+            "L:work",
+            GlyphRunSpec {
+                origin_px: [pill_x + 4.0, pill_y + 2.5],
+                font_size_px: 8.0,
+                color_rgba: 0xD8DE_E9FF,
+                clip_px: [pill_x, pill_y, (pill_w - 2.0).max(4.0), 15.0],
+                z_order: z_base + 4,
+                subpixel: true,
+            },
+            out_alpha,
+        );
+        return;
+    }
+
+    for (idx, layer) in state.layers.iter().take(4).enumerate() {
+        let pill_y = (ry + 6 + (idx as i32) * 20) as f32;
+        if pill_y + 15.0 > (ry + rh) as f32 {
+            break;
+        }
+        let (pill_color, ink_color, prefix) = if layer.muted {
+            (0x3238_44FF, 0xABB2_BFFF, "M:")
+        } else if layer.solo {
+            (0xE5C0_7BFF, 0x1115_1CFF, "S:")
+        } else {
+            (0x98C3_79FF, 0x1115_1CFF, "L:")
+        };
+        out_alpha.push(make_vcs_pill(
+            [pill_x, pill_y, pill_w, 15.0],
+            clip,
+            pill_color,
+            z_base + 2,
+        ));
+        let tag = format!("{prefix}{}", layer.name);
+        let _ = atlas.shape_text_run(
+            ttf,
+            &tag,
+            GlyphRunSpec {
+                origin_px: [pill_x + 4.0, pill_y + 2.5],
+                font_size_px: 8.0,
+                color_rgba: ink_color,
+                clip_px: [pill_x, pill_y, (pill_w - 2.0).max(4.0), 15.0],
+                z_order: z_base + 4,
+                subpixel: true,
+            },
+            out_alpha,
+        );
+    }
+}
+
+fn make_vcs_pill(
+    bounds_px: [f32; 4],
+    clip_px: [f32; 4],
+    color_fill: u32,
+    z_order: u32,
+) -> UberPrimitiveInstance {
+    UberPrimitiveInstance {
+        bounds_px,
+        clip_px,
+        param_a: [4.0; 4],
+        param_b: [0.0; 4],
+        color_fill,
+        color_alt: color_fill,
+        kind_tex_flags: PrimKind::RoundedQuad as u32,
+        z_order,
     }
 }
 

@@ -2,7 +2,12 @@
 //! (`head`, `hhea`, `maxp`, `cmap` format 4, `hmtx`, `loca`, `glyf`), built-in `5x7` ASCII
 //! fallback font, and Skyline `2048x2048` shelf-packed `FontAtlas`.
 
-use crate::bounds_slug::{QuadCurve, eval_quadratic_winding};
+use mia_gpu::{PrimKind, UberPrimitiveInstance};
+
+use crate::bounds_slug::{
+    QuadCurve, eval_quadratic_winding, pack_kind_tex_flags, unpack_kind_tex_flags,
+};
+use crate::soa::premultiply_rgba8;
 
 /// Canonical width and height of the Skyline glyph atlas (`2048 x 2048` texels).
 pub const ATLAS_DIM: u32 = 2_048;
@@ -1071,6 +1076,128 @@ fn make_atlas_glyph(
     }
 }
 
+/// Placement, scissor clipping, and color parameters for direct [`FontAtlas`] glyph shaping.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlyphRunSpec {
+    /// Top-left pen origin `[x, y]` in physical device pixels.
+    pub origin_px: [f32; 2],
+    /// Physical font height in pixels (`>= 7.0`).
+    pub font_size_px: f32,
+    /// Straight or premultiplied `0xRRGGBBAA` foreground fill color.
+    pub color_rgba: u32,
+    /// Analytic physical scissor clip `[cx, cy, cw, ch]`.
+    pub clip_px: [f32; 4],
+    /// Monotonic depth order for PSO-2 alpha blending.
+    pub z_order: u32,
+    /// `true` for 3-channel ClearType [`PrimKind::GlyphSubpixel`], `false` for [`PrimKind::GlyphMono`].
+    pub subpixel: bool,
+}
+
+/// Returns `true` when `inst` carries a glyph shader discriminant (`GlyphMono`, `GlyphSubpixel`,
+/// or `GlyphEmoji`).
+#[must_use]
+pub fn is_glyph_primitive(inst: &UberPrimitiveInstance) -> bool {
+    let (kind, _, _) = unpack_kind_tex_flags(inst.kind_tex_flags);
+    kind == (PrimKind::GlyphMono as u8)
+        || kind == (PrimKind::GlyphSubpixel as u8)
+        || kind == (PrimKind::GlyphEmoji as u8)
+}
+
+impl FontAtlas {
+    /// Packs `ch` (if needed) and emits a single positioned [`UberPrimitiveInstance`] glyph quad.
+    pub fn shape_glyph_at(
+        &mut self,
+        ttf: Option<&TtfFont>,
+        ch: char,
+        spec: GlyphRunSpec,
+    ) -> Option<UberPrimitiveInstance> {
+        if spec.clip_px[2] <= 0.0 || spec.clip_px[3] <= 0.0 {
+            return None;
+        }
+        let phys_font_px = spec.font_size_px.max(7.0);
+        let glyph = if let Some(font) = ttf {
+            self.get_or_pack_ttf(1, font, ch, phys_font_px, spec.subpixel)?
+        } else {
+            self.get_or_pack_5x7(ch, phys_font_px, spec.subpixel)?
+        };
+        glyph_to_instance(glyph, ch, spec)
+    }
+
+    /// Shapes a single-line UTF-8 text run into positioned [`PrimKind::GlyphSubpixel`] /
+    /// [`PrimKind::GlyphMono`] instances and returns the total horizontal pen advance in pixels.
+    pub fn shape_text_run(
+        &mut self,
+        ttf: Option<&TtfFont>,
+        text: &str,
+        spec: GlyphRunSpec,
+        out: &mut Vec<UberPrimitiveInstance>,
+    ) -> f32 {
+        if text.is_empty() || spec.clip_px[2] <= 0.0 || spec.clip_px[3] <= 0.0 {
+            return 0.0;
+        }
+        let phys_font_px = spec.font_size_px.max(7.0);
+        let clip_right = spec.clip_px[0] + spec.clip_px[2];
+        let clip_bottom = spec.clip_px[1] + spec.clip_px[3];
+        if spec.origin_px[1] >= clip_bottom {
+            return 0.0;
+        }
+
+        let mut pen_x = spec.origin_px[0];
+        for ch in text.chars() {
+            if pen_x >= clip_right || ch == '\n' {
+                break;
+            }
+            if ch == '\r' {
+                continue;
+            }
+            if ch == ' ' || ch == '\t' {
+                pen_x += glyph_advance_5x7(ch as u8, phys_font_px);
+                continue;
+            }
+            let packed = if let Some(font) = ttf {
+                self.get_or_pack_ttf(1, font, ch, phys_font_px, spec.subpixel)
+            } else {
+                self.get_or_pack_5x7(ch, phys_font_px, spec.subpixel)
+            };
+            if let Some(g) = packed {
+                let mut char_spec = spec;
+                char_spec.origin_px = [pen_x, spec.origin_px[1]];
+                char_spec.font_size_px = phys_font_px;
+                if let Some(inst) = glyph_to_instance(g, ch, char_spec) {
+                    out.push(inst);
+                }
+                pen_x += g.advance_px;
+            }
+        }
+        (pen_x - spec.origin_px[0]).max(0.0)
+    }
+}
+
+fn glyph_to_instance(g: AtlasGlyph, ch: char, spec: GlyphRunSpec) -> Option<UberPrimitiveInstance> {
+    let gw = g.atlas_rect[2] as f32;
+    let gh = g.atlas_rect[3] as f32;
+    if gw <= 0.0 || gh <= 0.0 {
+        return None;
+    }
+    let gx = (spec.origin_px[0] + g.bearing_px[0]).round();
+    let gy = (spec.origin_px[1] + g.bearing_px[1].max(0.0)).round();
+    let kind = if g.is_subpixel {
+        PrimKind::GlyphSubpixel
+    } else {
+        PrimKind::GlyphMono
+    };
+    Some(UberPrimitiveInstance {
+        bounds_px: [gx, gy, gw, gh],
+        clip_px: spec.clip_px,
+        param_a: g.uv_rect,
+        param_b: [1.0, 1.0, u32::from(ch) as f32, 0.0],
+        color_fill: premultiply_rgba8(spec.color_rgba),
+        color_alt: 0,
+        kind_tex_flags: pack_kind_tex_flags(kind, 0, 0.0),
+        z_order: spec.z_order,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1240,5 +1367,23 @@ mod tests {
         let [w, h] = measure_text_5x7("Forge\nUI", 14.0);
         assert!(w > 20.0);
         assert!((h - 35.0).abs() < 0.01);
+
+        let mut shaped = Vec::new();
+        let adv = atlas.shape_text_run(
+            None,
+            "1:CODE 60FPS",
+            GlyphRunSpec {
+                origin_px: [8.0, 4.0],
+                font_size_px: 10.0,
+                color_rgba: 0xECEF_F4FF,
+                clip_px: [0.0, 0.0, 240.0, 28.0],
+                z_order: 3,
+                subpixel: true,
+            },
+            &mut shaped,
+        );
+        assert!(adv > 40.0);
+        assert_eq!(shaped.len(), 11);
+        assert!(shaped.iter().all(is_glyph_primitive));
     }
 }

@@ -12,9 +12,11 @@ use interlinked_core::hotspot_scanner::{FileHotspot, scan_repo_hotspots};
 use interlinked_core::json::JsonValue;
 use interlinked_core::util::resolve_git_common_dir;
 use interlinked_cortex::{
-    CORTEX_VERSION, CortexSnapshot, CortexView, PEER_NOTE_MAGIC, PeerNoteEnvelope, PrimitivesDag,
-    ReplayCommit, ReplayConfig, SpecializationsCatalog, audit_kit_catalog, decode_peer_note_binary,
-    decode_peer_note_json, generate_cyclonedx_cbom, ingest_external_skill, replay_commit_stream,
+    CORTEX_VERSION, CortexSnapshot, CortexView, DEFAULT_DREAM_MIN_HOURS,
+    DEFAULT_DREAM_MIN_SESSIONS, DreamConsolidationLease, PEER_NOTE_MAGIC, PeerNoteEnvelope,
+    PrimitivesDag, ReplayCommit, ReplayConfig, SpecializationsCatalog, audit_kit_catalog,
+    decode_peer_note_binary, decode_peer_note_json, generate_cyclonedx_cbom, ingest_external_skill,
+    replay_commit_stream,
 };
 
 use super::{fail_err, fail_usage, next_flag_val, parse_target_json, resolve_target};
@@ -284,6 +286,8 @@ struct CortexCliArgs {
     target: Option<String>,
     window: usize,
     dream: bool,
+    force: bool,
+    session_id: String,
     peer_note: Option<String>,
     as_json: bool,
 }
@@ -297,6 +301,7 @@ pub(crate) fn cmd_cortex(args: &[String]) -> i32 {
     let res = match parsed.action.as_str() {
         "status" => cortex_status(&root),
         "replay" => cortex_replay(&root, parsed.window, parsed.dream),
+        "dream" => cortex_dream(&root, parsed.window, &parsed.session_id, parsed.force),
         "sync" => cortex_sync(&root, parsed.peer_note.as_deref()),
         other => return fail_usage(&format!("unknown cortex subcommand '{other}'")),
     };
@@ -326,6 +331,8 @@ fn parse_cortex_args(args: &[String]) -> Result<CortexCliArgs, String> {
     let mut target: Option<String> = None;
     let mut window = DEFAULT_REPLAY_WINDOW;
     let mut dream = false;
+    let mut force = false;
+    let mut session_id = "cli-session".to_string();
     let mut peer_note: Option<String> = None;
     let mut as_json = false;
 
@@ -337,6 +344,10 @@ fn parse_cortex_args(args: &[String]) -> Result<CortexCliArgs, String> {
                 window = parse_pos_usize(next_flag_val(args, &mut i, "--window")?, "--window")?;
             }
             "--dream" => dream = true,
+            "--force" => force = true,
+            "--session" => {
+                session_id = next_flag_val(args, &mut i, "--session")?.to_string();
+            }
             "--peer-note" => {
                 peer_note = Some(next_flag_val(args, &mut i, "--peer-note")?.to_string());
             }
@@ -350,13 +361,15 @@ fn parse_cortex_args(args: &[String]) -> Result<CortexCliArgs, String> {
     }
 
     let Some(act) = action else {
-        return Err("cortex requires subcommand: status|replay|sync".to_string());
+        return Err("cortex requires subcommand: status|replay|dream|sync".to_string());
     };
     Ok(CortexCliArgs {
         action: act,
         target,
         window,
         dream,
+        force,
+        session_id,
         peer_note,
         as_json,
     })
@@ -401,6 +414,49 @@ fn cortex_status(root: &Path) -> Result<JsonValue, String> {
             JsonValue::Str(path.to_string_lossy().replace('\\', "/")),
         ),
     ]))
+}
+
+fn cortex_dream(
+    root: &Path,
+    window: usize,
+    session_id: &str,
+    force: bool,
+) -> Result<JsonValue, String> {
+    let cortex_path = resolve_cortex_bin_path(root);
+    let cortex_dir = cortex_path.parent().unwrap_or_else(|| Path::new(".agents"));
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0);
+
+    let maybe_lease = DreamConsolidationLease::try_acquire_if_due(
+        cortex_dir,
+        session_id,
+        now_ms,
+        DEFAULT_DREAM_MIN_HOURS,
+        DEFAULT_DREAM_MIN_SESSIONS,
+        force,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let Some(lease) = maybe_lease else {
+        return Ok(j_obj([
+            ("ok", JsonValue::Bool(true)),
+            ("consolidated", JsonValue::Bool(false)),
+            (
+                "reason",
+                JsonValue::Str("throttled-by-24h-5session-gate".to_string()),
+            ),
+            ("magic", JsonValue::Str("ILCX".to_string())),
+        ]));
+    };
+
+    let mut out = cortex_replay(root, window, true)?;
+    lease.commit().map_err(|e| e.to_string())?;
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("consolidated".to_string(), JsonValue::Bool(true));
+    }
+    Ok(out)
 }
 
 fn cortex_replay(root: &Path, window: usize, dream: bool) -> Result<JsonValue, String> {
@@ -793,6 +849,23 @@ mod tests {
         );
 
         let t = dir.to_string_lossy().to_string();
+        assert_eq!(
+            cmd_cortex(&s(&[
+                "dream",
+                "--target",
+                &t,
+                "--session",
+                "sess-1",
+                "--force",
+                "--json"
+            ])),
+            0
+        );
+        let throttled = cortex_dream(&dir, 8, "sess-2", false).unwrap();
+        assert_eq!(
+            throttled.get("consolidated").and_then(JsonValue::as_bool),
+            Some(false)
+        );
         assert_eq!(cmd_cbom(&s(&["--target", &t, "--json"])), 0);
         let _ = fs::remove_dir_all(&dir);
     }

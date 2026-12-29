@@ -683,20 +683,27 @@ fn exec_blocks_destructive_command_and_enforces_hard_timeout() {
 
     // Long-running command killed at --timeout 1 with exit 124
     #[cfg(windows)]
-    let timeout_out = run_cli(&[
-        "exec",
-        "--target",
-        root,
-        "--timeout",
-        "1",
-        "--allow-ask",
-        "--",
-        "powershell.exe",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Start-Sleep -Seconds 30",
-    ]);
+    let timeout_out = {
+        let sleep_script = dir.path().join("sleep30.ps1");
+        fs::write(&sleep_script, "Start-Sleep -Seconds 30\n").unwrap();
+        let sleep_arg = sleep_script.to_string_lossy().replace('\\', "/");
+        run_cli(&[
+            "exec",
+            "--target",
+            root,
+            "--timeout",
+            "1",
+            "--allow-ask",
+            "--",
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &sleep_arg,
+        ])
+    };
     #[cfg(not(windows))]
     let timeout_out = run_cli(&[
         "exec",
@@ -1015,39 +1022,53 @@ fn exec_scrubs_secret_env_vars_in_child_process() {
     assert_eq!(run_cli(&["init", "--target", root, "--level", "4"]).code, 0);
 
     #[cfg(windows)]
-    let out = run_cli_with_stdin(
-        &[
-            "exec",
-            "--target",
-            root,
-            "--",
-            "cmd.exe",
-            "/C",
-            "echo API=%INTERLINKED_TEST_API_KEY% SAFE=%INTERLINKED_TEST_SAFE_VAR%",
-        ],
-        None,
-        &[
-            ("INTERLINKED_TEST_API_KEY", "super-secret-value-999"),
-            ("INTERLINKED_TEST_SAFE_VAR", "keep-visible-42"),
-        ],
-    );
+    let out = {
+        let dump_script = dir.path().join("dump_env.ps1");
+        fs::write(
+            &dump_script,
+            "Write-Output \"API=$env:INTERLINKED_TEST_API_KEY SAFE=$env:INTERLINKED_TEST_SAFE_VAR\"\n",
+        )
+        .unwrap();
+        let dump_arg = dump_script.to_string_lossy().replace('\\', "/");
+        run_cli_with_stdin(
+            &[
+                "exec",
+                "--target",
+                root,
+                "--",
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &dump_arg,
+            ],
+            None,
+            &[
+                ("INTERLINKED_TEST_API_KEY", "super-secret-value-999"),
+                ("INTERLINKED_TEST_SAFE_VAR", "keep-visible-42"),
+            ],
+        )
+    };
     #[cfg(not(windows))]
-    let out = run_cli_with_stdin(
-        &[
-            "exec",
-            "--target",
-            root,
-            "--",
-            "/bin/sh",
-            "-c",
-            "printf 'API=%s SAFE=%s\\n' \"$INTERLINKED_TEST_API_KEY\" \"$INTERLINKED_TEST_SAFE_VAR\"",
-        ],
-        None,
-        &[
-            ("INTERLINKED_TEST_API_KEY", "super-secret-value-999"),
-            ("INTERLINKED_TEST_SAFE_VAR", "keep-visible-42"),
-        ],
-    );
+    let out = {
+        let dump_script = dir.path().join("dump_env.sh");
+        fs::write(
+            &dump_script,
+            "printf 'API=%s SAFE=%s\\n' \"$INTERLINKED_TEST_API_KEY\" \"$INTERLINKED_TEST_SAFE_VAR\"\n",
+        )
+        .unwrap();
+        let dump_arg = dump_script.to_string_lossy().to_string();
+        run_cli_with_stdin(
+            &["exec", "--target", root, "--", "/bin/sh", &dump_arg],
+            None,
+            &[
+                ("INTERLINKED_TEST_API_KEY", "super-secret-value-999"),
+                ("INTERLINKED_TEST_SAFE_VAR", "keep-visible-42"),
+            ],
+        )
+    };
 
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(

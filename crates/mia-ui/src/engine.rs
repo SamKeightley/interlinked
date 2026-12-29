@@ -9,7 +9,7 @@ use crate::bounds_slug::{
 use crate::builder::{
     InputSnapshot, UiBuilder, detach_children_list, fnv_mix_u64, reconcile_child_order_and_evict,
 };
-use crate::font_atlas::{FontAtlas, TtfFont, glyph_advance_5x7, line_height_5x7};
+use crate::font_atlas::{FontAtlas, GlyphRunSpec, TtfFont, glyph_advance_5x7, line_height_5x7};
 use crate::layout::{LayoutScratch, snap_stroke_px, solve_layout};
 use crate::raster_tier_c::{golden_frame_fnv1a, rasterize_frame_rgba8};
 use crate::soa::{
@@ -135,6 +135,52 @@ impl UiEngine {
     #[must_use]
     pub const fn font_atlas(&self) -> &FontAtlas {
         &self.atlas
+    }
+
+    /// Mutable access to the `2048x2048` [`FontAtlas`].
+    pub fn font_atlas_mut(&mut self) -> &mut FontAtlas {
+        &mut self.atlas
+    }
+
+    /// Returns the optional primary [`TtfFont`] installed on this engine.
+    #[must_use]
+    pub const fn primary_ttf(&self) -> Option<&TtfFont> {
+        self.primary_ttf.as_ref()
+    }
+
+    /// Split borrow returning `(&mut FontAtlas, Option<&TtfFont>)` for direct Space glyph shaping.
+    pub fn font_shaper(&mut self) -> (&mut FontAtlas, Option<&TtfFont>) {
+        (&mut self.atlas, self.primary_ttf.as_ref())
+    }
+
+    /// Forces the next [`Self::build_frame`] call to emit full display batches even when declarative
+    /// widget props are unchanged (used when an outer shell re-composites dirty sub-panes).
+    pub fn request_repaint(&mut self) {
+        self.explicit_external_dirty = true;
+        if let Some(root) = self.root_node {
+            self.slabs.mark_dirty(root, DirtyMask::REQ_PAINT);
+        }
+    }
+
+    /// Shapes a single-line UTF-8 text run directly into `out` using this engine's [`FontAtlas`].
+    pub fn shape_text_run(
+        &mut self,
+        text: &str,
+        spec: GlyphRunSpec,
+        out: &mut Vec<UberPrimitiveInstance>,
+    ) -> f32 {
+        self.atlas
+            .shape_text_run(self.primary_ttf.as_ref(), text, spec, out)
+    }
+
+    /// Shapes a single character glyph using this engine's [`FontAtlas`].
+    pub fn shape_glyph_at(
+        &mut self,
+        ch: char,
+        spec: GlyphRunSpec,
+    ) -> Option<UberPrimitiveInstance> {
+        self.atlas
+            .shape_glyph_at(self.primary_ttf.as_ref(), ch, spec)
     }
 
     /// Installs an optional pure-Rust parsed [`TtfFont`] for vector outline glyph rasterization.

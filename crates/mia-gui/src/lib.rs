@@ -71,9 +71,9 @@ mod tests {
     use drongo_graph::{CommitTopology, LaneCheckpoints, LayerTrack, SymbolDelta};
     use drongo_syntax::SymbolId;
     use interlinked_cortex::PrimitiveSet;
-    use interlinked_crypto::blake3_hash;
+    use interlinked_crypto::{blake3_hash, sha256_bytes};
     use mia_gpu::{BackendApi, DamageRect, NullRhiBackend, RhiBackend, UberPrimitiveInstance};
-    use mia_ui::UiEngine;
+    use mia_ui::{SlugScene, UiEngine, UiFrameOutput, is_glyph_primitive};
 
     use super::*;
 
@@ -317,5 +317,212 @@ mod tests {
         assert!(!out.skipped_idle);
         let rgba = ui.rasterize_tier_c_rgba8(480, 320, &out);
         assert_ne!(UiEngine::golden_frame_fnv1a(&rgba), 0);
+    }
+
+    fn seed_single_space_shell(kind: SpaceKind) -> WorkstationShell {
+        let mut shell = build_three_way_workstation();
+        let areas = shell.mesh.area_ids();
+        let root = areas[0];
+        let _ = shell.join_areas(root, areas[1]);
+        let _ = shell.join_areas(root, areas[2]);
+        shell.switch_area_space(root, kind);
+
+        if kind == SpaceKind::Editor {
+            let _ = shell.editor_mut(root).open_buffer(
+                "src/glyph_verify.rs",
+                "pub fn verify_glyphs(x: u32) -> u32 {\n    // crisp FontAtlas shaping\n    x.wrapping_add(7)\n}\n",
+            );
+        } else if kind == SpaceKind::Terminal {
+            shell
+                .terminal_mut(root)
+                .feed_pty_bytes(b"\x1b[1;32;44mOK\x1b[0m cargo test -p mia-gui\r\nPASS 42/42\r\n");
+        }
+        shell
+    }
+
+    fn build_four_space_workstation() -> WorkstationShell {
+        let mut shell = build_three_way_workstation();
+        let ids = shell.mesh.area_ids();
+        let term_area = shell
+            .split_area(ids[2], SplitOrientation::Horizontal, 0.5)
+            .unwrap();
+        shell.switch_area_space(term_area, SpaceKind::Terminal);
+        shell.terminal_mut(term_area).feed_pty_bytes(
+            b"\x1b[1;33m$ mia-forge status\x1b[0m\r\n1:CODE 2:DRONGO 3:AGENT 4:TERM\r\n",
+        );
+        shell
+    }
+
+    fn count_glyphs_in_rect(instances: &[UberPrimitiveInstance], rect: [i32; 4]) -> usize {
+        let [rx, ry, rw, rh] = [
+            rect[0] as f32,
+            rect[1] as f32,
+            rect[2] as f32,
+            rect[3] as f32,
+        ];
+        instances
+            .iter()
+            .filter(|inst| {
+                is_glyph_primitive(inst)
+                    && inst.bounds_px[0] + inst.bounds_px[2] > rx
+                    && inst.bounds_px[0] < rx + rw
+                    && inst.bounds_px[1] + inst.bounds_px[3] > ry
+                    && inst.bounds_px[1] < ry + rh
+            })
+            .count()
+    }
+
+    fn count_diff_pixels_in_rect(
+        rgba_full: &[u8],
+        rgba_quads_only: &[u8],
+        stride_w: u32,
+        rect: [i32; 4],
+    ) -> usize {
+        let [x0, y0, rw, rh] = rect;
+        let mut diff = 0usize;
+        for py in y0.max(0)..(y0 + rh).max(0) {
+            for px in x0.max(0)..(x0 + rw).max(0) {
+                let off = ((py as usize) * (stride_w as usize) + (px as usize)) * 4;
+                if rgba_full.get(off..off + 4) != rgba_quads_only.get(off..off + 4) {
+                    diff += 1;
+                }
+            }
+        }
+        diff
+    }
+
+    fn strip_glyph_primitives(frame: &UiFrameOutput) -> UiFrameOutput {
+        UiFrameOutput {
+            opaque_instances: frame.opaque_instances.clone(),
+            alpha_instances: frame
+                .alpha_instances
+                .iter()
+                .copied()
+                .filter(|inst| !is_glyph_primitive(inst))
+                .collect(),
+            damage: frame.damage.clone(),
+            frame_fingerprint: frame.frame_fingerprint,
+            skipped_idle: frame.skipped_idle,
+        }
+    }
+
+    #[test]
+    fn every_space_emits_shaped_glyphs_and_tier_c_rasterizer_matches_blake3_sha256_golden_digest() {
+        let (w, h) = (640u32, 360u32);
+        let slug = SlugScene::new();
+
+        for kind in [
+            SpaceKind::Editor,
+            SpaceKind::Vcs,
+            SpaceKind::Agent,
+            SpaceKind::Terminal,
+        ] {
+            let mut shell = seed_single_space_shell(kind);
+            let mut ui = UiEngine::new();
+            let mut rhi = CountingRhi::default();
+            let frame = shell.render_frame(&mut ui, &mut rhi, [w, h], 1.0);
+
+            let total_glyphs = frame
+                .alpha_instances
+                .iter()
+                .filter(|i| is_glyph_primitive(i))
+                .count();
+            assert!(total_glyphs > 0, "expected >0 glyphs for {kind:?}");
+
+            let root_id = shell.mesh.visible_area_ids()[0];
+            let main_rect = shell
+                .mesh
+                .area(root_id)
+                .unwrap()
+                .regions
+                .iter()
+                .find(|r| r.slot == RegionSlot::Main)
+                .unwrap()
+                .rect_px;
+            let pane_glyphs = count_glyphs_in_rect(&frame.alpha_instances, main_rect);
+            assert!(
+                pane_glyphs > 0,
+                "expected >0 main-region glyphs in {kind:?}"
+            );
+            let top_chrome_glyphs = count_glyphs_in_rect(&frame.alpha_instances, [0, 0, 640, 28]);
+            let bottom_chrome_glyphs =
+                count_glyphs_in_rect(&frame.alpha_instances, [0, 338, 640, 22]);
+            assert!(top_chrome_glyphs > 0 && bottom_chrome_glyphs > 0);
+
+            // Rasterize via mia_ui::raster_tier_c and prove non-background glyph pixels exist!
+            let rgba_full =
+                mia_ui::raster_tier_c::rasterize_frame_rgba8(w, h, &frame, ui.font_atlas(), &slug);
+            let quads_only = strip_glyph_primitives(&frame);
+            let rgba_bg = mia_ui::raster_tier_c::rasterize_frame_rgba8(
+                w,
+                h,
+                &quads_only,
+                ui.font_atlas(),
+                &slug,
+            );
+            let glyph_pixels_in_pane =
+                count_diff_pixels_in_rect(&rgba_full, &rgba_bg, w, main_rect);
+            assert!(
+                glyph_pixels_in_pane > 20,
+                "expected crisp non-background glyph pixels in {kind:?}, got {glyph_pixels_in_pane}"
+            );
+        }
+
+        verify_agent_mode_switch_and_four_space_golden_determinism();
+    }
+
+    fn verify_agent_mode_switch_and_four_space_golden_determinism() {
+        let (w, h) = (800u32, 480u32);
+        let slug = SlugScene::new();
+
+        // Verify SpaceAgent shell overlay updates between DIVERGE L0 and CONVERGE.
+        let mut ag_shell = seed_single_space_shell(SpaceKind::Agent);
+        let mut ag_ui = UiEngine::new();
+        let mut ag_rhi = CountingRhi::default();
+        let diverge_frame = ag_shell.render_frame(&mut ag_ui, &mut ag_rhi, [640, 360], 1.0);
+        let diverge_b3 = blake3_hash(&ag_ui.rasterize_tier_c_rgba8(640, 360, &diverge_frame));
+
+        ag_shell.agent.mode = AgentMode::ConvergeExecute;
+        ag_shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_WORKSPACE,
+            action: NotifierAction::WorkspaceLayout,
+            target: None,
+        });
+        let converge_frame = ag_shell.render_frame(&mut ag_ui, &mut ag_rhi, [640, 360], 1.0);
+        let converge_b3 = blake3_hash(&ag_ui.rasterize_tier_c_rgba8(640, 360, &converge_frame));
+        assert_ne!(diverge_b3, converge_b3);
+
+        // Verify 4-Space simultaneous workstation produces bit-exact BLAKE3 & SHA-256 across runs!
+        let mut shell_1 = build_four_space_workstation();
+        let mut ui_1 = UiEngine::new();
+        let mut rhi_1 = CountingRhi::default();
+        let out_1 = shell_1.render_frame(&mut ui_1, &mut rhi_1, [w, h], 1.0);
+        for aid in shell_1.mesh.visible_area_ids() {
+            let area = shell_1.mesh.area(aid).unwrap();
+            let main_rect = area
+                .regions
+                .iter()
+                .find(|r| r.slot == RegionSlot::Main)
+                .unwrap()
+                .rect_px;
+            assert!(count_glyphs_in_rect(&out_1.alpha_instances, main_rect) > 0);
+        }
+        let rgba_1 =
+            mia_ui::raster_tier_c::rasterize_frame_rgba8(w, h, &out_1, ui_1.font_atlas(), &slug);
+        let b3_1 = blake3_hash(&rgba_1);
+        let sha_1 = sha256_bytes(&rgba_1);
+        let fnv_1 = mia_ui::raster_tier_c::golden_frame_fnv1a(&rgba_1);
+
+        let mut shell_2 = build_four_space_workstation();
+        let mut ui_2 = UiEngine::new();
+        let mut rhi_2 = CountingRhi::default();
+        let out_2 = shell_2.render_frame(&mut ui_2, &mut rhi_2, [w, h], 1.0);
+        let rgba_2 =
+            mia_ui::raster_tier_c::rasterize_frame_rgba8(w, h, &out_2, ui_2.font_atlas(), &slug);
+
+        assert_eq!(out_1.frame_fingerprint, out_2.frame_fingerprint);
+        assert_eq!(b3_1, blake3_hash(&rgba_2));
+        assert_eq!(sha_1, sha256_bytes(&rgba_2));
+        assert_eq!(fnv_1, mia_ui::raster_tier_c::golden_frame_fnv1a(&rgba_2));
     }
 }

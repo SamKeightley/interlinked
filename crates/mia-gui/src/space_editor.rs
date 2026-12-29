@@ -15,6 +15,7 @@ use interlinked_base::{CausalBuffer, CausalPin, DisplayPipeline, ProjectionBuffe
 use interlinked_cortex::{SecDiagnostic, analyze_live_edit};
 use interlinked_crypto::blake3_hash;
 use mia_gpu::{PrimKind, UberPrimitiveInstance};
+use mia_ui::{FontAtlas, GlyphRunSpec, TtfFont};
 
 /// Personal syntax formatting lens (`SkinLensStage` configuration).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1067,12 +1068,27 @@ impl SpaceEditorState {
         undone
     }
 
-    /// Emits `UberPrimitiveInstance` quads for the visible editor viewport (gutter, syntax token
-    /// bars, selections/carets, and priority-segmented diagnostic underlines).
+    /// Emits `UberPrimitiveInstance` quads and shaped [`FontAtlas`] glyphs for the visible editor
+    /// viewport (line-number gutter digits, visible source code line text glyphs, active-line
+    /// highlight, and caret beam).
     pub fn emit_editor_primitives(
         &self,
         rect_px: [i32; 4],
         z_base: u32,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
+        let mut local_atlas = FontAtlas::new();
+        self.emit_editor_primitives_with_atlas(rect_px, z_base, &mut local_atlas, None, out_alpha);
+    }
+
+    /// Emits `SpaceEditor` gutter digits, visible buffer/projection source code glyphs, and caret
+    /// primitives backed by the caller's shared [`FontAtlas`].
+    pub fn emit_editor_primitives_with_atlas(
+        &self,
+        rect_px: [i32; 4],
+        z_base: u32,
+        atlas: &mut FontAtlas,
+        ttf: Option<&TtfFont>,
         out_alpha: &mut Vec<UberPrimitiveInstance>,
     ) {
         let [rx, ry, rw, rh] = rect_px;
@@ -1080,7 +1096,7 @@ impl SpaceEditorState {
             return;
         }
         let clip = [rx as f32, ry as f32, rw as f32, rh as f32];
-        let gutter_w = (rw / 10).clamp(24, 48);
+        let gutter_w = (rw / 10).clamp(28, 48);
         out_alpha.push(make_quad(
             [rx as f32, ry as f32, gutter_w as f32, rh as f32],
             clip,
@@ -1089,41 +1105,57 @@ impl SpaceEditorState {
             z_base,
         ));
 
-        let text = self
-            .active_buffer_id
-            .and_then(|id| self.buffers.get(&id))
-            .map_or_else(
-                || "fn workstation_ready() {}".to_string(),
-                |b| b.causal.text(),
-            );
-
+        let (text, start_row) = self.resolve_visible_editor_source();
         let line_h = 18i32;
         let max_rows = ((rh - 8) / line_h).max(1) as usize;
         let code_x = (rx + gutter_w + 8) as f32;
-        let max_code_w = (rw - gutter_w - 16).max(8) as f32;
+        let max_code_w = (rw - gutter_w - 12).max(8) as f32;
 
-        let top_row = self.top_scroll_row();
-        for (row_idx, line) in text.lines().skip(top_row).take(max_rows).enumerate() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
+        // Subtle active-row highlight behind row 0
+        out_alpha.push(make_quad(
+            [
+                (rx + gutter_w) as f32,
+                (ry + 3) as f32,
+                (rw - gutter_w).max(4) as f32,
+                (line_h - 2) as f32,
+            ],
+            clip,
+            0.0,
+            0x282E_3CFF,
+            z_base,
+        ));
+
+        let gutter_clip = [
+            rx as f32,
+            ry as f32,
+            (gutter_w - 2).max(4) as f32,
+            rh as f32,
+        ];
+        let code_clip = [code_x, ry as f32, max_code_w, rh as f32];
+        let mut lines_iter = text.lines().skip(start_row).take(max_rows).peekable();
+        if lines_iter.peek().is_none() {
+            emit_editor_row(
+                atlas,
+                ttf,
+                (start_row + 1, ""),
+                ([rx as f32 + 4.0, code_x], (ry + 4) as f32),
+                (gutter_clip, code_clip),
+                z_base,
+                out_alpha,
+            );
+        } else {
+            for (vis_idx, raw_line) in lines_iter.enumerate() {
+                let y = (ry + 4 + (vis_idx as i32) * line_h) as f32;
+                emit_editor_row(
+                    atlas,
+                    ttf,
+                    (start_row + vis_idx + 1, raw_line),
+                    ([rx as f32 + 4.0, code_x], y),
+                    (gutter_clip, code_clip),
+                    z_base,
+                    out_alpha,
+                );
             }
-            let y = (ry + 4 + (row_idx as i32) * line_h) as f32;
-            let bar_w = ((trimmed.len() as f32) * 7.0).max(8.0).min(max_code_w);
-            let color = if trimmed.starts_with("pub") || trimmed.starts_with("fn") {
-                0x61AF_EFFF
-            } else if trimmed.starts_with("//") {
-                0x5C63_70FF
-            } else {
-                0xABB2_BFFF
-            };
-            out_alpha.push(make_quad(
-                [code_x, y + 3.0, bar_w, 10.0],
-                clip,
-                2.0,
-                color,
-                z_base + 1,
-            ));
         }
 
         // Caret beam
@@ -1132,8 +1164,95 @@ impl SpaceEditorState {
             clip,
             1.0,
             0x528B_FFFF,
-            z_base + 2,
+            z_base + 4,
         ));
+    }
+
+    fn resolve_visible_editor_source(&self) -> (String, usize) {
+        if let Some(proj) = &self.projection {
+            return (proj.projected_text(), 0);
+        }
+        if let Some(skinned) = self.active_skinned_text() {
+            let start_row = self
+                .scroll_pin
+                .and_then(|pin| {
+                    self.buffers
+                        .get(&pin.buffer_id)
+                        .map(|m| pin.resolve_row(&m.causal))
+                })
+                .unwrap_or(0);
+            return (skinned, start_row);
+        }
+        ("fn workstation_ready() {}".to_string(), 0)
+    }
+}
+
+fn emit_editor_row(
+    atlas: &mut FontAtlas,
+    ttf: Option<&TtfFont>,
+    line_info: (usize, &str),
+    x_and_y: ([f32; 2], f32),
+    clips: ([f32; 4], [f32; 4]),
+    z_base: u32,
+    out_alpha: &mut Vec<UberPrimitiveInstance>,
+) {
+    let (line_no, raw_line) = line_info;
+    let ([gutter_x, code_x], y) = x_and_y;
+    let (gutter_clip, code_clip) = clips;
+
+    let digits = format!("{line_no:>3}");
+    let digit_color = if line_no == 1 {
+        0xABB2_BFFF
+    } else {
+        0x5C63_70FF
+    };
+    let _ = atlas.shape_text_run(
+        ttf,
+        &digits,
+        GlyphRunSpec {
+            origin_px: [gutter_x, y + 2.0],
+            font_size_px: 8.5,
+            color_rgba: digit_color,
+            clip_px: gutter_clip,
+            z_order: z_base + 2,
+            subpixel: true,
+        },
+        out_alpha,
+    );
+
+    let clean = raw_line.trim_end_matches('\r');
+    let trimmed = clean.trim_start();
+    if trimmed.is_empty() {
+        return;
+    }
+    let _ = atlas.shape_text_run(
+        ttf,
+        clean,
+        GlyphRunSpec {
+            origin_px: [code_x, y + 2.0],
+            font_size_px: 9.5,
+            color_rgba: classify_line_syntax_rgba(trimmed),
+            clip_px: code_clip,
+            z_order: z_base + 3,
+            subpixel: true,
+        },
+        out_alpha,
+    );
+}
+
+fn classify_line_syntax_rgba(trimmed: &str) -> u32 {
+    if trimmed.starts_with("//") || trimmed.starts_with("/*") {
+        0x7F84_9CFF
+    } else if trimmed.starts_with("pub")
+        || trimmed.starts_with("fn")
+        || trimmed.starts_with("struct")
+        || trimmed.starts_with("enum")
+        || trimmed.starts_with("impl")
+        || trimmed.starts_with("use")
+    {
+        0x61AF_EFFF
+    } else {
+        0xD8DE_E9FF
     }
 }
 
