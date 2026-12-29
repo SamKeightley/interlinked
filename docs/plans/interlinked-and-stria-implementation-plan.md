@@ -1,6 +1,8 @@
 # Interlinked & Stria Implementation Plan
 
-Phased rollout grounded in `SamKeightley/interlinked` `main` (`dccc0c0`, v21.3.0) and the three canonical Drive archives.
+Phased rollout originally grounded in `SamKeightley/interlinked` `main` (`dccc0c0`, v21.3.0) and the three canonical Drive archives.
+
+> **Status note (`4afbb8a`):** Historical baseline snapshot — superseded by `main` commit `4afbb8a`, which implements Phases 1–6 across 22 zero-dependency crates (with Stria renamed to Drongo in `57eab0e` / `4afbb8a`).
 
 | Phases | Domains shipped | Stacks shipped | Canonical ZIPs |
 | --- | --- | --- | --- |
@@ -40,7 +42,7 @@ Standardize packages `SP-01`–`SP-06` on an 8-part spec template: EARS requirem
 - **Catalog counts:** Reconcile v21 bundle patch counts against live v21.3.0 totals (37 domains, 18 stacks).
 - **Single-source policy:** Fold legacy split JSON configs into canonical `.agents/interlinked.toml`.
 - **`unsafe` boundary:** Enforce `#![forbid(unsafe_code)]` in logic crates; isolate OS FFI strictly to `interlinked-sandbox` / `stria-fs`.
-- **Doc hub links:** Fix relative links inside `docs/drive/02-master-skills-and-frontier-research-hub.md` (landed in Phase 3).
+- **Doc hub links:** Fix relative links inside `docs/drive/02-master-skills-and-frontier-research-hub.md` (resolved in commit `5e13828`).
 
 ## Phase 1: Land Bundle 1 with zero risk
 
