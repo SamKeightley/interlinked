@@ -1,0 +1,1052 @@
+//! Interactive [`WorkstationApp`] event controller driving [`WorkstationShell`] and legible
+//! 3-Space [`UiEngine`] text/widget overlays across [`mia_gpu::run_desktop_window`] and
+//! [`mia_gpu::run_headless_window`] with `0.0%` idle CPU sleep (`UIG-01`).
+
+mod overlays;
+
+use std::collections::BTreeMap;
+
+use drongo_graph::{CommitTopology, LaneCheckpoints, LayerTrack, SymbolDelta};
+use drongo_syntax::SymbolId;
+use interlinked_cortex::PrimitiveSet;
+use interlinked_crypto::blake3_hash;
+use mia_gpu::{
+    DamageRect, FramePresenter, ImeCandidateRect, KeyCode, ModifiersState, MouseButton,
+    NullRhiBackend, UberPrimitiveInstance, WindowControlFlow, WindowEvent,
+};
+use mia_ui::{A11yRole, UiEngine, UiFrameOutput};
+
+use self::overlays::{OverlayBuildCtx, build_overlay_tree, sanitize_ascii_line};
+use crate::planar_mesh::{
+    AreaId, EdgeId, PlanarScreenMesh, ScrArea, ScreenOverrideMode, SpaceKind, SplitOrientation,
+};
+use crate::rna_notifier::{Notifier, NotifierAction, NotifierMask};
+use crate::shell::WorkstationShell;
+use crate::space_agent::{
+    AssumptionId, AssumptionPill, AssumptionState, OverlayGreenTree, PartSeq,
+    QuickAskEphemeralReceipt, SpaceAgentState, SpacePart, TurnSeq, WalEventDelta, WorkSpec,
+    WorkSpecId,
+};
+use crate::space_terminal::TerminalSession;
+use crate::space_vcs::{PreparedVcsFacts, VcsMsg};
+
+const OVERLAY_Z_OFFSET: u32 = 1_000;
+const SPLITTER_HIT_TOLERANCE_PX: i32 = 5;
+
+pub(super) const STARTER_EDITOR_PATH: &str = "src/workstation.rs";
+pub(super) const STARTER_EDITOR_SOURCE: &str = "\
+pub fn run_workstation(seed: u64) -> u64 {
+    // Deterministic 3-Space Sovereign Forge core
+    seed.wrapping_add(1)
+}
+";
+
+/// Active pointer drag state for an interior [`PlanarScreenMesh`] split border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitterDragState {
+    pub edge_id: EdgeId,
+    pub orientation: SplitOrientation,
+}
+
+/// Complete interactive 3-Space workstation application controller coupling [`WorkstationShell`],
+/// [`UiEngine`], [`NullRhiBackend`], keyboard/pointer/IME routing, Quick-Ask `CacheReadEphemeral`
+/// HUD, and optional live piped [`TerminalSession`] subprocesses.
+pub struct WorkstationApp {
+    pub shell: WorkstationShell,
+    pub ui: UiEngine,
+    pub rhi: NullRhiBackend,
+    pub focused_area: AreaId,
+    pub splitter_drag: Option<SplitterDragState>,
+    pub show_quick_ask_hud: bool,
+    pub prompt_draft: String,
+    pub status_banner: String,
+    pub repo_title: String,
+    pub viewport_px: [u32; 2],
+    pub scale_factor: f32,
+    pub vcs_area: AreaId,
+    pub editor_area: AreaId,
+    pub agent_area: AreaId,
+    pointer_px: [f32; 2],
+    pointer_down: bool,
+    overlay_dirty: bool,
+    force_full_damage: bool,
+    has_presented_once: bool,
+    framebuffer_rgba8: Vec<u8>,
+    last_shell_opaque: Vec<UberPrimitiveInstance>,
+    last_shell_alpha: Vec<UberPrimitiveInstance>,
+    last_overlay_opaque: Vec<UberPrimitiveInstance>,
+    last_overlay_alpha: Vec<UberPrimitiveInstance>,
+    last_ime_caret_px: [i32; 4],
+    last_quick_ask: Option<QuickAskEphemeralReceipt>,
+    terminal_sessions: BTreeMap<AreaId, TerminalSession>,
+    terminal_epochs: BTreeMap<AreaId, u64>,
+}
+
+impl Default for WorkstationApp {
+    fn default() -> Self {
+        Self::new_three_space([1280, 720])
+    }
+}
+
+impl WorkstationApp {
+    /// Initializes a `[SpaceVcs | SpaceEditor | SpaceAgent]` 3-way split workstation shell ready
+    /// for live repository hydration or immediate interactive editing.
+    #[must_use]
+    pub fn new_three_space(viewport_px: [u32; 2]) -> Self {
+        let clamped_vp = [viewport_px[0].max(1), viewport_px[1].max(1)];
+        let mut shell = WorkstationShell::new();
+        let vcs_area = shell.mesh.area_ids().first().copied().unwrap_or(AreaId(0));
+        let editor_area = shell
+            .split_area(vcs_area, SplitOrientation::Vertical, 1.0 / 3.0)
+            .unwrap_or(vcs_area);
+        let agent_area = shell
+            .split_area(editor_area, SplitOrientation::Vertical, 0.5)
+            .unwrap_or(editor_area);
+
+        shell.switch_area_space(vcs_area, SpaceKind::Vcs);
+        shell.switch_area_space(editor_area, SpaceKind::Editor);
+        shell.switch_area_space(agent_area, SpaceKind::Agent);
+
+        seed_starter_vcs(&mut shell);
+        seed_starter_editor(&mut shell, editor_area);
+        seed_starter_agent(&mut shell);
+
+        Self {
+            shell,
+            ui: UiEngine::new(),
+            rhi: NullRhiBackend::new(),
+            focused_area: editor_area,
+            splitter_drag: None,
+            show_quick_ask_hud: false,
+            prompt_draft: String::new(),
+            status_banner: "Ready -- [SpaceVcs | SpaceEditor | SpaceAgent]".to_owned(),
+            repo_title: "interlinked".to_owned(),
+            viewport_px: clamped_vp,
+            scale_factor: 1.0,
+            vcs_area,
+            editor_area,
+            agent_area,
+            pointer_px: [-1.0, -1.0],
+            pointer_down: false,
+            overlay_dirty: true,
+            force_full_damage: true,
+            has_presented_once: false,
+            framebuffer_rgba8: Vec::new(),
+            last_shell_opaque: Vec::new(),
+            last_shell_alpha: Vec::new(),
+            last_overlay_opaque: Vec::new(),
+            last_overlay_alpha: Vec::new(),
+            last_ime_caret_px: [24, 64, 2, 16],
+            last_quick_ask: None,
+            terminal_sessions: BTreeMap::new(),
+            terminal_epochs: BTreeMap::new(),
+        }
+    }
+
+    /// Updates the displayed repository title in the top workstation bar.
+    pub fn set_repo_title(&mut self, title: impl Into<String>) {
+        self.repo_title = sanitize_ascii_line(&title.into(), 64);
+        self.overlay_dirty = true;
+    }
+
+    /// Opens a file buffer inside `self.editor_area` and positions the caret at the end of the file.
+    pub fn open_editor_file(&mut self, path: impl Into<String>, source: &str) -> u64 {
+        let ed = self.shell.editor_mut(self.editor_area);
+        let id = ed.open_buffer(path, source);
+        ed.place_caret_at_end();
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_BUFFER | NotifierMask::ND_CORTEX,
+            action: NotifierAction::Edited,
+            target: None,
+        });
+        self.overlay_dirty = true;
+        id
+    }
+
+    /// Binds a live piped [`TerminalSession`] to `area_id`, sharing its [`SpaceTerminalState`]
+    /// with `self.shell`.
+    pub fn attach_terminal_session(&mut self, area_id: AreaId, session: TerminalSession) {
+        let shared_state = session.state().lock().clone();
+        let epoch = shared_state.output_epoch();
+        self.shell.set_terminal_state(area_id, shared_state);
+        self.terminal_epochs.insert(area_id, epoch);
+        self.terminal_sessions.insert(area_id, session);
+        self.overlay_dirty = true;
+    }
+
+    /// Mutable access to an attached [`TerminalSession`] on `area_id`.
+    pub fn terminal_session_mut(&mut self, area_id: AreaId) -> Option<&mut TerminalSession> {
+        self.terminal_sessions.get_mut(&area_id)
+    }
+
+    /// Returns the most recent ephemeral Quick-Ask HUD receipt (`0` WAL mutations).
+    #[must_use]
+    pub const fn last_quick_ask_receipt(&self) -> Option<&QuickAskEphemeralReceipt> {
+        self.last_quick_ask.as_ref()
+    }
+
+    /// Returns the latest retained `viewport_px[0] x viewport_px[1]` RGBA8 framebuffer.
+    #[must_use]
+    pub fn last_rgba8(&self) -> &[u8] {
+        &self.framebuffer_rgba8
+    }
+
+    /// Returns the active [`SpaceKind`] of `self.focused_area`.
+    #[must_use]
+    pub fn focused_space(&self) -> SpaceKind {
+        self.shell
+            .mesh
+            .area(self.focused_area)
+            .map_or(SpaceKind::Editor, ScrArea::active_space)
+    }
+
+    /// Processes one batch of normalized OS/headless [`WindowEvent`]s, rendering and presenting
+    /// ONLY when `!frame.skipped_idle`, and returning [`WindowControlFlow::WaitIdle`] when idle
+    /// (`0.0%` CPU wakeups, `UIG-01`).
+    pub fn handle_window_step(
+        &mut self,
+        events: &[WindowEvent],
+        presenter: &mut dyn FramePresenter,
+    ) -> WindowControlFlow {
+        if events
+            .iter()
+            .any(|ev| matches!(ev, WindowEvent::CloseRequested))
+        {
+            return WindowControlFlow::Exit;
+        }
+
+        self.sync_mesh_pixel_snap();
+        for ev in events {
+            self.process_single_event(ev);
+        }
+        self.poll_terminal_epochs();
+        self.render_and_present_if_dirty(presenter);
+        WindowControlFlow::WaitIdle
+    }
+
+    fn sync_mesh_pixel_snap(&mut self) {
+        let (top_h, _, canvas_h) =
+            WorkstationShell::bar_layout_px(self.viewport_px, self.scale_factor);
+        let canvas_h_u32 = u32::try_from(canvas_h).unwrap_or(0);
+        self.shell
+            .mesh
+            .snap_pixels(0, top_h, self.viewport_px[0], canvas_h_u32);
+    }
+
+    fn process_single_event(&mut self, ev: &WindowEvent) {
+        match *ev {
+            WindowEvent::Resized { width, height } => self.on_resized(width, height),
+            WindowEvent::ScaleFactorChanged(scale) => self.on_scale_changed(scale),
+            WindowEvent::PointerMoved { x, y } => self.on_pointer_moved(x, y),
+            WindowEvent::PointerButton {
+                button,
+                pressed,
+                x,
+                y,
+            } => self.on_pointer_button(button, pressed, x, y),
+            WindowEvent::MouseWheel { delta_y, .. } => self.on_mouse_wheel(delta_y),
+            WindowEvent::Key {
+                code,
+                pressed: true,
+                modifiers,
+            } => self.on_key_pressed(code, modifiers),
+            WindowEvent::TextInput(ref text) => self.on_text_input(text),
+            WindowEvent::Key { pressed: false, .. }
+            | WindowEvent::RedrawRequested
+            | WindowEvent::CloseRequested => {}
+        }
+    }
+
+    fn on_resized(&mut self, width: u32, height: u32) {
+        let next = [width.max(1), height.max(1)];
+        if next != self.viewport_px {
+            self.viewport_px = next;
+            self.sync_mesh_pixel_snap();
+            self.overlay_dirty = true;
+            self.force_full_damage = true;
+        }
+    }
+
+    fn on_scale_changed(&mut self, scale: f32) {
+        if !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        let clamped = scale.clamp(0.5, 8.0);
+        if (clamped - self.scale_factor).abs() > 1e-4 {
+            self.scale_factor = clamped;
+            self.sync_mesh_pixel_snap();
+            self.overlay_dirty = true;
+            self.force_full_damage = true;
+        }
+    }
+
+    fn on_pointer_moved(&mut self, x: f32, y: f32) {
+        self.pointer_px = [x, y];
+        self.ui.set_pointer([x, y], self.pointer_down);
+        let Some(drag) = self.splitter_drag else {
+            return;
+        };
+        if !self.pointer_down {
+            self.splitter_drag = None;
+            return;
+        }
+        let [cx, cy, cw, ch] = self.shell.mesh.canvas_rect_px();
+        let target_norm = match drag.orientation {
+            SplitOrientation::Vertical if cw > 0 => f64::from(x - (cx as f32)) / f64::from(cw),
+            SplitOrientation::Horizontal if ch > 0 => f64::from(y - (cy as f32)) / f64::from(ch),
+            _ => return,
+        };
+        if self.shell.mesh.slide_edge_chain(drag.edge_id, target_norm) {
+            self.shell.emit_notifier(Notifier {
+                mask: NotifierMask::ND_WORKSPACE,
+                action: NotifierAction::WorkspaceLayout,
+                target: None,
+            });
+            self.status_banner = format!("Resized split border #{}", drag.edge_id.0);
+            self.overlay_dirty = true;
+            self.force_full_damage = true;
+        }
+    }
+
+    fn on_pointer_button(&mut self, button: MouseButton, pressed: bool, x: f32, y: f32) {
+        self.pointer_px = [x, y];
+        if button != MouseButton::Left {
+            return;
+        }
+        self.pointer_down = pressed;
+        self.ui.set_pointer([x, y], pressed);
+        if !pressed {
+            self.splitter_drag = None;
+            return;
+        }
+
+        let ix = x.round() as i32;
+        let iy = y.round() as i32;
+        if self.shell.mesh.override_mode() == ScreenOverrideMode::None
+            && let Some(hit) =
+                hit_test_interior_splitter(&self.shell.mesh, ix, iy, SPLITTER_HIT_TOLERANCE_PX)
+        {
+            self.splitter_drag = Some(hit);
+            return;
+        }
+
+        if let Some(hit_area) = find_visible_area_at(&self.shell.mesh, ix, iy)
+            && hit_area != self.focused_area
+        {
+            self.focused_area = hit_area;
+            self.status_banner = format!(
+                "Focused area #{} ({})",
+                hit_area.0,
+                self.focused_space().label()
+            );
+            self.overlay_dirty = true;
+        }
+    }
+
+    fn on_mouse_wheel(&mut self, delta_y: f32) {
+        if delta_y.abs() <= f32::EPSILON {
+            return;
+        }
+        let raw_lines = (-delta_y * 3.0).round() as i32;
+        let lines = if raw_lines != 0 {
+            raw_lines
+        } else if delta_y > 0.0 {
+            -1
+        } else {
+            1
+        };
+
+        let ix = self.pointer_px[0].round() as i32;
+        let iy = self.pointer_px[1].round() as i32;
+        let target_area =
+            find_visible_area_at(&self.shell.mesh, ix, iy).unwrap_or(self.focused_area);
+        let space = self
+            .shell
+            .mesh
+            .area(target_area)
+            .map_or(SpaceKind::Editor, ScrArea::active_space);
+
+        match space {
+            SpaceKind::Editor => {
+                let top = self.shell.editor_mut(target_area).scroll_by_lines(lines);
+                self.shell.emit_notifier(Notifier {
+                    mask: NotifierMask::ND_BUFFER,
+                    action: NotifierAction::SelectionChanged,
+                    target: None,
+                });
+                self.status_banner = format!("Editor scrolled to line {}", top + 1);
+                self.overlay_dirty = true;
+            }
+            SpaceKind::Vcs => self.scroll_vcs_lanes(lines),
+            SpaceKind::Agent | SpaceKind::Terminal | SpaceKind::CommandCentre => {}
+        }
+    }
+
+    fn scroll_vcs_lanes(&mut self, lines: i32) {
+        let cur = self.shell.vcs.state().top_row;
+        let max_row = u32::try_from(self.shell.vcs.state().visible_lanes.len().saturating_sub(1))
+            .unwrap_or(0);
+        let next = if lines >= 0 {
+            cur.saturating_add(lines as u32).min(max_row)
+        } else {
+            cur.saturating_sub(lines.unsigned_abs())
+        };
+        let facts = PreparedVcsFacts {
+            lane_slices: self.shell.vcs.state().visible_lanes.clone(),
+            ..PreparedVcsFacts::default()
+        };
+        let _ = self
+            .shell
+            .vcs
+            .dispatch(VcsMsg::UpdateVisibleLanes { top_row: next }, &facts);
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_VCS,
+            action: NotifierAction::SelectionChanged,
+            target: None,
+        });
+        self.status_banner = format!("VCS DAG scrolled to row {next}");
+        self.overlay_dirty = true;
+    }
+
+    fn on_key_pressed(&mut self, code: KeyCode, modifiers: ModifiersState) {
+        if code == KeyCode::Escape {
+            self.handle_escape_key();
+            return;
+        }
+        if modifiers.ctrl && code == KeyCode::Space {
+            let mode = self.shell.toggle_maximize_area(self.focused_area);
+            self.status_banner = match mode {
+                ScreenOverrideMode::Maximized(a) => format!("Maximized area #{} (Ctrl+Space)", a.0),
+                ScreenOverrideMode::DistractionFree(a) => format!("Distraction-free area #{}", a.0),
+                ScreenOverrideMode::None => "Restored 3-Space planar split".to_owned(),
+            };
+            self.overlay_dirty = true;
+            self.force_full_damage = true;
+            return;
+        }
+        if let Some(target_space) = fkey_to_space(code) {
+            self.shell
+                .switch_area_space(self.focused_area, target_space);
+            self.status_banner = format!(
+                "Switched area #{} -> {}",
+                self.focused_area.0,
+                target_space.label()
+            );
+            self.overlay_dirty = true;
+            return;
+        }
+        if modifiers.alt && matches!(code, KeyCode::Char('/' | '?')) {
+            self.toggle_quick_ask_hud();
+            return;
+        }
+        if modifiers.ctrl && matches!(code, KeyCode::Char('z' | 'Z' | 'y' | 'Y')) {
+            self.handle_undo_redo_chord(code, modifiers.shift);
+            return;
+        }
+        self.handle_editing_key(code, modifiers);
+    }
+
+    fn handle_escape_key(&mut self) {
+        if self.show_quick_ask_hud {
+            self.show_quick_ask_hud = false;
+            self.status_banner = "Quick-Ask HUD closed (0 WAL mutations)".to_owned();
+            self.overlay_dirty = true;
+            self.force_full_damage = true;
+        } else if self.splitter_drag.take().is_some() {
+            self.status_banner = "Cancelled splitter drag".to_owned();
+            self.overlay_dirty = true;
+        }
+    }
+
+    fn toggle_quick_ask_hud(&mut self) {
+        self.show_quick_ask_hud = !self.show_quick_ask_hud;
+        if self.show_quick_ask_hud {
+            let preview_q = if self.prompt_draft.trim().is_empty() {
+                "Inspect active symbol contract"
+            } else {
+                self.prompt_draft.as_str()
+            };
+            if let Ok(receipt) = self.shell.agent.run_quick_ask_ephemeral(preview_q, None) {
+                self.last_quick_ask = Some(receipt);
+            }
+            self.status_banner =
+                "Quick-Ask HUD active (CacheReadEphemeral | 0 WAL mutations)".to_owned();
+        } else {
+            self.status_banner = "Quick-Ask HUD hidden".to_owned();
+        }
+        self.overlay_dirty = true;
+        self.force_full_damage = true;
+    }
+
+    fn handle_undo_redo_chord(&mut self, code: KeyCode, shift: bool) {
+        let is_redo = shift || matches!(code, KeyCode::Char('y' | 'Y'));
+        let ok = if is_redo {
+            self.shell.redo()
+        } else {
+            self.shell.undo()
+        };
+        self.status_banner = match (is_redo, ok) {
+            (true, true) => "Redo applied".to_owned(),
+            (true, false) => "Nothing to redo".to_owned(),
+            (false, true) => "Undo applied".to_owned(),
+            (false, false) => "Nothing to undo".to_owned(),
+        };
+        self.overlay_dirty = true;
+    }
+
+    fn handle_editing_key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+        if modifiers.ctrl || modifiers.alt || modifiers.meta {
+            return;
+        }
+        match code {
+            KeyCode::Tab => self.ui.press_tab(modifiers.shift),
+            KeyCode::Backspace => self.on_backspace(),
+            KeyCode::Enter => self.on_enter(),
+            _ => {}
+        }
+    }
+
+    fn is_ui_text_input_focused(&self) -> bool {
+        self.ui.slabs().focus.focused().is_some_and(|node| {
+            self.ui.slabs().a11y.roles.get(node.slot()).copied() == Some(A11yRole::TextInput)
+        })
+    }
+
+    fn on_text_input(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.ui.push_text_input(text);
+
+        if self.show_quick_ask_hud || self.focused_space() == SpaceKind::Agent {
+            if !self.is_ui_text_input_focused() {
+                self.prompt_draft.push_str(text);
+            }
+            self.overlay_dirty = true;
+            return;
+        }
+
+        match self.focused_space() {
+            SpaceKind::Editor => {
+                if self
+                    .shell
+                    .editor_mut(self.focused_area)
+                    .insert_text_at_caret(text)
+                {
+                    self.emit_editor_edit_notifier();
+                }
+            }
+            SpaceKind::Terminal => self.forward_terminal_input(text.as_bytes()),
+            SpaceKind::Vcs | SpaceKind::Agent | SpaceKind::CommandCentre => {}
+        }
+    }
+
+    fn on_backspace(&mut self) {
+        self.ui.press_backspace();
+
+        if self.show_quick_ask_hud || self.focused_space() == SpaceKind::Agent {
+            if !self.is_ui_text_input_focused() {
+                let _ = self.prompt_draft.pop();
+            }
+            self.overlay_dirty = true;
+            return;
+        }
+
+        match self.focused_space() {
+            SpaceKind::Editor => {
+                if self
+                    .shell
+                    .editor_mut(self.focused_area)
+                    .backspace_at_caret()
+                {
+                    self.emit_editor_edit_notifier();
+                }
+            }
+            SpaceKind::Terminal => self.forward_terminal_input(&[0x08]),
+            SpaceKind::Vcs | SpaceKind::Agent | SpaceKind::CommandCentre => {}
+        }
+    }
+
+    fn on_enter(&mut self) {
+        self.ui.press_enter();
+
+        if self.show_quick_ask_hud {
+            self.submit_quick_ask_query();
+            return;
+        }
+
+        match self.focused_space() {
+            SpaceKind::Agent => self.submit_agent_prompt_turn(),
+            SpaceKind::Editor => {
+                if self
+                    .shell
+                    .editor_mut(self.focused_area)
+                    .insert_text_at_caret("\n")
+                {
+                    self.emit_editor_edit_notifier();
+                }
+            }
+            SpaceKind::Terminal => self.forward_terminal_input(b"\n"),
+            SpaceKind::Vcs | SpaceKind::CommandCentre => {}
+        }
+    }
+
+    fn emit_editor_edit_notifier(&mut self) {
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_BUFFER | NotifierMask::ND_CORTEX,
+            action: NotifierAction::Edited,
+            target: None,
+        });
+        self.overlay_dirty = true;
+    }
+
+    fn submit_quick_ask_query(&mut self) {
+        let query = if self.prompt_draft.trim().is_empty() {
+            "Summarize active green snapshot".to_owned()
+        } else {
+            std::mem::take(&mut self.prompt_draft)
+        };
+        if let Ok(receipt) = self.shell.agent.run_quick_ask_ephemeral(&query, None) {
+            self.status_banner = format!(
+                "Quick-Ask CacheReadEphemeral ok (green={:02x}{:02x}, WAL={})",
+                receipt.snapshot_green.0[0],
+                receipt.snapshot_green.0[1],
+                self.shell.agent.wal_len()
+            );
+            self.last_quick_ask = Some(receipt);
+        }
+        self.overlay_dirty = true;
+    }
+
+    fn submit_agent_prompt_turn(&mut self) {
+        let submitted = std::mem::take(&mut self.prompt_draft);
+        let text = if submitted.trim().is_empty() {
+            "status".to_owned()
+        } else {
+            submitted
+        };
+        let text_len = text.len();
+        let turn = self.shell.agent.alloc_turn();
+        self.shell.agent.apply_wal_delta(WalEventDelta::UpsertPart {
+            turn,
+            part: PartSeq(0),
+            payload: SpacePart::Prose {
+                text,
+                is_user: true,
+                synthetic: false,
+            },
+        });
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_AGENT,
+            action: NotifierAction::StreamDelta,
+            target: None,
+        });
+        self.status_banner = format!("Submitted Turn #{} ({text_len} chars)", turn.0);
+        self.overlay_dirty = true;
+    }
+
+    fn forward_terminal_input(&mut self, bytes: &[u8]) {
+        let area = self.focused_area;
+        if let Some(session) = self.terminal_sessions.get_mut(&area) {
+            let _ = session.write_input(bytes);
+            return;
+        }
+        self.shell.terminal_mut(area).feed_bytes(bytes);
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_TERMINAL,
+            action: NotifierAction::StreamDelta,
+            target: None,
+        });
+        self.overlay_dirty = true;
+    }
+
+    fn poll_terminal_epochs(&mut self) {
+        let mut any_changed = false;
+        for aid in self.shell.mesh.visible_area_ids() {
+            let Some(term) = self.shell.terminal(aid) else {
+                continue;
+            };
+            let cur_epoch = term.output_epoch();
+            let prev = self.terminal_epochs.entry(aid).or_insert(0);
+            if *prev != cur_epoch {
+                *prev = cur_epoch;
+                any_changed = true;
+            }
+        }
+        if any_changed {
+            self.shell.emit_notifier(Notifier {
+                mask: NotifierMask::ND_TERMINAL,
+                action: NotifierAction::StreamDelta,
+                target: None,
+            });
+            self.overlay_dirty = true;
+        }
+    }
+
+    fn render_and_present_if_dirty(&mut self, presenter: &mut dyn FramePresenter) {
+        let shell_frame = self.shell.render_frame(
+            &mut self.ui,
+            &mut self.rhi,
+            self.viewport_px,
+            self.scale_factor,
+        );
+
+        if shell_frame.skipped_idle
+            && !self.overlay_dirty
+            && !self.force_full_damage
+            && self.ui.is_idle()
+            && self.has_presented_once
+        {
+            return;
+        }
+
+        let overlay_frame = self.build_legible_overlays();
+        self.overlay_dirty = false;
+
+        if shell_frame.skipped_idle
+            && overlay_frame.skipped_idle
+            && !self.force_full_damage
+            && self.has_presented_once
+        {
+            return;
+        }
+
+        self.update_cached_batches(&shell_frame, &overlay_frame);
+        let damage = self.collect_combined_damage(&shell_frame.damage, &overlay_frame.damage);
+        self.force_full_damage = false;
+
+        let combined = UiFrameOutput {
+            opaque_instances: merge_opaque_layers(
+                &self.last_overlay_opaque,
+                &self.last_shell_opaque,
+            ),
+            alpha_instances: merge_alpha_layers(&self.last_shell_alpha, &self.last_overlay_alpha),
+            damage,
+            frame_fingerprint: shell_frame.frame_fingerprint ^ overlay_frame.frame_fingerprint,
+            skipped_idle: false,
+        };
+
+        let [w, h] = self.viewport_px;
+        let fresh_rgba = self.ui.rasterize_tier_c_rgba8(w, h, &combined);
+        let expected_bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if self.framebuffer_rgba8.len() != expected_bytes || !self.has_presented_once {
+            self.framebuffer_rgba8 = fresh_rgba;
+        } else {
+            blit_damaged_scanlines(
+                &mut self.framebuffer_rgba8,
+                &fresh_rgba,
+                w,
+                h,
+                &combined.damage,
+            );
+        }
+
+        self.publish_ime_and_present(presenter, w, h, &combined.damage);
+        self.has_presented_once = true;
+    }
+
+    fn publish_ime_and_present(
+        &self,
+        presenter: &mut dyn FramePresenter,
+        w: u32,
+        h: u32,
+        damage: &[DamageRect],
+    ) {
+        let caret_rect = DamageRect::new(
+            self.last_ime_caret_px[0],
+            self.last_ime_caret_px[1],
+            self.last_ime_caret_px[2].max(2),
+            self.last_ime_caret_px[3].max(12),
+        );
+        let line_rect = DamageRect::new(
+            caret_rect.x.saturating_sub(16),
+            caret_rect.y,
+            240,
+            caret_rect.h,
+        );
+        presenter.set_ime_cursor_area(ImeCandidateRect::from_caret(
+            caret_rect,
+            line_rect,
+            self.scale_factor,
+            false,
+        ));
+        presenter.present_rgba8(w, h, &self.framebuffer_rgba8, damage);
+    }
+
+    fn update_cached_batches(
+        &mut self,
+        shell_frame: &UiFrameOutput,
+        overlay_frame: &UiFrameOutput,
+    ) {
+        if !shell_frame.skipped_idle {
+            self.last_shell_opaque
+                .clone_from(&shell_frame.opaque_instances);
+            self.last_shell_alpha
+                .clone_from(&shell_frame.alpha_instances);
+        }
+        if !overlay_frame.skipped_idle {
+            self.last_overlay_opaque = shift_z_order(&overlay_frame.opaque_instances);
+            self.last_overlay_alpha = shift_z_order(&overlay_frame.alpha_instances);
+        }
+    }
+
+    fn collect_combined_damage(
+        &self,
+        shell_dmg: &[DamageRect],
+        overlay_dmg: &[DamageRect],
+    ) -> Vec<DamageRect> {
+        let vw = i32::try_from(self.viewport_px[0]).unwrap_or(i32::MAX);
+        let vh = i32::try_from(self.viewport_px[1]).unwrap_or(i32::MAX);
+        let full = DamageRect::new(0, 0, vw, vh);
+        if self.force_full_damage || !self.has_presented_once {
+            return vec![full];
+        }
+        let mut out = Vec::with_capacity(shell_dmg.len() + overlay_dmg.len());
+        out.extend_from_slice(shell_dmg);
+        out.extend_from_slice(overlay_dmg);
+        if out.is_empty() {
+            out.push(full);
+        }
+        out
+    }
+
+    fn build_legible_overlays(&mut self) -> UiFrameOutput {
+        let safe_scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
+            self.scale_factor.max(0.25)
+        } else {
+            1.0
+        };
+        let mut ctx = OverlayBuildCtx {
+            shell: &self.shell,
+            repo_title: &self.repo_title,
+            status_banner: &self.status_banner,
+            prompt_draft: &mut self.prompt_draft,
+            focused_area: self.focused_area,
+            show_quick_ask_hud: self.show_quick_ask_hud,
+            last_quick_ask: self.last_quick_ask.as_ref(),
+            ime_caret_out: &mut self.last_ime_caret_px,
+            viewport_px: self.viewport_px,
+            scale: safe_scale,
+        };
+        self.ui.build_frame(self.viewport_px, safe_scale, |ui| {
+            build_overlay_tree(ui, &mut ctx);
+        })
+    }
+}
+
+const fn fkey_to_space(code: KeyCode) -> Option<SpaceKind> {
+    match code {
+        KeyCode::F1 => Some(SpaceKind::Vcs),
+        KeyCode::F2 => Some(SpaceKind::Editor),
+        KeyCode::F3 => Some(SpaceKind::Agent),
+        KeyCode::F4 => Some(SpaceKind::Terminal),
+        _ => None,
+    }
+}
+
+fn find_visible_area_at(mesh: &PlanarScreenMesh, x: i32, y: i32) -> Option<AreaId> {
+    for aid in mesh.visible_area_ids() {
+        if let Some(area) = mesh.area(aid) {
+            let [rx, ry, rw, rh] = area.rect_px;
+            if x >= rx && x < rx + rw && y >= ry && y < ry + rh {
+                return Some(aid);
+            }
+        }
+    }
+    None
+}
+
+fn hit_test_interior_splitter(
+    mesh: &PlanarScreenMesh,
+    x: i32,
+    y: i32,
+    tol: i32,
+) -> Option<SplitterDragState> {
+    for eid in mesh.edge_ids() {
+        if let Some(hit) = classify_edge_splitter_hit(mesh, eid, (x, y), tol) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn classify_edge_splitter_hit(
+    mesh: &PlanarScreenMesh,
+    eid: EdgeId,
+    pt: (i32, i32),
+    tol: i32,
+) -> Option<SplitterDragState> {
+    let edge = mesh.edge(eid)?;
+    if edge.is_boundary {
+        return None;
+    }
+    let v1 = mesh.vert(edge.v1)?;
+    let v2 = mesh.vert(edge.v2)?;
+    let (x, y) = pt;
+
+    if v1.px_x == v2.px_x {
+        let within_y = y >= v1.px_y.min(v2.px_y) && y <= v1.px_y.max(v2.px_y);
+        return ((x - v1.px_x).abs() <= tol && within_y).then_some(SplitterDragState {
+            edge_id: eid,
+            orientation: SplitOrientation::Vertical,
+        });
+    }
+    if v1.px_y == v2.px_y {
+        let within_x = x >= v1.px_x.min(v2.px_x) && x <= v1.px_x.max(v2.px_x);
+        return ((y - v1.px_y).abs() <= tol && within_x).then_some(SplitterDragState {
+            edge_id: eid,
+            orientation: SplitOrientation::Horizontal,
+        });
+    }
+    None
+}
+
+fn shift_z_order(instances: &[UberPrimitiveInstance]) -> Vec<UberPrimitiveInstance> {
+    let mut out = Vec::with_capacity(instances.len());
+    for inst in instances {
+        let mut copy = *inst;
+        copy.z_order = copy.z_order.saturating_add(OVERLAY_Z_OFFSET);
+        out.push(copy);
+    }
+    out
+}
+
+fn merge_opaque_layers(
+    front_overlay: &[UberPrimitiveInstance],
+    back_shell: &[UberPrimitiveInstance],
+) -> Vec<UberPrimitiveInstance> {
+    let mut out = Vec::with_capacity(front_overlay.len() + back_shell.len());
+    out.extend_from_slice(front_overlay);
+    out.extend_from_slice(back_shell);
+    out.sort_by_key(|inst| std::cmp::Reverse(inst.z_order));
+    out
+}
+
+fn merge_alpha_layers(
+    back_shell: &[UberPrimitiveInstance],
+    front_overlay: &[UberPrimitiveInstance],
+) -> Vec<UberPrimitiveInstance> {
+    let mut out = Vec::with_capacity(back_shell.len() + front_overlay.len());
+    out.extend_from_slice(back_shell);
+    out.extend_from_slice(front_overlay);
+    out.sort_by_key(|inst| inst.z_order);
+    out
+}
+
+fn blit_damaged_scanlines(
+    dst_rgba: &mut [u8],
+    src_rgba: &[u8],
+    width: u32,
+    height: u32,
+    damage: &[DamageRect],
+) {
+    let w_i32 = i32::try_from(width).unwrap_or(i32::MAX);
+    let h_i32 = i32::try_from(height).unwrap_or(i32::MAX);
+    let stride = (width as usize).saturating_mul(4);
+
+    for dmg in damage {
+        if dmg.w <= 0 || dmg.h <= 0 {
+            continue;
+        }
+        let x0 = dmg.x.clamp(0, w_i32) as usize;
+        let y0 = dmg.y.clamp(0, h_i32) as usize;
+        let x1 = dmg.x.saturating_add(dmg.w).clamp(0, w_i32) as usize;
+        let y1 = dmg.y.saturating_add(dmg.h).clamp(0, h_i32) as usize;
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        copy_rect_rows(dst_rgba, src_rgba, stride, (x0, x1), (y0, y1));
+    }
+}
+
+fn copy_rect_rows(
+    dst_rgba: &mut [u8],
+    src_rgba: &[u8],
+    stride: usize,
+    x_span: (usize, usize),
+    y_span: (usize, usize),
+) {
+    let row_bytes = (x_span.1 - x_span.0) * 4;
+    for row in y_span.0..y_span.1 {
+        let start = row * stride + x_span.0 * 4;
+        let end = start + row_bytes;
+        if let (Some(dst_row), Some(src_row)) =
+            (dst_rgba.get_mut(start..end), src_rgba.get(start..end))
+        {
+            dst_row.copy_from_slice(src_row);
+        }
+    }
+}
+
+fn seed_starter_vcs(shell: &mut WorkstationShell) {
+    let oids = [[1u8; 20], [2u8; 20], [3u8; 20], [4u8; 20]];
+    let parents = vec![vec![1, 2], vec![3], vec![3], vec![]];
+    let topo = CommitTopology::from_commits(&oids, &parents);
+    let lane_slices = LaneCheckpoints::build(&topo).layout_range(&topo, 0, 4);
+
+    let mut deltas = BTreeMap::new();
+    deltas.insert(
+        SymbolId(1),
+        SymbolDelta {
+            symbol_id: SymbolId(1),
+            location_path: None,
+            new_contract_hash: None,
+            new_body: Some(STARTER_EDITOR_SOURCE.to_owned()),
+            new_trivia: None,
+            callees: Vec::new(),
+        },
+    );
+    let track = LayerTrack {
+        id: blake3_hash(b"index"),
+        name: "index".to_owned(),
+        muted: false,
+        solo: false,
+        deltas,
+    };
+    let facts = PreparedVcsFacts {
+        logical_now_ms: 10_000,
+        lane_slices,
+        ..PreparedVcsFacts::default()
+    };
+    let _ = shell.vcs.dispatch(VcsMsg::SetLayers(vec![track]), &facts);
+    let _ = shell
+        .vcs
+        .dispatch(VcsMsg::UpdateVisibleLanes { top_row: 0 }, &facts);
+}
+
+fn seed_starter_editor(shell: &mut WorkstationShell, editor_area: AreaId) {
+    let ed = shell.editor_mut(editor_area);
+    let _ = ed.open_buffer(STARTER_EDITOR_PATH, STARTER_EDITOR_SOURCE);
+    ed.place_caret_at_end();
+}
+
+fn seed_starter_agent(shell: &mut WorkstationShell) {
+    let green = OverlayGreenTree::from_sources(&[(STARTER_EDITOR_PATH, STARTER_EDITOR_SOURCE)]);
+    let base_green = green.current_id();
+    shell.agent = SpaceAgentState::new(green);
+    shell.agent.apply_wal_delta(WalEventDelta::UpsertPart {
+        turn: TurnSeq(1),
+        part: PartSeq(0),
+        payload: SpacePart::Assumption(AssumptionPill {
+            id: AssumptionId([3; 16]),
+            checkpoint_green: base_green,
+            question_short: "Overflow".to_owned(),
+            chosen_default: "wrapping".to_owned(),
+            alternatives: vec!["saturating".to_owned()],
+            state: AssumptionState::Speculative,
+            dependent_specs: vec![WorkSpecId([4; 16])],
+        }),
+    });
+    let _ = shell.agent.dispatch_zero_history_worker(WorkSpec {
+        spec_id: WorkSpecId([4; 16]),
+        base_green,
+        target_layer: [1; 32],
+        write_set: Vec::new(),
+        read_set: Vec::new(),
+        verify_tests: Vec::new(),
+        required_primitives: PrimitiveSet::default(),
+        autonomy_tier: 1,
+        assumption_deps: vec![AssumptionId([3; 16])],
+        contract: "Verify 3-Space invariants".to_owned(),
+    });
+}

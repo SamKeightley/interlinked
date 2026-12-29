@@ -16,7 +16,8 @@ use interlinked_cortex::{
 };
 
 pub(crate) use super::acp_proxy::cmd_acp_proxy;
-pub(crate) use super::protocol_ops::{cmd_bridge, cmd_daemon, cmd_gui};
+pub(crate) use super::gui_cmd::cmd_gui;
+pub(crate) use super::protocol_ops::{cmd_bridge, cmd_daemon};
 use super::{fail_usage, next_flag_val, resolve_target};
 
 const MAX_LSP_FRAME_BYTES: usize = 16 * 1024 * 1024;

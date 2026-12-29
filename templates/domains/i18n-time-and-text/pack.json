@@ -9,6 +9,15 @@
     "**/*money*",
     "**/*timezone*"
   ],
+  "primitives": [
+    "uax29-grapheme-boundaries",
+    "unicode-canonical-nfc",
+    "bidi-isolate-sanitization",
+    "locale-explicit-case-folding",
+    "instant-utc-iana-separation",
+    "fixed-scale-monetary"
+  ],
+  "jitMicroCard": "[JIT:TEXT-TIME-MONEY] Slice text by graphemes, NFC-normalize IDs, isolate BiDi; split Instant, UTC, and IANA time; use integer money.",
   "files": [
     {
       "source": "templates/domains/i18n-time-and-text/rules/i18n-time-and-text.md",

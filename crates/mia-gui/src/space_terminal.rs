@@ -5,11 +5,16 @@
 //!
 //! Zero cross-Space imports (`0` imports from `space_vcs`, `space_agent`, or `space_editor`).
 
+use std::fmt;
+use std::io::{self, Read, Write};
 use std::ops::{Deref, DerefMut};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
 
-use mia_gpu::{PrimKind, UberPrimitiveInstance};
+use mia_gpu::{PrimKind, UberPrimitiveInstance, WindowWaker};
 
 /// Fixed scrollback ring capacity (`10,000` rows, `0` row-shift copies on wrap).
 pub const TERMINAL_RING_CAPACITY: usize = 10_000;
@@ -98,6 +103,14 @@ impl<T> FairMutex<T> {
             cvar: &self.cvar,
             guard,
         }
+    }
+}
+
+impl<T> fmt::Debug for FairMutex<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FairMutex")
+            .field("next_ticket", &self.next_ticket.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
     }
 }
 
@@ -419,8 +432,17 @@ impl Vt500Parser {
     }
 
     pub fn advance_bytes(&mut self, grid: &mut TerminalGrid, bytes: &[u8]) {
-        for &b in bytes {
-            self.advance_byte(grid, b);
+        let mut idx = 0usize;
+        while idx < bytes.len() {
+            if self.state == VtState::Ground && self.utf8_expected == 0 {
+                let consumed = flush_ascii_ground_span(grid, &bytes[idx..]);
+                if consumed > 0 {
+                    idx += consumed;
+                    continue;
+                }
+            }
+            self.advance_byte(grid, bytes[idx]);
+            idx += 1;
         }
     }
 
@@ -751,9 +773,38 @@ const fn ansi_16_rgba(idx: u16, bright: bool) -> u32 {
     }
 }
 
+fn flush_ascii_ground_span(grid: &mut TerminalGrid, rem: &[u8]) -> usize {
+    if grid.cursor_row >= grid.visible_rows || grid.cursor_col >= grid.cols {
+        return 0;
+    }
+    let avail = (grid.cols - grid.cursor_col).min(rem.len());
+    let run_len = rem[..avail]
+        .iter()
+        .take_while(|&&b| (0x20..=0x7E).contains(&b))
+        .count();
+    if run_len == 0 {
+        return 0;
+    }
+    let pen = grid.pen;
+    let col_start = grid.cursor_col;
+    let row = grid.cursor_row;
+    let row_slice = grid.visible_row_slice_mut(row);
+    for (dst, &byte) in row_slice[col_start..col_start + run_len]
+        .iter_mut()
+        .zip(&rem[..run_len])
+    {
+        let mut cell = pen;
+        cell.ch = char::from(byte);
+        *dst = cell;
+    }
+    grid.cursor_col = col_start + run_len;
+    run_len
+}
+
 struct TerminalCore {
     grid: TerminalGrid,
     parser: Vt500Parser,
+    output_epoch: u64,
 }
 
 /// Lock-free copy of the strictly visible `visible_rows x cols` viewport (`< 0.2 ms` lock hold).
@@ -801,9 +852,19 @@ impl RenderableGridSnapshot {
 
 /// Thread-safe `SpaceTerminal` host coupling [`Vt500Parser`] + circular [`TerminalGrid`] behind
 /// a ticketed FIFO [`FairMutex`].
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct SpaceTerminalState {
     core: Arc<FairMutex<TerminalCore>>,
+}
+
+impl fmt::Debug for TerminalCore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TerminalCore")
+            .field("cols", &self.grid.cols())
+            .field("visible_rows", &self.grid.visible_rows())
+            .field("output_epoch", &self.output_epoch)
+            .finish()
+    }
 }
 
 impl Default for SpaceTerminalState {
@@ -819,19 +880,36 @@ impl SpaceTerminalState {
             core: Arc::new(FairMutex::new(TerminalCore {
                 grid: TerminalGrid::new(cols, visible_rows),
                 parser: Vt500Parser::new(),
+                output_epoch: 0,
             })),
         }
     }
 
-    /// Feeds raw PTY output bytes in bounded `4 KiB` slices so any waiting UI render ticket
+    /// Feeds raw PTY/pipe output bytes in bounded `1 KiB` slices so any waiting UI render ticket
     /// acquires [`FairMutex`] immediately between slices (`< 0.2 ms` max wait).
     pub fn feed_pty_bytes(&self, bytes: &[u8]) {
-        const CHUNK_SIZE: usize = 4_096;
+        const CHUNK_SIZE: usize = 1_024;
         for chunk in bytes.chunks(CHUNK_SIZE) {
             let mut guard = self.core.lock();
-            let TerminalCore { grid, parser } = &mut *guard;
+            let TerminalCore {
+                grid,
+                parser,
+                output_epoch,
+            } = &mut *guard;
             parser.advance_bytes(grid, chunk);
+            *output_epoch = output_epoch.wrapping_add(1);
         }
+    }
+
+    /// Alias for [`Self::feed_pty_bytes`] accepting arbitrary piped subprocess or PTY output chunks.
+    pub fn feed_bytes(&self, bytes: &[u8]) {
+        self.feed_pty_bytes(bytes);
+    }
+
+    /// Monotonic counter incremented whenever non-empty output bytes are fed into this terminal.
+    #[must_use]
+    pub fn output_epoch(&self) -> u64 {
+        self.core.lock().output_epoch
     }
 
     #[must_use]
@@ -920,6 +998,166 @@ fn emit_terminal_row(
     }
 }
 
+/// Live piped background subprocess session feeding child `stdout`/`stderr` into an
+/// `Arc<FairMutex<SpaceTerminalState>>` and waking [`WindowWaker`] on arrival, with clean
+/// kill + reap on [`Drop`].
+pub struct TerminalSession {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    state: Arc<FairMutex<SpaceTerminalState>>,
+    stdout_reader: Option<JoinHandle<()>>,
+    stderr_reader: Option<JoinHandle<()>>,
+}
+
+impl fmt::Debug for TerminalSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TerminalSession")
+            .field("pid", &self.child.id())
+            .field("stdin_open", &self.stdin.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl TerminalSession {
+    /// Spawns a piped background child process, draining `stdout` and `stderr` on background
+    /// reader threads into [`SpaceTerminalState`] (`feed_bytes`) and signaling `waker.wake()`.
+    ///
+    /// # Errors
+    /// Returns [`io::Error`] if `program` is empty or OS child creation fails.
+    pub fn spawn_piped(
+        program: &str,
+        args: &[&str],
+        cwd: Option<&Path>,
+        cols: usize,
+        rows: usize,
+        waker: Option<WindowWaker>,
+    ) -> io::Result<Self> {
+        if program.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "terminal program must not be empty",
+            ));
+        }
+
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
+
+        let mut child = cmd.spawn()?;
+        let stdin = child.stdin.take();
+        let state = Arc::new(FairMutex::new(SpaceTerminalState::new(cols, rows)));
+
+        let stdout_reader = spawn_pipe_pump(child.stdout.take(), Arc::clone(&state), waker.clone());
+        let stderr_reader = spawn_pipe_pump(child.stderr.take(), Arc::clone(&state), waker);
+
+        Ok(Self {
+            child,
+            stdin,
+            state,
+            stdout_reader,
+            stderr_reader,
+        })
+    }
+
+    /// Writes raw user input bytes to the child process's piped `stdin` and flushes immediately.
+    ///
+    /// # Errors
+    /// Returns [`io::Error`] if `stdin` has been closed or writing to the OS pipe fails.
+    pub fn write_input(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "terminal session stdin is closed",
+            ));
+        };
+        stdin.write_all(bytes)?;
+        stdin.flush()
+    }
+
+    /// Closes the child process's `stdin` pipe so filters/shells awaiting EOF can exit cleanly.
+    pub fn close_stdin(&mut self) {
+        self.stdin = None;
+    }
+
+    /// Shared ticketed [`FairMutex`] handle to the live [`SpaceTerminalState`].
+    #[must_use]
+    pub const fn state(&self) -> &Arc<FairMutex<SpaceTerminalState>> {
+        &self.state
+    }
+
+    /// OS process ID of the spawned child command.
+    #[must_use]
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Non-blockingly checks whether the child process has exited.
+    ///
+    /// # Errors
+    /// Returns [`io::Error`] if querying OS child status fails.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+}
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        self.stdin = None;
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+        if let Some(handle) = self.stdout_reader.take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.stderr_reader.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn spawn_pipe_pump<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    state: Arc<FairMutex<SpaceTerminalState>>,
+    waker: Option<WindowWaker>,
+) -> Option<JoinHandle<()>> {
+    let reader = pipe?;
+    Some(thread::spawn(move || {
+        pump_reader_into_state(reader, &state, waker.as_ref());
+    }))
+}
+
+fn pump_reader_into_state<R: Read>(
+    mut reader: R,
+    state: &FairMutex<SpaceTerminalState>,
+    waker: Option<&WindowWaker>,
+) {
+    const READ_BUF_BYTES: usize = 4_096;
+    const LOCK_SLICE_BYTES: usize = 512;
+    let mut buf = [0u8; READ_BUF_BYTES];
+
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                for slice in buf[..n].chunks(LOCK_SLICE_BYTES) {
+                    state.lock().feed_bytes(slice);
+                }
+                if let Some(w) = waker {
+                    let _ = w.wake();
+                }
+            }
+            Err(ref err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -985,5 +1223,35 @@ mod tests {
         h1.join().unwrap();
         shared.lock().push(2);
         assert_eq!(*shared.lock(), vec![1, 2]);
+    }
+
+    #[test]
+    fn terminal_session_spawn_piped_feeds_stdout_wakes_loop_and_reaps_on_drop() {
+        let waker = WindowWaker::new();
+        #[cfg(windows)]
+        let mut session =
+            TerminalSession::spawn_piped("cmd.exe", &["/Q"], None, 80, 24, Some(waker.clone()))
+                .unwrap();
+        #[cfg(not(windows))]
+        let mut session =
+            TerminalSession::spawn_piped("/bin/sh", &[], None, 80, 24, Some(waker.clone()))
+                .unwrap();
+
+        assert!(session.pid() > 0);
+        session.write_input(b"echo MIA_PIPE_SESSION_OK\n").unwrap();
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let mut found = false;
+        while Instant::now() < deadline {
+            let snap = session.state().lock().snapshot_visible_viewport();
+            if (0..snap.rows).any(|r| snap.row_text(r).contains("MIA_PIPE_SESSION_OK")) {
+                found = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(found, "expected piped child output in SpaceTerminalState");
+        assert!(waker.is_woken());
+        drop(session);
     }
 }

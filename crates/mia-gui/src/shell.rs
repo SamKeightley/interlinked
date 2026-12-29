@@ -217,6 +217,12 @@ impl WorkstationShell {
         self.terminals.get(&area_id)
     }
 
+    pub fn set_terminal_state(&mut self, area_id: AreaId, state: SpaceTerminalState) {
+        self.terminals.insert(area_id, state);
+        self.dirty_areas
+            .insert(area_id, DirtyMask::REQ_LAYOUT | DirtyMask::REQ_PAINT);
+    }
+
     #[must_use]
     pub fn area_dirty_mask(&self, area_id: AreaId) -> DirtyMask {
         self.dirty_areas.get(&area_id).copied().unwrap_or_default()
@@ -279,6 +285,80 @@ impl WorkstationShell {
             target: None,
         });
         mode
+    }
+
+    /// Alias for [`Self::toggle_maximize`] (`Ctrl+Space` area maximize toggle, `SHL-01`).
+    pub fn toggle_maximize_area(&mut self, area_id: AreaId) -> ScreenOverrideMode {
+        self.toggle_maximize(area_id)
+    }
+
+    /// Undoes the most recent `DataCoreHistory` transaction or active `SpaceEditor` buffer edit.
+    pub fn undo(&mut self) -> bool {
+        if self.history.undo().is_some() {
+            self.bus.emit(Notifier {
+                mask: NotifierMask::ND_WORKSPACE,
+                action: NotifierAction::PropertyMutated,
+                target: None,
+            });
+            return true;
+        }
+        let mut undone = false;
+        for ed in self.editors.values_mut() {
+            if ed.undo_active() {
+                undone = true;
+                break;
+            }
+        }
+        if undone {
+            self.bus.emit(Notifier {
+                mask: NotifierMask::ND_BUFFER | NotifierMask::ND_CORTEX,
+                action: NotifierAction::Edited,
+                target: None,
+            });
+        }
+        undone
+    }
+
+    /// Redoes the most recently undone `DataCoreHistory` transaction or active `SpaceEditor` edit.
+    pub fn redo(&mut self) -> bool {
+        if self.history.redo().is_some() {
+            self.bus.emit(Notifier {
+                mask: NotifierMask::ND_WORKSPACE,
+                action: NotifierAction::PropertyMutated,
+                target: None,
+            });
+            return true;
+        }
+        let mut redone = false;
+        for ed in self.editors.values_mut() {
+            if ed.redo_active() {
+                redone = true;
+                break;
+            }
+        }
+        if redone {
+            self.bus.emit(Notifier {
+                mask: NotifierMask::ND_BUFFER | NotifierMask::ND_CORTEX,
+                action: NotifierAction::Edited,
+                target: None,
+            });
+        }
+        redone
+    }
+
+    /// Computes `(top_bar_h, status_bar_h, canvas_h)` in physical pixels for `viewport` at `scale`.
+    #[must_use]
+    pub fn bar_layout_px(viewport: [u32; 2], scale: f32) -> (i32, i32, i32) {
+        let safe_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let vp_h_i32 = i32::try_from(viewport[1]).unwrap_or(i32::MAX);
+        let top_bar_h = ((28.0 * safe_scale).round() as i32).min(vp_h_i32 / 4);
+        let status_bar_h = ((22.0 * safe_scale).round() as i32).min(vp_h_i32 / 4);
+        let canvas_h = (vp_h_i32 - top_bar_h - status_bar_h).max(0);
+        (top_bar_h, status_bar_h, canvas_h)
     }
 
     pub fn emit_notifier(&mut self, notifier: Notifier) {
@@ -355,18 +435,14 @@ impl WorkstationShell {
 
         let vp_w_i32 = i32::try_from(viewport[0]).unwrap_or(i32::MAX);
         let vp_h_i32 = i32::try_from(viewport[1]).unwrap_or(i32::MAX);
-        let top_bar_h = ((28.0 * safe_scale).round() as i32).min(vp_h_i32 / 4);
-        let status_bar_h = ((22.0 * safe_scale).round() as i32).min(vp_h_i32 / 4);
-        let canvas_h = (vp_h_i32 - top_bar_h - status_bar_h).max(0);
+        let (top_bar_h, status_bar_h, canvas_h) = Self::bar_layout_px(viewport, safe_scale);
         let canvas_h_u32 = u32::try_from(canvas_h).unwrap_or(0);
 
         self.mesh
             .snap_pixels(0, top_bar_h, viewport[0], canvas_h_u32);
 
-        let mut frame_out = ui.build_frame(viewport, safe_scale, |_builder| {});
-        frame_out.opaque_instances.clear();
-        frame_out.alpha_instances.clear();
-        frame_out.damage.clear();
+        let _ = &*ui;
+        let mut frame_out = UiFrameOutput::default();
 
         emit_global_bars(
             vp_w_i32,

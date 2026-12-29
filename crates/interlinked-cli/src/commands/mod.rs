@@ -2,13 +2,17 @@
 
 mod acp_proxy;
 mod analysis;
+mod bridge_cmd;
+mod daemon_server;
 pub(crate) mod drongo_cmd;
 mod drongo_store;
+mod gui_cmd;
 mod onboarding;
 mod ops;
 mod protocol_ops;
 pub(crate) mod protocol_spine;
 pub(crate) mod schema;
+mod sync_self;
 pub(crate) mod v22_cmds;
 
 use std::collections::BTreeMap;
@@ -118,7 +122,7 @@ COMMANDS:
   budget          Measure always-loaded context token rent (--target, --json)
   setup-global    Register global hooks & MCP once across supported runtimes (--home, --dry-run, --json)
   install-hooks   Install or remove repo-local lifecycle hooks across 9 runtimes (--target, --agent, --dry-run, --uninstall, --json)
-  sync            Sync local kit templates into INTERLINKED_HOME registry (--from, --json)
+  sync            Sync local kit templates into INTERLINKED_HOME registry or dogfood .agents (--from, --target, --self, --check, --json)
   hook            Run lifecycle hook (--runtime <rt> --event <ev> [--target <dir>])
   autonomy        Manage autonomy policy (show | set <lvl> | allow <fam> | deny <fam> | remove <fam> | simulate <cmd> | repair) [--session]
   compile-gates   Compile deterministic quality-gate files (--target, --dry-run, --force, --json)
@@ -148,9 +152,9 @@ COMMANDS:
   drongo          Manage Drongo CST/CAS workspace, DAW layers, SCC unbraiding, and green OpLog (init | status | layer | unbraid | rewind | test | shadows | save | sync | detach-git | attach-git)
   lsp             Serve Content-Length framed stdio JSON-RPC 2.0 Language Server (--target, --once)
   acp-proxy       Intercept Agent Client Protocol JSON-RPC 2.0 stdio frames inside OS sandbox (--target, --dry-run, --json -- <agent-cmd>)
-  daemon          Manage workspace-multiplexed daemon state and IPC frame router (status | ping | run-once)
-  bridge          Inspect or pin cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info)
-  gui             Launch Mia 3-Space workstation GUI or render Tier-C headless golden frame (--target, --headless-frame, --json)
+  daemon          Manage workspace-multiplexed daemon state and TCP IPC router (status | ping | run-once | serve | call) (--target, --addr, --ipc, --max-requests, --json)
+  bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
+  gui             Launch Mia 3-Space workstation GUI, export BMP screenshot, or render headless golden frame (--target, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -295,6 +299,9 @@ fn cmd_setup_global(args: &[String]) -> i32 {
 
 fn cmd_sync(args: &[String]) -> i32 {
     let mut from_dir: Option<String> = None;
+    let mut target_dir: Option<String> = None;
+    let mut self_mode = false;
+    let mut check_only = false;
     let mut as_json = false;
 
     let mut i = 0;
@@ -304,15 +311,31 @@ fn cmd_sync(args: &[String]) -> i32 {
                 Ok(v) => from_dir = Some(v.to_string()),
                 Err(e) => return fail_usage(&e),
             },
+            "--target" => match next_flag_val(args, &mut i, "--target") {
+                Ok(v) => target_dir = Some(v.to_string()),
+                Err(e) => return fail_usage(&e),
+            },
+            "--self" => self_mode = true,
+            "--check" => check_only = true,
             "--json" => as_json = true,
             other => return fail_usage(&format!("unknown option '{other}' for sync")),
         }
         i += 1;
     }
 
-    let kit_root = resolve_target(from_dir.as_deref());
+    let kit_root = resolve_target(target_dir.as_deref().or(from_dir.as_deref()));
+    if check_only {
+        return sync_self::run_self_sync_check(&kit_root, as_json);
+    }
+    if self_mode {
+        return sync_self::run_self_sync_apply(&kit_root, as_json);
+    }
+    sync_kit_to_registry(&kit_root, as_json)
+}
+
+fn sync_kit_to_registry(kit_root: &std::path::Path, as_json: bool) -> i32 {
     let reg = Registry::open_default();
-    match reg.sync_from_local_kit(&kit_root) {
+    match reg.sync_from_local_kit(kit_root) {
         Ok(count) => {
             if as_json {
                 let mut root = BTreeMap::new();
@@ -596,6 +619,41 @@ mod tests {
                 .unwrap()
                 .contains(&"--posture")
         );
+    }
+
+    #[test]
+    fn command_specs_register_sync_daemon_bridge_and_gui_flags() {
+        let expected: &[(&str, &[&str])] = &[
+            ("sync", &["--self", "--check", "--target"]),
+            ("daemon", &["--addr", "--max-requests"]),
+            (
+                "bridge",
+                &[
+                    "--addr",
+                    "--auth-token",
+                    "--allow-unauthenticated-loopback",
+                    "--max-requests",
+                ],
+            ),
+            (
+                "gui",
+                &[
+                    "--target",
+                    "--headless-frame",
+                    "--screenshot",
+                    "--max-frames",
+                    "--width",
+                    "--height",
+                    "--json",
+                ],
+            ),
+        ];
+        for &(cmd, flags) in expected {
+            let registered = schema::subcommand_flags(cmd).unwrap();
+            for flag in flags {
+                assert!(registered.contains(flag), "missing {flag} on {cmd}");
+            }
+        }
     }
 
     #[test]

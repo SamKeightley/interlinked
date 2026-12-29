@@ -84,8 +84,8 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "sync",
-        description: "Sync local kit templates into INTERLINKED_HOME registry.",
-        flags: &["--from", "--json"],
+        description: "Sync local kit templates into INTERLINKED_HOME registry or verify/sync dogfood .agents.",
+        flags: &["--from", "--target", "--self", "--check", "--json"],
     },
     CommandSpec {
         name: "hook",
@@ -333,18 +333,36 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "daemon",
-        description: "Manage workspace-multiplexed Interlinked daemon state and IPC frame router.",
-        flags: &["--target", "--ipc", "--json"],
+        description: "Manage workspace-multiplexed Interlinked daemon state and persistent TCP IPC frame router.",
+        flags: &["--target", "--ipc", "--addr", "--max-requests", "--json"],
     },
     CommandSpec {
         name: "bridge",
-        description: "Inspect or pin cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge.",
-        flags: &["--target", "--port", "--redirect-uri", "--pin", "--json"],
+        description: "Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge.",
+        flags: &[
+            "--target",
+            "--addr",
+            "--port",
+            "--redirect-uri",
+            "--pin",
+            "--auth-token",
+            "--allow-unauthenticated-loopback",
+            "--max-requests",
+            "--json",
+        ],
     },
     CommandSpec {
         name: "gui",
-        description: "Launch Mia 3-Space workstation GUI shell or render a deterministic Tier-C headless golden frame.",
-        flags: &["--target", "--headless-frame", "--json"],
+        description: "Launch Mia 3-Space workstation GUI shell, export a 32-bit BGRA BMP screenshot, or render a deterministic Tier-C headless golden frame.",
+        flags: &[
+            "--target",
+            "--headless-frame",
+            "--screenshot",
+            "--max-frames",
+            "--width",
+            "--height",
+            "--json",
+        ],
     },
     CommandSpec {
         name: "schema",

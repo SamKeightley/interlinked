@@ -4,6 +4,8 @@ Frontier Engineering Operations, Mechanical Verification Gates & Synthesized Inv
 
 **Workspace Index:** [`00-workspace-overview-and-roadmap.md`](./00-workspace-overview-and-roadmap.md)
 
+> **Nomenclature Note (Unified 22-Crate Baseline):** Early research notes and deep-dive documents in `docs/drive/` refer to the concrete-syntax and causal-layer VCS subsystem by its working codename **`Stria`**. In the unified 22-crate workspace ([`SPECIFICATION.md`](../SPECIFICATION.md)), `Stria` was standardized as **`Drongo`** (`crates/drongo-cas`, `crates/drongo-syntax`, `crates/drongo-graph`, `crates/drongo-git`, `crates/drongo-fs`, and `crates/drongo-mesh`).
+
 # **1. Workspace Directory Layout**
 
 | **Directory Tier** | **Scope & Nomenclature** | **Invariant Budget & Enforcement Rules** |

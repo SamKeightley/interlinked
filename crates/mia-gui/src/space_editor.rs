@@ -847,6 +847,207 @@ impl SpaceEditorState {
         }
     }
 
+    #[must_use]
+    pub const fn active_buffer_id(&self) -> Option<u64> {
+        self.active_buffer_id
+    }
+
+    #[must_use]
+    pub fn active_path(&self) -> Option<&str> {
+        let id = self.active_buffer_id?;
+        self.buffers.get(&id).map(|b| b.path.as_str())
+    }
+
+    #[must_use]
+    pub fn active_text(&self) -> Option<String> {
+        let id = self.active_buffer_id?;
+        self.buffers.get(&id).map(|b| b.causal.text())
+    }
+
+    #[must_use]
+    pub fn active_symbol_count(&self) -> usize {
+        self.active_buffer_id
+            .and_then(|id| self.buffers.get(&id))
+            .map_or(0, |b| b.parsed.symbols.len())
+    }
+
+    #[must_use]
+    pub fn active_symbol_names(&self, limit: usize) -> Vec<String> {
+        self.active_buffer_id
+            .and_then(|id| self.buffers.get(&id))
+            .map(|b| {
+                b.parsed
+                    .symbols
+                    .iter()
+                    .take(limit)
+                    .map(|s| s.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn active_diagnostic_count(&self) -> usize {
+        self.active_buffer_id
+            .and_then(|id| self.buffers.get(&id))
+            .map_or(0, |b| b.h1_diagnostics.len())
+    }
+
+    #[must_use]
+    pub fn primary_caret_byte(&self) -> usize {
+        self.selections.selections().first().map_or(0, |s| s.head)
+    }
+
+    #[must_use]
+    pub fn primary_caret_line_col(&self) -> (usize, usize) {
+        let Some(id) = self.active_buffer_id else {
+            return (0, 0);
+        };
+        let Some(managed) = self.buffers.get(&id) else {
+            return (0, 0);
+        };
+        let pt = managed
+            .causal
+            .cord()
+            .byte_to_point(self.primary_caret_byte());
+        (pt.row as usize, pt.col as usize)
+    }
+
+    #[must_use]
+    pub fn top_scroll_row(&self) -> usize {
+        let (Some(id), Some(pin)) = (self.active_buffer_id, self.scroll_pin) else {
+            return 0;
+        };
+        let Some(managed) = self.buffers.get(&id) else {
+            return 0;
+        };
+        if pin.buffer_id == id {
+            pin.resolve_row(&managed.causal)
+        } else {
+            0
+        }
+    }
+
+    pub fn scroll_by_lines(&mut self, delta_lines: i32) -> usize {
+        let Some(id) = self.active_buffer_id else {
+            return 0;
+        };
+        let cur_top = self.top_scroll_row();
+        let Some(managed) = self.buffers.get(&id) else {
+            return 0;
+        };
+        let max_row = managed.causal.cord().line_count().saturating_sub(1);
+        let next_row = if delta_lines >= 0 {
+            cur_top.saturating_add(delta_lines as usize).min(max_row)
+        } else {
+            cur_top.saturating_sub(delta_lines.unsigned_abs() as usize)
+        };
+        self.scroll_pin = Some(ScrollPin::pin_row(
+            id,
+            &managed.causal,
+            next_row,
+            [0.0, 0.0],
+        ));
+        next_row
+    }
+
+    pub fn place_caret_at_end(&mut self) {
+        let len = self
+            .active_buffer_id
+            .and_then(|id| self.buffers.get(&id))
+            .map_or(0, |b| b.causal.cord().len_bytes());
+        self.selections = SelectionSet::from_raw(vec![EditorSelection::caret(len)]);
+    }
+
+    pub fn insert_text_at_caret(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        if self.active_buffer_id.is_none() {
+            let _ = self.open_buffer("src/scratch.rs", "");
+        }
+        let Some(id) = self.active_buffer_id else {
+            return false;
+        };
+        let caret_hint = self.primary_caret_byte();
+        let Some(managed) = self.buffers.get_mut(&id) else {
+            return false;
+        };
+        let caret = managed.causal.cord().snap_byte_to_char_boundary(caret_hint);
+        let _ = managed.causal.insert(caret, text);
+        let updated = managed.causal.text();
+        managed.parsed = parse_source(&managed.path, &updated);
+        managed.h1_diagnostics = analyze_live_edit(&managed.path, &updated);
+        self.selections = SelectionSet::from_raw(vec![EditorSelection::caret(caret + text.len())]);
+        true
+    }
+
+    pub fn backspace_at_caret(&mut self) -> bool {
+        let Some(id) = self.active_buffer_id else {
+            return false;
+        };
+        let caret_hint = self.primary_caret_byte();
+        let Some(managed) = self.buffers.get_mut(&id) else {
+            return false;
+        };
+        let current = managed.causal.text();
+        let caret = managed
+            .causal
+            .cord()
+            .snap_byte_to_char_boundary(caret_hint.min(current.len()));
+        let Some(prev_ch) = current[..caret].chars().next_back() else {
+            return false;
+        };
+        let start = caret - prev_ch.len_utf8();
+        let _ = managed.causal.delete(start..caret);
+        let updated = managed.causal.text();
+        managed.parsed = parse_source(&managed.path, &updated);
+        managed.h1_diagnostics = analyze_live_edit(&managed.path, &updated);
+        self.selections = SelectionSet::from_raw(vec![EditorSelection::caret(start)]);
+        true
+    }
+
+    pub fn undo_active(&mut self) -> bool {
+        if !self.composite_undo_log.is_empty() {
+            return self.undo_composite() > 0;
+        }
+        let Some(id) = self.active_buffer_id else {
+            return false;
+        };
+        let prev_caret = self.primary_caret_byte();
+        let Some(managed) = self.buffers.get_mut(&id) else {
+            return false;
+        };
+        if !managed.causal.undo() {
+            return false;
+        }
+        let updated = managed.causal.text();
+        managed.parsed = parse_source(&managed.path, &updated);
+        managed.h1_diagnostics = analyze_live_edit(&managed.path, &updated);
+        let clamped = managed.causal.cord().snap_byte_to_char_boundary(prev_caret);
+        self.selections = SelectionSet::from_raw(vec![EditorSelection::caret(clamped)]);
+        true
+    }
+
+    pub fn redo_active(&mut self) -> bool {
+        let Some(id) = self.active_buffer_id else {
+            return false;
+        };
+        let prev_caret = self.primary_caret_byte();
+        let Some(managed) = self.buffers.get_mut(&id) else {
+            return false;
+        };
+        if !managed.causal.redo() {
+            return false;
+        }
+        let updated = managed.causal.text();
+        managed.parsed = parse_source(&managed.path, &updated);
+        managed.h1_diagnostics = analyze_live_edit(&managed.path, &updated);
+        let clamped = managed.causal.cord().snap_byte_to_char_boundary(prev_caret);
+        self.selections = SelectionSet::from_raw(vec![EditorSelection::caret(clamped)]);
+        true
+    }
+
     /// Single-step atomic `Ctrl+Z` across all underlying `CausalBuffer`s touched in the last
     /// composite `@cone` transaction.
     pub fn undo_composite(&mut self) -> usize {
@@ -901,13 +1102,14 @@ impl SpaceEditorState {
         let code_x = (rx + gutter_w + 8) as f32;
         let max_code_w = (rw - gutter_w - 16).max(8) as f32;
 
-        for (row_idx, line) in text.lines().take(max_rows).enumerate() {
+        let top_row = self.top_scroll_row();
+        for (row_idx, line) in text.lines().skip(top_row).take(max_rows).enumerate() {
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;
             }
             let y = (ry + 4 + (row_idx as i32) * line_h) as f32;
-            let bar_w = ((trimmed.len() as f32) * 7.0).clamp(16.0, max_code_w);
+            let bar_w = ((trimmed.len() as f32) * 7.0).max(8.0).min(max_code_w);
             let color = if trimmed.starts_with("pub") || trimmed.starts_with("fn") {
                 0x61AF_EFFF
             } else if trimmed.starts_with("//") {

@@ -11,8 +11,10 @@ pub mod ring_bindless;
 
 pub use hal::{
     A11yBridgeState, A11yDirtyBatch, A11yNodeDelta, A11yRole, DbusBodyBuilder, DbusEndian,
-    DbusMessage, DbusMessageType, DbusWireError, DynLibError, HostHalReport, ImeCandidateRect,
-    ProbedLibrary, SharedLib, probe_host_graphics_hal,
+    DbusMessage, DbusMessageType, DbusWireError, DynLibError, FramePresenter, HeadlessWindowReport,
+    HostHalReport, ImeCandidateRect, KeyCode, ModifiersState, MouseButton, ProbedLibrary,
+    SharedLib, WindowConfig, WindowControlFlow, WindowEvent, WindowWaker, encode_bmp_bgra32,
+    probe_host_graphics_hal, run_desktop_window, run_headless_window,
 };
 pub use pso_cache::{
     AotShaderBlob, AotShaderRegistry, CachedPsoEntry, MIAPSO_MAGIC, MIAPSO_VERSION, MiaPsoCache,

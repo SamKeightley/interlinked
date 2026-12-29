@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
-//! Protocol Spine runtime services: `daemon` IPC router, `bridge` OAuth/E2EE controller, and `gui`.
+//! Protocol Spine runtime services: `daemon` workspace-multiplexed IPC router (plus re-exports for
+//! `bridge` and `gui`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,25 +15,17 @@ use drongo_syntax::{
 };
 use interlinked_broker::{CredentialVault, QuotaLedger, REDACTED_LITERAL};
 use interlinked_core::json::{JsonValue, parse_json};
-use interlinked_core::util::{atomic_write_lf, canonicalize_confined, ensure_git_exclude};
+use interlinked_core::util::canonicalize_confined;
 use interlinked_cortex::{PrimitivesDag, analyze_live_edit, summarize_symbol_security};
-use interlinked_crypto::{AgilePeerKeypair, blake3_hash, ct_eq};
+use interlinked_crypto::{AgilePeerKeypair, blake3_hash};
 use interlinked_identity::{
     CollabDag, CollabKind, CollabNode, HlcTimestamp, MAX_AGENT_GRANT_TTL_MS,
 };
-use interlinked_mcp::bridge::{BridgeOAuthPin, is_allowed_initial_redirect_uri};
-use interlinked_mesh_auth::{
-    QUIC_AMPLIFICATION_FACTOR, base64url_encode, compute_opk_nonce, derive_pkce_s256,
-};
 
+pub(crate) use super::bridge_cmd::cmd_bridge;
+use super::daemon_server::{DEFAULT_DAEMON_ADDR, run_daemon_call_cmd, run_daemon_serve_cmd};
 use super::protocol_spine::{hex_lower, j_obj, j_usize, jsonrpc_error, jsonrpc_result};
 use super::{fail_err, fail_usage, next_flag_val, resolve_target};
-
-const BRIDGE_PIN_REL_PATH: &str = ".agents/.bridge-pin.json";
-
-// ============================================================================
-// 1. `interlinked daemon` — Workspace-Multiplexed Daemon & IPC Frame Router
-// ============================================================================
 
 pub(crate) struct DaemonState {
     pub(crate) mounted_workspaces: BTreeMap<String, String>,
@@ -41,6 +34,7 @@ pub(crate) struct DaemonState {
     pub(crate) collab_hlc: HlcTimestamp,
     pub(crate) quota_ledger: QuotaLedger,
     pub(crate) vault: CredentialVault,
+    pub(crate) shutdown_requested: bool,
 }
 
 impl DaemonState {
@@ -52,41 +46,68 @@ impl DaemonState {
             collab_hlc: HlcTimestamp::default(),
             quota_ledger: QuotaLedger::new(),
             vault: CredentialVault::new(),
+            shutdown_requested: false,
         }
     }
 }
 
-pub(crate) fn cmd_daemon(args: &[String]) -> i32 {
-    let mut action: Option<String> = None;
-    let mut target: Option<String> = None;
-    let mut ipc_raw: Option<String> = None;
-    let mut as_json = false;
+#[derive(Default)]
+struct DaemonCliArgs {
+    action: Option<String>,
+    target: Option<String>,
+    ipc_raw: Option<String>,
+    addr: Option<String>,
+    max_requests: Option<usize>,
+    as_json: bool,
+}
 
+pub(crate) fn cmd_daemon(args: &[String]) -> i32 {
+    let parsed = match parse_daemon_args(args) {
+        Ok(p) => p,
+        Err(msg) => return fail_usage(&msg),
+    };
+    let Some(act) = parsed.action.as_deref() else {
+        return fail_usage("daemon requires subcommand: status|ping|run-once|serve|call");
+    };
+    let root = resolve_target(parsed.target.as_deref());
+    let addr = parsed.addr.as_deref().unwrap_or(DEFAULT_DAEMON_ADDR);
+    match act {
+        "serve" => run_daemon_serve_cmd(&root, addr, parsed.max_requests, parsed.as_json),
+        "call" => run_daemon_call_cmd(addr, parsed.ipc_raw.as_deref(), parsed.as_json),
+        _ => execute_daemon_action(act, &root, parsed.ipc_raw.as_deref(), parsed.as_json),
+    }
+}
+
+fn parse_daemon_args(args: &[String]) -> Result<DaemonCliArgs, String> {
+    let mut out = DaemonCliArgs::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--target" => match next_flag_val(args, &mut i, "--target") {
-                Ok(v) => target = Some(v.to_string()),
-                Err(msg) => return fail_usage(&msg),
-            },
-            "--ipc" => match next_flag_val(args, &mut i, "--ipc") {
-                Ok(v) => ipc_raw = Some(v.to_string()),
-                Err(msg) => return fail_usage(&msg),
-            },
-            "--json" => as_json = true,
-            other if !other.starts_with('-') && action.is_none() => {
-                action = Some(other.to_string());
+            "--target" => out.target = Some(next_flag_val(args, &mut i, "--target")?.to_string()),
+            "--ipc" => out.ipc_raw = Some(next_flag_val(args, &mut i, "--ipc")?.to_string()),
+            "--addr" => {
+                let raw = next_flag_val(args, &mut i, "--addr")?.trim();
+                if raw.is_empty() {
+                    return Err("--addr requires a non-empty host:port".to_string());
+                }
+                out.addr = Some(raw.to_string());
             }
-            other => return fail_usage(&format!("unknown option '{other}' for daemon")),
+            "--max-requests" => {
+                let raw = next_flag_val(args, &mut i, "--max-requests")?;
+                out.max_requests = Some(
+                    raw.parse::<usize>()
+                        .map_err(|_| format!("invalid --max-requests '{raw}'"))?,
+                );
+            }
+            "--json" => out.as_json = true,
+            other if !other.starts_with('-') && out.action.is_none() => {
+                out.action = Some(other.to_string());
+            }
+            other => return Err(format!("unknown option '{other}' for daemon")),
         }
         i += 1;
     }
-
-    let Some(act) = action else {
-        return fail_usage("daemon requires subcommand: status|ping|run-once");
-    };
-    let root = resolve_target(target.as_deref());
-    execute_daemon_action(&act, &root, ipc_raw.as_deref(), as_json)
+    Ok(out)
 }
 
 fn execute_daemon_action(action: &str, root: &Path, ipc_raw: Option<&str>, as_json: bool) -> i32 {
@@ -100,6 +121,8 @@ fn execute_daemon_action(action: &str, root: &Path, ipc_raw: Option<&str>, as_js
                 "drongo/claim_lease",
                 "drongo/submit_ast_patch",
                 "collab/append",
+                "daemon/ping",
+                "daemon/shutdown",
             ]
             .into_iter()
             .map(|s| JsonValue::Str(s.to_string()))
@@ -143,7 +166,7 @@ fn execute_daemon_action(action: &str, root: &Path, ipc_raw: Option<&str>, as_js
     }
 }
 
-fn build_default_mount_ipc(root: &Path) -> JsonValue {
+pub(crate) fn build_default_mount_ipc(root: &Path) -> JsonValue {
     j_obj([
         ("jsonrpc", JsonValue::Str("2.0".to_string())),
         ("id", JsonValue::Int(1)),
@@ -170,6 +193,20 @@ pub(crate) fn handle_daemon_ipc_frame(state: &mut DaemonState, req: &JsonValue) 
         "drongo/claim_lease" => daemon_claim_lease(state, params),
         "drongo/submit_ast_patch" => daemon_submit_ast_patch(state, params),
         "collab/append" => daemon_collab_append(state, params),
+        "daemon/ping" => Ok(j_obj([
+            ("pong", JsonValue::Bool(true)),
+            ("mountedWorkspaces", j_usize(state.mounted_workspaces.len())),
+            ("activeLeases", j_usize(state.active_leases.len())),
+            ("collabNodes", j_usize(state.collab_dag.len())),
+        ])),
+        "daemon/shutdown" => {
+            state.shutdown_requested = true;
+            Ok(j_obj([
+                ("shuttingDown", JsonValue::Bool(true)),
+                ("mountedWorkspaces", j_usize(state.mounted_workspaces.len())),
+                ("collabNodes", j_usize(state.collab_dag.len())),
+            ]))
+        }
         _ => Err((-32601, format!("Unknown daemon IPC method '{method}'"))),
     };
 
@@ -285,7 +322,6 @@ fn daemon_claim_lease(
             n.min(MAX_INTENT_LEASE_TTL_SECS)
         });
 
-    // Expire all stale leases where `expires_at_ms <= now_ms`.
     state
         .active_leases
         .retain(|_, (_, existing)| lease_expires_at_ms(existing) > now_ms);
@@ -627,543 +663,6 @@ fn contains_unsafe_token(lang: Language, src: &str) -> bool {
         .any(|span| span.kind == TokenKind::Ident && span.slice(src) == "unsafe")
 }
 
-// ============================================================================
-// 2. `interlinked bridge` — Cloud-to-Machine `/mcp` + Pin-on-First-Success
-// ============================================================================
-
-#[derive(Default)]
-struct BridgeCliArgs {
-    action: Option<String>,
-    target: Option<String>,
-    port: u16,
-    redirect_uri: Option<String>,
-    pin: Option<String>,
-    as_json: bool,
-}
-
-fn parse_bridge_args(args: &[String]) -> Result<BridgeCliArgs, String> {
-    let mut out = BridgeCliArgs {
-        port: 8787,
-        ..BridgeCliArgs::default()
-    };
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--target" => out.target = Some(next_flag_val(args, &mut i, "--target")?.to_string()),
-            "--port" => {
-                let raw = next_flag_val(args, &mut i, "--port")?;
-                out.port = raw
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|&p| p >= 1)
-                    .ok_or_else(|| format!("invalid --port '{raw}'"))?;
-            }
-            "--redirect-uri" => {
-                out.redirect_uri = Some(next_flag_val(args, &mut i, "--redirect-uri")?.to_string());
-            }
-            "--pin" => out.pin = Some(next_flag_val(args, &mut i, "--pin")?.to_string()),
-            "--json" => out.as_json = true,
-            other if !other.starts_with('-') && out.action.is_none() => {
-                out.action = Some(other.to_string());
-            }
-            other => return Err(format!("unknown option '{other}' for bridge")),
-        }
-        i += 1;
-    }
-    Ok(out)
-}
-
-pub(crate) fn cmd_bridge(args: &[String]) -> i32 {
-    let parsed = match parse_bridge_args(args) {
-        Ok(p) => p,
-        Err(msg) => return fail_usage(&msg),
-    };
-    let Some(act) = parsed.action.as_deref() else {
-        return fail_usage("bridge requires subcommand: status|pin-info|authorize");
-    };
-    let root = resolve_target(parsed.target.as_deref());
-    match act {
-        "status" => emit_bridge_status(&root, parsed.port, parsed.as_json),
-        "pin-info" => emit_bridge_pin_info(&root, parsed.port, parsed.as_json),
-        "authorize" => emit_bridge_authorize(
-            &root,
-            parsed.redirect_uri.as_deref(),
-            parsed.pin.as_deref(),
-            parsed.as_json,
-        ),
-        other => fail_usage(&format!("unknown bridge subcommand '{other}'")),
-    }
-}
-
-struct PersistedBridgePin {
-    guard: BridgeOAuthPin,
-    pin_hash: Option<[u8; 32]>,
-    auth_counter: u64,
-    rejected_attempts: u64,
-}
-
-fn load_bridge_pin_state(root: &Path) -> Result<PersistedBridgePin, String> {
-    let pin_file = root.join(BRIDGE_PIN_REL_PATH);
-    if !pin_file.is_file() {
-        let seed = derive_bridge_code_seed(root, 0);
-        return Ok(PersistedBridgePin {
-            guard: BridgeOAuthPin::with_seed(seed),
-            pin_hash: None,
-            auth_counter: 0,
-            rejected_attempts: 0,
-        });
-    }
-
-    let raw = fs::read_to_string(&pin_file)
-        .map_err(|e| format!("failed reading {BRIDGE_PIN_REL_PATH}: {e}"))?;
-    let val = parse_json(&raw)
-        .map_err(|e| format!("malformed {BRIDGE_PIN_REL_PATH} (fail-closed): {e}"))?;
-    let auth_counter = val
-        .get("authCounter")
-        .and_then(JsonValue::as_i64)
-        .and_then(|n| u64::try_from(n).ok())
-        .unwrap_or(0);
-    let rejected_attempts = val
-        .get("rejectedAttempts")
-        .and_then(JsonValue::as_i64)
-        .and_then(|n| u64::try_from(n).ok())
-        .unwrap_or(0);
-    let pin_hash = val
-        .get("pinHash")
-        .and_then(JsonValue::as_str)
-        .and_then(ObjectId::from_hex)
-        .map(|oid| oid.0);
-
-    let mut guard = BridgeOAuthPin::with_seed(derive_bridge_code_seed(root, auth_counter));
-    if let Some(saved_uri) = val.get("pinnedRedirectUri").and_then(JsonValue::as_str)
-        && !saved_uri.is_empty()
-    {
-        if !is_allowed_initial_redirect_uri(saved_uri) {
-            return Err(format!(
-                "IDB-01: corrupt pinnedRedirectUri in {BRIDGE_PIN_REL_PATH}"
-            ));
-        }
-        let _ = guard.authorize_callback(saved_uri, true)?;
-    }
-
-    Ok(PersistedBridgePin {
-        guard,
-        pin_hash,
-        auth_counter,
-        rejected_attempts,
-    })
-}
-
-fn save_bridge_pin_state(root: &Path, state: &PersistedBridgePin) -> Result<(), String> {
-    let Some(pinned_uri) = state.guard.pinned_redirect_uri() else {
-        return Ok(());
-    };
-    fs::create_dir_all(root.join(".agents")).map_err(|e| e.to_string())?;
-    ensure_git_exclude(root, BRIDGE_PIN_REL_PATH);
-    let dest =
-        canonicalize_confined(root, Path::new(BRIDGE_PIN_REL_PATH)).map_err(|e| e.to_string())?;
-
-    let out = j_obj([
-        ("pinnedRedirectUri", JsonValue::Str(pinned_uri.to_string())),
-        (
-            "pinHash",
-            state
-                .pin_hash
-                .as_ref()
-                .map_or(JsonValue::Null, |h| JsonValue::Str(hex_lower(h))),
-        ),
-        (
-            "authCounter",
-            JsonValue::Int(i64::try_from(state.auth_counter).unwrap_or(i64::MAX)),
-        ),
-        (
-            "rejectedAttempts",
-            JsonValue::Int(i64::try_from(state.rejected_attempts).unwrap_or(i64::MAX)),
-        ),
-    ]);
-    atomic_write_lf(&dest, &out.to_pretty_string()).map_err(|e| e.to_string())
-}
-
-fn derive_bridge_code_seed(root: &Path, counter: u64) -> [u8; 32] {
-    let mut preimage = Vec::from(b"IL-BRIDGE-PIN-SEED\0".as_slice());
-    preimage.extend_from_slice(root.to_string_lossy().as_bytes());
-    preimage.extend_from_slice(&counter.to_le_bytes());
-    blake3_hash(&preimage)
-}
-
-fn verify_provided_pin(
-    pin_opt: Option<&str>,
-    existing_hash: Option<&[u8; 32]>,
-) -> (bool, Option<[u8; 32]>) {
-    let Some(trimmed) = pin_opt.map(str::trim).filter(|s| !s.is_empty()) else {
-        return (false, None);
-    };
-    if let Ok(env_expected) = std::env::var("INTERLINKED_BRIDGE_PIN")
-        && !env_expected.trim().is_empty()
-        && !ct_eq(trimmed.as_bytes(), env_expected.trim().as_bytes())
-    {
-        return (false, None);
-    }
-    let candidate_hash = blake3_hash(trimmed.as_bytes());
-    if let Some(expected) = existing_hash {
-        return (ct_eq(&candidate_hash, expected), Some(*expected));
-    }
-    (true, Some(candidate_hash))
-}
-
-pub(crate) fn authorize_bridge_callback(
-    root: &Path,
-    redirect_uri: &str,
-    pin_code: Option<&str>,
-) -> Result<JsonValue, String> {
-    let mut state = load_bridge_pin_state(root)?;
-    let (pin_ok, resolved_hash) = verify_provided_pin(pin_code, state.pin_hash.as_ref());
-
-    match state.guard.authorize_callback(redirect_uri, pin_ok) {
-        Ok(auth_code) => {
-            if state.pin_hash.is_none() {
-                state.pin_hash = resolved_hash;
-            }
-            state.auth_counter = state.auth_counter.saturating_add(1);
-            save_bridge_pin_state(root, &state)?;
-            let pinned_uri = state
-                .guard
-                .pinned_redirect_uri()
-                .unwrap_or(redirect_uri)
-                .to_string();
-            Ok(j_obj([
-                ("ok", JsonValue::Bool(true)),
-                ("principalPinned", JsonValue::Bool(state.guard.is_pinned())),
-                ("pinnedRedirectUri", JsonValue::Str(pinned_uri)),
-                ("authorizationCode", JsonValue::Str(auth_code)),
-                (
-                    "rejectedAttempts",
-                    JsonValue::Int(i64::try_from(state.rejected_attempts).unwrap_or(i64::MAX)),
-                ),
-            ]))
-        }
-        Err(reason) => {
-            state.rejected_attempts = state.rejected_attempts.saturating_add(1);
-            if state.guard.is_pinned() {
-                let _ = save_bridge_pin_state(root, &state);
-            }
-            Err(reason)
-        }
-    }
-}
-
-fn emit_bridge_authorize(
-    root: &Path,
-    redirect_uri_opt: Option<&str>,
-    pin_opt: Option<&str>,
-    as_json: bool,
-) -> i32 {
-    let Some(redirect_uri) = redirect_uri_opt.map(str::trim).filter(|s| !s.is_empty()) else {
-        return fail_usage("bridge authorize requires --redirect-uri <uri>");
-    };
-    match authorize_bridge_callback(root, redirect_uri, pin_opt) {
-        Ok(out) => {
-            let pinned_str = out
-                .get("pinnedRedirectUri")
-                .and_then(JsonValue::as_str)
-                .unwrap_or(redirect_uri);
-            print_json_or_line(
-                &out,
-                as_json,
-                &format!("bridge authorize: pinned={pinned_str}"),
-            );
-            0
-        }
-        Err(msg) => {
-            if as_json {
-                let err_obj = j_obj([
-                    ("ok", JsonValue::Bool(false)),
-                    ("error", JsonValue::Str(msg)),
-                ]);
-                println!("{}", err_obj.to_pretty_string().trim_end());
-                1
-            } else {
-                fail_err(&msg)
-            }
-        }
-    }
-}
-
-fn emit_bridge_status(root: &Path, port: u16, as_json: bool) -> i32 {
-    let (pinned, pinned_uri) = match load_bridge_pin_state(root) {
-        Ok(st) => (
-            st.guard.is_pinned(),
-            st.guard.pinned_redirect_uri().map(str::to_string),
-        ),
-        Err(_) => (false, None),
-    };
-    let amp = i64::try_from(QUIC_AMPLIFICATION_FACTOR).unwrap_or(3);
-    let out = j_obj([
-        ("ok", JsonValue::Bool(true)),
-        ("port", JsonValue::Int(i64::from(port))),
-        (
-            "endpoint",
-            JsonValue::Str(format!("http://127.0.0.1:{port}/mcp")),
-        ),
-        (
-            "authPolicy",
-            JsonValue::Str("oauth2-pkce-s256-pin-on-first-success".to_string()),
-        ),
-        (
-            "e2eeStream",
-            JsonValue::Str("ML-KEM-768+X25519/ChaCha20-Poly1305".to_string()),
-        ),
-        ("antiAmplificationFactor", JsonValue::Int(amp)),
-        ("principalPinned", JsonValue::Bool(pinned)),
-        (
-            "pinnedRedirectUri",
-            pinned_uri.map_or(JsonValue::Null, JsonValue::Str),
-        ),
-    ]);
-    print_json_or_line(
-        &out,
-        as_json,
-        &format!("bridge status: http://127.0.0.1:{port}/mcp (pinned={pinned})"),
-    );
-    0
-}
-
-fn emit_bridge_pin_info(root: &Path, port: u16, as_json: bool) -> i32 {
-    let seed = blake3_hash(root.to_string_lossy().as_bytes());
-    let kp = AgilePeerKeypair::from_seed(&seed);
-    let pkce = derive_pkce_s256(&seed);
-    let mut salt = [0u8; 16];
-    salt.copy_from_slice(&seed[..16]);
-    let opk_nonce = compute_opk_nonce(&kp.identity().sign_pub, "EdDSA+ML-DSA-65", &salt);
-
-    let out = j_obj([
-        ("ok", JsonValue::Bool(true)),
-        (
-            "pinPolicy",
-            JsonValue::Str("pin-on-first-success".to_string()),
-        ),
-        (
-            "endpoint",
-            JsonValue::Str(format!("http://127.0.0.1:{port}/mcp")),
-        ),
-        ("did", JsonValue::Str(kp.identity().did.clone())),
-        ("pkceMethod", JsonValue::Str("S256".to_string())),
-        ("pkceChallenge", JsonValue::Str(pkce.code_challenge)),
-        ("opkNonce", JsonValue::Str(base64url_encode(&opk_nonce))),
-    ]);
-    print_json_or_line(
-        &out,
-        as_json,
-        &format!("bridge pin-info: {} (PKCE S256)", kp.identity().did),
-    );
-    0
-}
-
-// ============================================================================
-// 3. `interlinked gui` — Mia 3-Space Workstation Shell & Tier-C Golden Frame
-// ============================================================================
-
-pub(crate) fn cmd_gui(args: &[String]) -> i32 {
-    let mut target: Option<String> = None;
-    let mut headless_frame = false;
-    let mut as_json = false;
-
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--target" => match next_flag_val(args, &mut i, "--target") {
-                Ok(v) => target = Some(v.to_string()),
-                Err(msg) => return fail_usage(&msg),
-            },
-            "--headless-frame" => headless_frame = true,
-            "--json" => as_json = true,
-            other => return fail_usage(&format!("unknown option '{other}' for gui")),
-        }
-        i += 1;
-    }
-
-    let root = resolve_target(target.as_deref());
-    run_gui_for_build_cfg(&root, headless_frame, as_json)
-}
-
-#[cfg(feature = "mia-gui")]
-fn run_gui_for_build_cfg(root: &Path, headless_frame: bool, as_json: bool) -> i32 {
-    let report = render_mia_golden_frame(root, headless_frame);
-    if as_json {
-        println!("{}", report.to_pretty_string().trim_end());
-    } else {
-        let hash = report
-            .get("goldenFrameFnv1a")
-            .and_then(JsonValue::as_str)
-            .unwrap_or("0x0");
-        let opaque = report
-            .get("opaqueInstances")
-            .and_then(JsonValue::as_i64)
-            .unwrap_or(0);
-        let alpha = report
-            .get("alphaInstances")
-            .and_then(JsonValue::as_i64)
-            .unwrap_or(0);
-        println!(
-            "mia-gui [SpaceVcs | SpaceEditor | SpaceAgent]: 720x360 | opaque={opaque} alpha={alpha} | idle=0.0% (skipped_idle=true) | golden_frame_fnv1a={hash}"
-        );
-    }
-    0
-}
-
-#[cfg(feature = "mia-gui")]
-pub(crate) fn render_mia_golden_frame(root: &Path, headless_frame: bool) -> JsonValue {
-    use drongo_graph::{CommitTopology, LaneCheckpoints, LayerTrack, SymbolDelta};
-    use interlinked_cortex::PrimitiveSet;
-    use mia_gpu::{NullRhiBackend, probe_host_graphics_hal};
-    use mia_gui::{
-        AssumptionId, AssumptionPill, AssumptionState, OverlayGreenTree, PartSeq, PreparedVcsFacts,
-        SpaceAgentState, SpaceKind, SpacePart, SplitOrientation, TurnSeq, VcsMsg, WalEventDelta,
-        WorkSpec, WorkSpecId, WorkstationShell,
-    };
-    use mia_ui::UiEngine;
-
-    let hal = probe_host_graphics_hal();
-    let mut shell = WorkstationShell::new();
-    let area_vcs = shell
-        .mesh
-        .area_ids()
-        .first()
-        .copied()
-        .unwrap_or(mia_gui::AreaId(0));
-    let area_editor = shell
-        .split_area(area_vcs, SplitOrientation::Vertical, 1.0 / 3.0)
-        .unwrap_or(area_vcs);
-    let area_agent = shell
-        .split_area(area_editor, SplitOrientation::Vertical, 0.5)
-        .unwrap_or(area_editor);
-
-    shell.switch_area_space(area_vcs, SpaceKind::Vcs);
-    shell.switch_area_space(area_editor, SpaceKind::Editor);
-    shell.switch_area_space(area_agent, SpaceKind::Agent);
-
-    let oids = [[1u8; 20], [2u8; 20], [3u8; 20]];
-    let parents = vec![vec![1], vec![2], vec![]];
-    let topo = CommitTopology::from_commits(&oids, &parents);
-    let lane_slices = LaneCheckpoints::build(&topo).layout_range(&topo, 0, 3);
-    let mut deltas = BTreeMap::new();
-    deltas.insert(
-        SymbolId(1),
-        SymbolDelta {
-            symbol_id: SymbolId(1),
-            location_path: None,
-            new_contract_hash: None,
-            new_body: Some("pub fn verify_spine() -> bool { true }".to_string()),
-            new_trivia: None,
-            callees: Vec::new(),
-        },
-    );
-    let track = LayerTrack {
-        id: blake3_hash(b"index"),
-        name: "index".to_string(),
-        muted: false,
-        solo: false,
-        deltas,
-    };
-    let facts = PreparedVcsFacts {
-        logical_now_ms: 10_000,
-        lane_slices,
-        ..PreparedVcsFacts::default()
-    };
-    let _ = shell.vcs.dispatch(VcsMsg::SetLayers(vec![track]), &facts);
-    let _ = shell
-        .vcs
-        .dispatch(VcsMsg::UpdateVisibleLanes { top_row: 0 }, &facts);
-
-    let editor_src = "pub fn run_workstation(seed: u64) -> u64 {\n    seed.wrapping_add(1)\n}\n";
-    let _ = shell
-        .editor_mut(area_editor)
-        .open_buffer("src/workstation.rs", editor_src);
-
-    let green = OverlayGreenTree::from_sources(&[("src/workstation.rs", editor_src)]);
-    let base_id = green.current_id();
-    shell.agent = SpaceAgentState::new(green);
-    shell.agent.apply_wal_delta(WalEventDelta::UpsertPart {
-        turn: TurnSeq(1),
-        part: PartSeq(0),
-        payload: SpacePart::Assumption(AssumptionPill {
-            id: AssumptionId([1; 16]),
-            checkpoint_green: base_id,
-            question_short: "Raster mode".to_string(),
-            chosen_default: "Tier-C".to_string(),
-            alternatives: vec!["GPU".to_string()],
-            state: AssumptionState::Speculative,
-            dependent_specs: vec![WorkSpecId([2; 16])],
-        }),
-    });
-    let _ = shell.agent.dispatch_zero_history_worker(WorkSpec {
-        spec_id: WorkSpecId([2; 16]),
-        base_green: base_id,
-        target_layer: [1; 32],
-        write_set: Vec::new(),
-        read_set: Vec::new(),
-        verify_tests: Vec::new(),
-        required_primitives: PrimitiveSet::default(),
-        autonomy_tier: 1,
-        assumption_deps: vec![AssumptionId([1; 16])],
-        contract: "Verify 3-Space shell".to_string(),
-    });
-
-    let mut ui = UiEngine::new();
-    let mut rhi = NullRhiBackend::new();
-    let (width, height) = (720u32, 360u32);
-    let frame = shell.render_frame(&mut ui, &mut rhi, [width, height], 1.0);
-    let rgba = ui.rasterize_tier_c_rgba8(width, height, &frame);
-    let golden_hash = UiEngine::golden_frame_fnv1a(&rgba);
-    let idle_frame = shell.render_frame(&mut ui, &mut rhi, [width, height], 1.0);
-
-    j_obj([
-        ("ok", JsonValue::Bool(true)),
-        ("featureEnabled", JsonValue::Bool(true)),
-        ("headlessFrame", JsonValue::Bool(headless_frame)),
-        (
-            "target",
-            JsonValue::Str(root.to_string_lossy().replace('\\', "/")),
-        ),
-        ("hostOs", JsonValue::Str(hal.host_os.to_string())),
-        ("width", JsonValue::Int(i64::from(width))),
-        ("height", JsonValue::Int(i64::from(height))),
-        (
-            "spaces",
-            JsonValue::Array(vec![
-                JsonValue::Str("SpaceVcs".to_string()),
-                JsonValue::Str("SpaceEditor".to_string()),
-                JsonValue::Str("SpaceAgent".to_string()),
-            ]),
-        ),
-        ("opaqueInstances", j_usize(frame.opaque_instances.len())),
-        ("alphaInstances", j_usize(frame.alpha_instances.len())),
-        ("idleSkip", JsonValue::Bool(idle_frame.skipped_idle)),
-        ("idleCpuPct", JsonValue::Str("0.0%".to_string())),
-        (
-            "goldenFrameFnv1a",
-            JsonValue::Str(format!("0x{golden_hash:016x}")),
-        ),
-    ])
-}
-
-#[cfg(not(feature = "mia-gui"))]
-fn run_gui_for_build_cfg(_root: &Path, headless_frame: bool, as_json: bool) -> i32 {
-    let hint = "cargo build --release --features mia-gui";
-    if as_json {
-        let out = j_obj([
-            ("ok", JsonValue::Bool(true)),
-            ("featureEnabled", JsonValue::Bool(false)),
-            ("headlessFrame", JsonValue::Bool(headless_frame)),
-            ("rebuildHint", JsonValue::Str(hint.to_string())),
-        ]);
-        println!("{}", out.to_pretty_string().trim_end());
-    } else {
-        println!("mia-gui feature not compiled; rebuild with: {hint}");
-    }
-    0
-}
-
 fn print_json_or_line(val: &JsonValue, as_json: bool, line: &str) {
     if as_json {
         println!("{}", val.to_pretty_string().trim_end());
@@ -1175,6 +674,9 @@ fn print_json_or_line(val: &JsonValue, as_json: bool, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::gui_cmd::cmd_gui;
+    #[cfg(feature = "mia-gui")]
+    use crate::commands::gui_cmd::render_mia_golden_frame;
 
     #[test]
     fn daemon_ipc_bridge_and_gui_headless_frame_execute_deterministically() {
@@ -1213,6 +715,13 @@ mod tests {
                 .contains("\"accepted\":true")
         );
 
+        let ping_req = parse_json(r#"{"jsonrpc":"2.0","id":5,"method":"daemon/ping"}"#).unwrap();
+        assert!(
+            handle_daemon_ipc_frame(&mut daemon, &ping_req)
+                .to_compact_string()
+                .contains("\"pong\":true")
+        );
+
         assert_eq!(cmd_bridge(&["status".to_string(), "--json".to_string()]), 0);
         assert_eq!(
             cmd_bridge(&["pin-info".to_string(), "--json".to_string()]),
@@ -1240,7 +749,6 @@ mod tests {
     fn daemon_lease_expiry_collab_append_and_drg02_guards_enforce_invariants() {
         let mut daemon = DaemonState::new();
 
-        // 1. Real non-zero timestamp & stale lease expiration (`expires_at_ms <= now_ms`)
         let claim1 = parse_json(
             r#"{"jsonrpc":"2.0","id":10,"method":"drongo/claim_lease","params":{"symbolId":"00000000000000000000000000000009","owner":"w1","ttlSecs":5}}"#,
         )
@@ -1272,12 +780,15 @@ mod tests {
                 .contains("\"leased\":true")
         );
 
-        // 2. Signed CRDT `collab/append`
+        verify_collab_and_drg02(&mut daemon);
+    }
+
+    fn verify_collab_and_drg02(daemon: &mut DaemonState) {
         let collab1 = parse_json(
             r#"{"jsonrpc":"2.0","id":13,"method":"collab/append","params":{"author":"alice","kind":"adr","body":"ADR-01: Freeze wire ABI"}}"#,
         )
         .unwrap();
-        let c_resp1 = handle_daemon_ipc_frame(&mut daemon, &collab1);
+        let c_resp1 = handle_daemon_ipc_frame(daemon, &collab1);
         let node1_hex = c_resp1
             .get("result")
             .and_then(|r| r.get("nodeId"))
@@ -1285,25 +796,27 @@ mod tests {
             .unwrap()
             .to_string();
         assert_eq!(daemon.collab_dag.len(), 1);
+        assert_eq!(node1_hex.len(), 64);
 
         let collab_unauth = parse_json(
             r#"{"jsonrpc":"2.0","id":14,"method":"collab/append","params":{"author":"mallory","authorizeAuthor":false,"body":"forged"}}"#,
         )
         .unwrap();
         assert!(
-            handle_daemon_ipc_frame(&mut daemon, &collab_unauth)
+            handle_daemon_ipc_frame(daemon, &collab_unauth)
                 .get("error")
                 .is_some()
         );
-        assert_eq!(node1_hex.len(), 64);
 
-        // 3. DRG-02: FROZEN_WIRE contract_hash guard (inline & mounted disk) + FORBID_UNSAFE guard
         let frozen_drift = parse_json(
             r##"{"jsonrpc":"2.0","id":15,"method":"drongo/submit_ast_patch","params":{"path":"src/wire.rs","previousSource":"#[frozen_wire]\npub fn encode(x: u32) -> u32 { x }\n","source":"#[frozen_wire]\npub fn encode(x: u64) -> u64 { x }\n"}}"##,
         )
         .unwrap();
-        let drift_resp = handle_daemon_ipc_frame(&mut daemon, &frozen_drift).to_compact_string();
-        assert!(drift_resp.contains("FROZEN_WIRE"));
+        assert!(
+            handle_daemon_ipc_frame(daemon, &frozen_drift)
+                .to_compact_string()
+                .contains("FROZEN_WIRE")
+        );
 
         let ws_dir =
             std::env::temp_dir().join(format!("interlinked-daemon-drg02-{}", std::process::id()));
@@ -1314,13 +827,13 @@ mod tests {
             "#[frozen_wire]\npub fn frame_v1(a: u16) -> u16 { a }\n",
         )
         .unwrap();
-        let _ = handle_daemon_ipc_frame(&mut daemon, &build_default_mount_ipc(&ws_dir));
+        let _ = handle_daemon_ipc_frame(daemon, &build_default_mount_ipc(&ws_dir));
         let mounted_drift = parse_json(
             r##"{"jsonrpc":"2.0","id":17,"method":"drongo/submit_ast_patch","params":{"path":"src/mounted_wire.rs","source":"#[frozen_wire]\npub fn frame_v1(a: u32) -> u32 { a }\n"}}"##,
         )
         .unwrap();
         assert!(
-            handle_daemon_ipc_frame(&mut daemon, &mounted_drift)
+            handle_daemon_ipc_frame(daemon, &mounted_drift)
                 .to_compact_string()
                 .contains("FROZEN_WIRE")
         );
@@ -1330,47 +843,10 @@ mod tests {
             r##"{"jsonrpc":"2.0","id":16,"method":"drongo/submit_ast_patch","params":{"path":"src/safe.rs","source":"#![forbid(unsafe_code)]\npub fn bad() { unsafe { let _ = 1; } }\n"}}"##,
         )
         .unwrap();
-        let unsafe_resp = handle_daemon_ipc_frame(&mut daemon, &unsafe_patch).to_compact_string();
-        assert!(unsafe_resp.contains("FORBID_UNSAFE"));
-    }
-
-    #[test]
-    fn bridge_authorize_persists_pin_on_first_success_and_rejects_diverging_uri() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!(
-            "interlinked-bridge-pin-{}-{nanos}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-
-        let uri_a = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-alpha1";
-        let uri_b = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-bravo2";
-
-        // Unverified PIN fails and does not create .bridge-pin.json
-        assert!(authorize_bridge_callback(&dir, uri_a, None).is_err());
-        assert!(!dir.join(BRIDGE_PIN_REL_PATH).exists());
-
-        // First valid PIN pins uri_a and persists .agents/.bridge-pin.json
-        let ok1 = authorize_bridge_callback(&dir, uri_a, Some("654321")).unwrap();
-        assert_eq!(
-            ok1.get("principalPinned").and_then(JsonValue::as_bool),
-            Some(true)
+        assert!(
+            handle_daemon_ipc_frame(daemon, &unsafe_patch)
+                .to_compact_string()
+                .contains("FORBID_UNSAFE")
         );
-        assert!(dir.join(BRIDGE_PIN_REL_PATH).is_file());
-
-        // Second request with identical redirect_uri + PIN succeeds with a fresh auth code
-        let ok2 = authorize_bridge_callback(&dir, uri_a, Some("654321")).unwrap();
-        assert_ne!(ok1.get("authorizationCode"), ok2.get("authorizationCode"));
-
-        // Diverging redirect_uri is rejected across reloads from .agents/.bridge-pin.json
-        let div_err = authorize_bridge_callback(&dir, uri_b, Some("654321")).unwrap_err();
-        assert!(div_err.contains("IDB-01"));
-        assert!(authorize_bridge_callback(&dir, uri_a, Some("wrong-pin")).is_err());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

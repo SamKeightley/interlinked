@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod app_runner;
 pub mod operator;
 pub mod planar_mesh;
 pub mod rna_notifier;
@@ -13,6 +14,7 @@ pub mod space_editor;
 pub mod space_terminal;
 pub mod space_vcs;
 
+pub use app_runner::{SplitterDragState, WorkstationApp};
 pub use operator::{
     DispatchTrace, EvalContext, InputEvent, KeyChord, KeyCode, KeyMods, LastOperationRecord,
     OpFlags, OpStatus, Operator, OperatorDescriptor, OperatorRegistry, PollResult, RedoError,
@@ -48,7 +50,7 @@ pub use space_editor::{
 };
 pub use space_terminal::{
     FairMutex, FairMutexGuard, GridCell, RenderableGridSnapshot, SpaceTerminalState,
-    TERMINAL_RING_CAPACITY, TerminalGrid, Vt500Parser, VtState,
+    TERMINAL_RING_CAPACITY, TerminalGrid, TerminalSession, Vt500Parser, VtState,
 };
 pub use space_vcs::{
     DEFAULT_WARM_REPO_BUDGET, EMFILE_COOLDOWN_MS, LaneDagRenderConfig, MovePortal,

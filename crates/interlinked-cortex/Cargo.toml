@@ -13,5 +13,10 @@ interlinked-crypto.workspace = true
 interlinked-gates.workspace = true
 interlinked-jit.workspace = true
 
+[dev-dependencies]
+drongo-cas.workspace = true
+interlinked-policy.workspace = true
+interlinked-sandbox.workspace = true
+
 [lints]
 workspace = true

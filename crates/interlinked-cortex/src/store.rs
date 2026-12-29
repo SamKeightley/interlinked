@@ -190,6 +190,24 @@ impl CortexSnapshot {
                 self.shadows.push((FactKind::DeadEnd, cap.clone()));
             }
         }
+        self.shadows.sort_by(|(ka, ca), (kb, cb)| {
+            (
+                ca.symbol_id,
+                *ka as u8,
+                ca.bad_body_hash,
+                ca.contract_hash,
+                ca.green_root,
+                ca.unix_ms,
+            )
+                .cmp(&(
+                    cb.symbol_id,
+                    *kb as u8,
+                    cb.bad_body_hash,
+                    cb.contract_hash,
+                    cb.green_root,
+                    cb.unix_ms,
+                ))
+        });
     }
 
     /// Serializes the 64-byte `b"ILCX"` header, 5 64-byte-aligned tables, and trailing 32-byte SHA-256.
@@ -610,7 +628,86 @@ pub fn encode_peer_note_json(note: &PeerNoteEnvelope) -> String {
         })
         .collect();
     root.insert("connascenceEdges".to_string(), JsonValue::Array(edges));
+    let shadows: Vec<JsonValue> = note.shadows.iter().map(encode_shadow_json).collect();
+    root.insert("shadows".to_string(), JsonValue::Array(shadows));
     JsonValue::Object(root).to_compact_string()
+}
+
+fn encode_shadow_json(s: &ShadowCapsule) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert("symbolId".to_string(), JsonValue::Str(s.symbol_id.to_hex()));
+    m.insert(
+        "contractHash".to_string(),
+        JsonValue::Str(hex32_encode(&s.contract_hash)),
+    );
+    m.insert(
+        "badBodyHash".to_string(),
+        JsonValue::Str(hex32_encode(&s.bad_body_hash)),
+    );
+    m.insert(
+        "greenRoot".to_string(),
+        JsonValue::Str(hex32_encode(&s.green_root)),
+    );
+    m.insert("unixMs".to_string(), JsonValue::Str(s.unix_ms.to_string()));
+    m.insert("note".to_string(), JsonValue::Str(s.note.clone()));
+    JsonValue::Object(m)
+}
+
+fn decode_shadow_json(item: &JsonValue) -> Result<ShadowCapsule, CortexError> {
+    let m = item
+        .as_object()
+        .ok_or_else(|| CortexError::CorruptStore("shadow entry must be object".to_string()))?;
+    let symbol_id = m
+        .get("symbolId")
+        .and_then(JsonValue::as_str)
+        .and_then(SymbolId::from_hex)
+        .ok_or_else(|| CortexError::CorruptStore("invalid shadow symbolId".to_string()))?;
+    let contract_hash = decode_hex32_field(m, "contractHash")?;
+    let bad_body_hash = decode_hex32_field(m, "badBodyHash")?;
+    let green_root = decode_hex32_field(m, "greenRoot")?;
+    let unix_ms = parse_u64_str_field(m, "unixMs")?;
+    let note = m
+        .get("note")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .to_string();
+    Ok(ShadowCapsule {
+        symbol_id,
+        contract_hash,
+        bad_body_hash,
+        green_root,
+        unix_ms,
+        note,
+    })
+}
+
+fn hex32_encode(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(64);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
+}
+
+fn decode_hex32_field(m: &BTreeMap<String, JsonValue>, key: &str) -> Result<[u8; 32], CortexError> {
+    let raw = m
+        .get(key)
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| CortexError::CorruptStore(format!("missing {key}")))?;
+    if raw.len() != 64 {
+        return Err(CortexError::CorruptStore(format!("invalid 64-hex {key}")));
+    }
+    let mut out = [0u8; 32];
+    for (idx, slot) in out.iter_mut().enumerate() {
+        let byte_str = raw
+            .get(idx * 2..idx * 2 + 2)
+            .ok_or_else(|| CortexError::CorruptStore(format!("invalid hex boundary {key}")))?;
+        *slot = u8::from_str_radix(byte_str, 16)
+            .map_err(|_| CortexError::CorruptStore(format!("invalid hex digit in {key}")))?;
+    }
+    Ok(out)
 }
 
 /// Decodes a [`PeerNoteEnvelope`] from lossless JSON.
@@ -648,12 +745,18 @@ pub fn decode_peer_note_json(raw: &str) -> Result<PeerNoteEnvelope, CortexError>
             });
         }
     }
+    let mut shadows = Vec::new();
+    if let Some(arr) = obj.get("shadows").and_then(JsonValue::as_array) {
+        for item in arr {
+            shadows.push(decode_shadow_json(item)?);
+        }
+    }
     Ok(PeerNoteEnvelope {
         peer_id,
         epoch,
         bandit_deltas,
         connascence_edges,
-        shadows: Vec::new(),
+        shadows,
     })
 }
 
@@ -822,7 +925,24 @@ fn encode_shadow_table(
     arena: &mut StringArenaBuilder,
 ) -> Vec<u8> {
     let mut sorted = shadows.to_vec();
-    sorted.sort_by_key(|(_, c)| c.symbol_id);
+    sorted.sort_by(|(ka, ca), (kb, cb)| {
+        (
+            ca.symbol_id,
+            *ka as u8,
+            ca.bad_body_hash,
+            ca.contract_hash,
+            ca.green_root,
+            ca.unix_ms,
+        )
+            .cmp(&(
+                cb.symbol_id,
+                *kb as u8,
+                cb.bad_body_hash,
+                cb.contract_hash,
+                cb.green_root,
+                cb.unix_ms,
+            ))
+    });
     let mut out = Vec::with_capacity(TABLE_COUNT_HEADER_LEN + sorted.len() * SHADOW_RECORD_STRIDE);
     out.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
     out.extend_from_slice(&0_u32.to_le_bytes());

@@ -15,7 +15,7 @@ name = "il"
 path = "src/bin/il.rs"
 
 [features]
-default = []
+default = ["mia-gui"]
 mia-gui = ["dep:mia-gui", "dep:mia-ui", "dep:mia-gpu"]
 
 [dependencies]
