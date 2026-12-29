@@ -370,7 +370,12 @@
       "detectFiles": [
         "CMakeLists.txt",
         "meson.build",
-        "compile_commands.json"
+        "compile_commands.json",
+        "Kbuild",
+        "configure.ac",
+        "Makefile.am",
+        "*.c",
+        "*.cpp"
       ]
     },
     {

@@ -79,8 +79,15 @@ pub(crate) fn split_nul_paths(bytes: &[u8]) -> Vec<String> {
 /// Collects all git-changed and untracked non-ignored repo-relative POSIX file paths
 /// using NUL-delimited (`-z`) output so non-ASCII paths are never escaped by `core.quotePath`.
 pub(crate) fn collect_git_changed_files(target: &Path, base: Option<&str>) -> Vec<String> {
+    let base_ref = base.map(str::trim).filter(|s| !s.is_empty());
+    if base_ref.is_none()
+        && let Some(dirty) = interlinked_core::fs_walk::git_dirty_rel_paths(target)
+    {
+        return dirty;
+    }
+
     let mut paths = BTreeSet::new();
-    if let Some(base_ref) = base.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(base_ref) = base_ref {
         if let Some(out) = run_git_stdout_bytes(target, &["diff", "--name-only", "-z", base_ref]) {
             paths.extend(split_nul_paths(&out));
         }

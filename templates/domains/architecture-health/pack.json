@@ -8,11 +8,23 @@
         "name": "source-god-file-ceiling",
         "glob": "src/**/*",
         "excludeGlobs": [
+          "**/test/**",
           "**/tests/**",
+          "**/benches/**",
+          "**/examples/**",
           "**/generated/**",
           "**/*.lock",
           "**/*.json",
-          "**/*.snap"
+          "**/*.snap",
+          "**/*.svg",
+          "**/*.sql",
+          "**/*.wgsl",
+          "**/*.glsl",
+          "**/*.hlsl",
+          "**/*.html",
+          "**/*.css",
+          "**/*.md",
+          "**/*.csv"
         ],
         "maxLines": 2000
       }

@@ -67,7 +67,9 @@ fn is_invisible_or_bidi(cp: u32, char_idx: usize) -> bool {
         cp,
         0x202A..=0x202E
             | 0x2066..=0x2069
-            | 0x200B..=0x200F
+            | 0x200B
+            | 0x200E
+            | 0x200F
             | 0x2060
             | 0xE0000..=0xE007F
     ) || (cp == 0xFEFF && char_idx > 0)

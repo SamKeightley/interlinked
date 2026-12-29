@@ -9,12 +9,16 @@ use std::sync::{Arc, RwLock};
 
 use interlinked_core::config::RepoConfig;
 use interlinked_core::fs_walk::{
-    list_repo_files, parallel_map_chunks, read_utf8_bounded_single_open,
+    filter_existing_rel_paths, list_repo_files, parallel_map_chunks, read_utf8_bounded_single_open,
 };
 use interlinked_core::json::{JsonValue, parse_json};
-use interlinked_core::markdown::{extract_placeholders, extract_relative_links, strip_code_fences};
+use interlinked_core::markdown::{
+    extract_placeholders, extract_relative_links, strip_code_fences, strip_inline_code,
+};
 use interlinked_core::pattern::{GlobMatcher, NfaRegex};
-use interlinked_core::source_scan::scrub_rust_comments_and_strings;
+use interlinked_core::source_scan::{
+    blank_rust_cfg_test_blocks, scrub_hash_comments_and_strings, scrub_rust_comments_and_strings,
+};
 use interlinked_core::util::utc_now_iso;
 
 const SKIP_DIRS: &[&str] = &[
@@ -210,7 +214,6 @@ pub fn run_verify_filtered(
         .and_then(|f| f.max_agent_lines)
         .map_or(cfg.max_agent_lines, |fm| cfg.max_agent_lines.min(fm));
 
-    let repo_files = list_repo_files(repo_root, SKIP_DIRS);
     let dir_cache = DirCaseCache::default();
     let python_active = cfg
         .packs
@@ -229,19 +232,9 @@ pub fn run_verify_filtered(
         verify_agents_hub(&ctx, max_agent_lines, &mut errors, &mut warnings);
     let has_index_doc = verify_index_doc(&ctx, &mut errors);
 
-    let filter_set: Option<BTreeSet<String>> = changed_files.map(|list| {
-        list.iter()
-            .map(|s| normalize_rel_posix(s))
-            .filter(|s| !s.is_empty())
-            .collect()
-    });
-
-    let active_files: Vec<String> = match filter_set {
-        Some(ref allowed) => repo_files
-            .into_iter()
-            .filter(|rel| allowed.contains(rel))
-            .collect(),
-        None => repo_files,
+    let active_files: Vec<String> = match changed_files {
+        Some(list) => filter_existing_rel_paths(repo_root, list, SKIP_DIRS),
+        None => list_repo_files(repo_root, SKIP_DIRS),
     };
 
     let per_file = parallel_map_chunks(&active_files, VERIFY_PARALLEL_CHUNK_SIZE, |rel_posix| {
@@ -254,18 +247,10 @@ pub fn run_verify_filtered(
     }
 
     let mut scanned_files = active_files.len();
-    if has_agents_hub
-        && active_files
-            .binary_search_by(|s| s.as_str().cmp("AGENTS.md"))
-            .is_err()
-    {
+    if has_agents_hub && !active_files.iter().any(|s| s == "AGENTS.md") {
         scanned_files += 1;
     }
-    if has_index_doc
-        && active_files
-            .binary_search_by(|s| s.as_str().cmp(".agents/INDEX.md"))
-            .is_err()
-    {
+    if has_index_doc && !active_files.iter().any(|s| s == ".agents/INDEX.md") {
         scanned_files += 1;
     }
 
@@ -276,11 +261,6 @@ pub fn run_verify_filtered(
         warnings,
         scanned_files,
     }
-}
-
-fn normalize_rel_posix(raw: &str) -> String {
-    let norm = raw.trim().replace('\\', "/");
-    norm.trim_start_matches("./").to_string()
 }
 
 fn verify_agents_hub(
@@ -357,10 +337,95 @@ fn file_needs_content_read(
     python_active: bool,
     fitness: Option<&FitnessSpec>,
 ) -> bool {
-    if is_checked_markdown_doc(rel_posix) || (python_active && rel_posix.ends_with(".py")) {
+    if has_skipped_binary_extension(rel_posix) {
+        return false;
+    }
+    if is_checked_markdown_doc(rel_posix)
+        || (python_active && rel_posix.ends_with(".py") && !is_nonprod_python_path(rel_posix))
+    {
         return true;
     }
     fitness.is_some_and(|spec| fitness_applies_to_file(spec, rel_posix))
+}
+
+fn has_skipped_binary_extension(rel_posix: &str) -> bool {
+    let Some(ext) = Path::new(rel_posix).extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if ext.is_empty() || ext.len() > 8 || !ext.is_ascii() {
+        return false;
+    }
+    let mut lower_buf = [0u8; 8];
+    for (dst, src) in lower_buf.iter_mut().zip(ext.as_bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    matches!(
+        &lower_buf[..ext.len()],
+        b"png"
+            | b"jpg"
+            | b"jpeg"
+            | b"gif"
+            | b"webp"
+            | b"bmp"
+            | b"ico"
+            | b"tiff"
+            | b"tga"
+            | b"exr"
+            | b"hdr"
+            | b"dds"
+            | b"ktx2"
+            | b"woff"
+            | b"woff2"
+            | b"ttf"
+            | b"otf"
+            | b"eot"
+            | b"pdf"
+            | b"zip"
+            | b"gz"
+            | b"bz2"
+            | b"xz"
+            | b"zst"
+            | b"7z"
+            | b"tar"
+            | b"rar"
+            | b"wasm"
+            | b"spv"
+            | b"bc"
+            | b"pch"
+            | b"o"
+            | b"obj"
+            | b"a"
+            | b"lib"
+            | b"so"
+            | b"dylib"
+            | b"dll"
+            | b"exe"
+            | b"pdb"
+            | b"rlib"
+            | b"rmeta"
+            | b"pyc"
+            | b"pyo"
+            | b"class"
+            | b"jar"
+            | b"mp3"
+            | b"mp4"
+            | b"wav"
+            | b"ogg"
+            | b"flac"
+            | b"webm"
+            | b"mov"
+            | b"avi"
+            | b"glb"
+            | b"gltf"
+            | b"fbx"
+            | b"bin"
+            | b"dat"
+            | b"idx"
+            | b"pack"
+            | b"sqlite"
+            | b"db"
+            | b"mo"
+    )
 }
 
 fn fitness_applies_to_file(spec: &FitnessSpec, rel_posix: &str) -> bool {
@@ -440,7 +505,23 @@ fn validate_markdown_doc(
     markdown: &str,
     errors: &mut Vec<String>,
 ) {
-    for token in extract_placeholders(markdown, true) {
+    let placeholder_buf: String;
+    let placeholder_md = if doc_rel_posix.starts_with("docs/") {
+        let unfenced = strip_code_fences(markdown);
+        let mut buf = String::with_capacity(unfenced.len());
+        for (idx, line) in unfenced.split('\n').enumerate() {
+            if idx > 0 {
+                buf.push('\n');
+            }
+            buf.push_str(&strip_inline_code(line));
+        }
+        placeholder_buf = buf;
+        placeholder_buf.as_str()
+    } else {
+        markdown
+    };
+
+    for token in extract_placeholders(placeholder_md, true) {
         errors.push(format!(
             "Unresolved placeholder '{{{{{token}}}}}' found in {doc_rel_posix}."
         ));
@@ -453,8 +534,7 @@ fn validate_markdown_doc(
     let in_rules_dir = doc_rel_posix.starts_with(".agents/rules/");
     let mut seen_targets = BTreeSet::new();
 
-    let safe_md = mask_non_ascii_for_link_scan(markdown);
-    for (_, target) in extract_relative_links(&safe_md) {
+    for (_, target) in extract_relative_links(markdown) {
         if !seen_targets.insert(target.clone()) {
             continue;
         }
@@ -494,15 +574,6 @@ fn validate_markdown_doc(
 fn single_rule_filename(target: &str) -> Option<&str> {
     let clean = target.strip_prefix("./").unwrap_or(target);
     (!clean.contains('/') && !clean.contains('\\') && clean.ends_with(".md")).then_some(clean)
-}
-
-fn mask_non_ascii_for_link_scan(md: &str) -> String {
-    if md.is_ascii() {
-        return md.to_string();
-    }
-    md.chars()
-        .map(|ch| if ch.is_ascii() { ch } else { '_' })
-        .collect()
 }
 
 enum LinkStatus {
@@ -971,20 +1042,38 @@ fn enforce_fitness_on_file(
         }
     }
 
+    let mut rust_scrubbed_no_tests: Option<String> = None;
+    let mut rust_scrubbed_with_tests: Option<String> = None;
+    let mut rust_test_stripped: Option<String> = None;
+
     if rel_posix != FITNESS_REL_PATH && !spec.banned_patterns.is_empty() {
-        let mut rust_test_stripped: Option<String> = None;
         for rule in &spec.banned_patterns {
             if !matches_glob_and_not_excluded(rel_posix, &rule.glob, &rule.excludes) {
                 continue;
             }
-            let target = if is_rust && rule.excludes_tests {
-                rust_test_stripped
-                    .get_or_insert_with(|| blank_rust_cfg_test_blocks(content))
-                    .as_str()
+            let is_secret_rule = is_secret_banned_rule(&rule.name);
+            let target = if is_rust {
+                if !is_secret_rule {
+                    if rule.excludes_tests {
+                        rust_scrubbed_no_tests
+                            .get_or_insert_with(|| scrub_rust_comments_and_strings(content, true))
+                            .as_str()
+                    } else {
+                        rust_scrubbed_with_tests
+                            .get_or_insert_with(|| scrub_rust_comments_and_strings(content, false))
+                            .as_str()
+                    }
+                } else if rule.excludes_tests {
+                    rust_test_stripped
+                        .get_or_insert_with(|| blank_rust_cfg_test_blocks(content))
+                        .as_str()
+                } else {
+                    content
+                }
             } else {
                 content
             };
-            if let Some(line_no) = first_matching_line(&rule.regex, target) {
+            if let Some(line_no) = first_matching_banned_line(rule, target) {
                 errors.push(format!(
                     "Fitness bannedPattern '{}' matched in {rel_posix}:{line_no}.",
                     rule.name
@@ -994,13 +1083,12 @@ fn enforce_fitness_on_file(
     }
 
     if !spec.import_rules.is_empty() {
-        let mut rust_scrubbed: Option<String> = None;
         for rule in &spec.import_rules {
             if !matches_glob_and_not_excluded(rel_posix, &rule.from_glob, &rule.excludes) {
                 continue;
             }
             let target = if is_rust {
-                rust_scrubbed
+                rust_scrubbed_no_tests
                     .get_or_insert_with(|| scrub_rust_comments_and_strings(content, true))
                     .as_str()
             } else {
@@ -1023,6 +1111,95 @@ fn enforce_fitness_on_file(
     }
 }
 
+fn is_secret_banned_rule(rule_name: &str) -> bool {
+    let lower = rule_name.to_ascii_lowercase();
+    rule_name == "no-committed-private-key"
+        || rule_name == "no-aws-akia-literal"
+        || lower.contains("secret")
+        || lower.contains("key")
+        || lower.contains("akia")
+}
+
+fn first_matching_banned_line(rule: &BannedPatternRule, target: &str) -> Option<usize> {
+    if !rule.regex.is_match(target) {
+        return None;
+    }
+    let is_priv_key_rule = rule.name == "no-committed-private-key";
+    let is_akia_rule = rule.name == "no-aws-akia-literal";
+    let has_non_comment_pem_end = is_priv_key_rule && has_non_comment_pem_footer(target);
+
+    let mut matched_any_line = false;
+    for (idx, line) in target.lines().enumerate() {
+        if !rule.regex.is_match(line) {
+            continue;
+        }
+        matched_any_line = true;
+        if is_priv_key_rule && is_exempt_private_key_mention(line, has_non_comment_pem_end) {
+            continue;
+        }
+        if is_akia_rule && all_akia_tokens_on_line_are_example(line) {
+            continue;
+        }
+        return Some(idx + 1);
+    }
+    if matched_any_line { None } else { Some(1) }
+}
+
+fn has_non_comment_pem_footer(text: &str) -> bool {
+    let pem_end = concat!("-----", "END ");
+    text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        let is_comment = trimmed.starts_with("//")
+            || trimmed.starts_with("* ")
+            || trimmed.starts_with("/*")
+            || trimmed.starts_with('#');
+        !is_comment && trimmed.contains(pem_end)
+    })
+}
+
+fn is_exempt_private_key_mention(line: &str, has_non_comment_pem_end: bool) -> bool {
+    if has_non_comment_pem_end {
+        return false;
+    }
+    let trimmed = line.trim_start();
+    trimmed.starts_with("//")
+        || trimmed.starts_with("* ")
+        || line.contains(concat!("`-----", "BEGIN"))
+}
+
+fn all_akia_tokens_on_line_are_example(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    if bytes.len() < 20 {
+        return false;
+    }
+    let mut found_any = false;
+    let mut i = 0usize;
+    while i + 20 <= bytes.len() {
+        if &bytes[i..i + 4] == b"AKIA"
+            && bytes[i + 4..i + 20]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            let prev_alnum =
+                i > 0 && (bytes[i - 1].is_ascii_uppercase() || bytes[i - 1].is_ascii_digit());
+            let next_alnum = bytes
+                .get(i + 20)
+                .is_some_and(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+            if !prev_alnum && !next_alnum {
+                found_any = true;
+                if !bytes[i..i + 20].ends_with(b"EXAMPLE") {
+                    return false;
+                }
+                i += 20;
+                continue;
+            }
+            return false;
+        }
+        i += 1;
+    }
+    found_any
+}
+
 fn first_matching_line(regex: &NfaRegex, text: &str) -> Option<usize> {
     if !regex.is_match(text) {
         return None;
@@ -1035,218 +1212,66 @@ fn first_matching_line(regex: &NfaRegex, text: &str) -> Option<usize> {
     Some(1)
 }
 
-/// Blanks `#[cfg(test)]` and `#[test]` items/blocks in Rust source while keeping all
-/// production comments and string literals intact so banned-token/secret patterns still fire.
-fn blank_rust_cfg_test_blocks(src: &str) -> String {
-    let bytes = src.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len);
-    let mut i = 0usize;
-    let mut pending_test_item = false;
-    let mut sig_delim_depth = 0usize;
-    let mut test_brace_depth = 0usize;
-
-    while i < len {
-        let in_test = pending_test_item || test_brace_depth > 0;
-        if let Some(end) = skip_rust_comment_or_literal(bytes, i) {
-            append_slice_or_blank(src, i, end, in_test, &mut out);
-            i = end;
-            continue;
-        }
-
-        if test_brace_depth == 0
-            && bytes[i] == b'#'
-            && bytes.get(i + 1) == Some(&b'[')
-            && let Some(end) = find_attr_close(bytes, i + 2)
-            && let Some(inner) = src.get(i + 2..end - 1)
-        {
-            if is_cfg_test_or_test_attr(inner) {
-                pending_test_item = true;
-                sig_delim_depth = 0;
-            }
-            if pending_test_item {
-                append_slice_or_blank(src, i, end, true, &mut out);
-                i = end;
-                continue;
-            }
-        }
-
-        let Some(ch) = src.get(i..).and_then(|s| s.chars().next()) else {
-            break;
-        };
-        let b = bytes[i];
-        if pending_test_item {
-            match b {
-                b'(' | b'[' => sig_delim_depth += 1,
-                b')' | b']' => sig_delim_depth = sig_delim_depth.saturating_sub(1),
-                b'{' if sig_delim_depth == 0 => {
-                    pending_test_item = false;
-                    test_brace_depth = 1;
-                }
-                b';' if sig_delim_depth == 0 => pending_test_item = false,
-                _ => {}
-            }
-            out.push(if ch == '\n' { '\n' } else { ' ' });
-        } else if test_brace_depth > 0 {
-            if b == b'{' {
-                test_brace_depth += 1;
-            } else if b == b'}' {
-                test_brace_depth -= 1;
-            }
-            out.push(if ch == '\n' { '\n' } else { ' ' });
-        } else {
-            out.push(ch);
-        }
-        i += ch.len_utf8();
-    }
-    out
-}
-
-fn append_slice_or_blank(src: &str, start: usize, end: usize, blank: bool, out: &mut String) {
-    let Some(slice) = src.get(start..end) else {
-        return;
-    };
-    if !blank {
-        out.push_str(slice);
-        return;
-    }
-    for ch in slice.chars() {
-        out.push(if ch == '\n' { '\n' } else { ' ' });
-    }
-}
-
-fn skip_rust_comment_or_literal(bytes: &[u8], i: usize) -> Option<usize> {
-    let b = *bytes.get(i)?;
-    if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-        let mut cur = i + 2;
-        while cur < bytes.len() && bytes[cur] != b'\n' {
-            cur += 1;
-        }
-        return Some(cur);
-    }
-    if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-        return Some(skip_nested_block_comment(bytes, i + 2));
-    }
-    if let Some(end) = skip_raw_string(bytes, i) {
-        return Some(end);
-    }
-    let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-    if matches!(b, b'b' | b'c') && !prev_ident && bytes.get(i + 1) == Some(&b'"') {
-        return Some(skip_quoted_string(bytes, i + 2));
-    }
-    if b == b'"' {
-        return Some(skip_quoted_string(bytes, i + 1));
-    }
-    None
-}
-
-fn skip_nested_block_comment(bytes: &[u8], mut i: usize) -> usize {
-    let mut depth = 1usize;
-    while i < bytes.len() && depth > 0 {
-        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            depth += 1;
-            i += 2;
-        } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
-            depth -= 1;
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
-    i
-}
-
-fn skip_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
-    if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
-        return None;
-    }
-    let mut idx = if matches!(bytes[start], b'b' | b'c') && bytes.get(start + 1) == Some(&b'r') {
-        start + 2
-    } else if bytes[start] == b'r' {
-        start + 1
-    } else {
-        return None;
-    };
-    let mut hashes = 0usize;
-    while bytes.get(idx) == Some(&b'#') {
-        hashes += 1;
-        idx += 1;
-    }
-    if bytes.get(idx) != Some(&b'"') {
-        return None;
-    }
-    idx += 1;
-    while idx < bytes.len() {
-        if bytes[idx] == b'"' && (0..hashes).all(|off| bytes.get(idx + 1 + off) == Some(&b'#')) {
-            return Some(idx + 1 + hashes);
-        }
-        idx += 1;
-    }
-    Some(bytes.len())
-}
-
-fn skip_quoted_string(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i = (i + 2).min(bytes.len());
-        } else if bytes[i] == b'"' {
-            return i + 1;
-        } else {
-            i += 1;
-        }
-    }
-    bytes.len()
-}
-
-fn find_attr_close(bytes: &[u8], mut i: usize) -> Option<usize> {
-    let mut depth = 1usize;
-    while i < bytes.len() {
-        if let Some(end) = skip_rust_comment_or_literal(bytes, i) {
-            i = end;
-            continue;
-        }
-        match bytes[i] {
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i + 1);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-fn is_cfg_test_or_test_attr(inner: &str) -> bool {
-    let compact: String = inner.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    compact == "cfg(test)"
-        || compact == "test"
-        || compact.ends_with("::test")
-        || compact.starts_with("cfg(all(test,")
-        || compact.ends_with(",test))")
-}
-
 // ---------------------------------------------------------------------------
 // Pack-scoped Python anti-pattern scan
 // ---------------------------------------------------------------------------
 
-fn scan_python_antipatterns(rel_posix: &str, content: &str, errors: &mut Vec<String>) {
-    for (idx, line) in content.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            continue;
+fn is_nonprod_python_path(rel_posix: &str) -> bool {
+    const NONPROD_SUBPATHS: &[&str] = &[
+        "test/",
+        "tests/",
+        "unittests/",
+        "selftests/",
+        "examples/",
+        "benches/",
+        "benchmarks/",
+        "utils/lit/",
+        "utils/analyzer/",
+        ".github/",
+        "nixos/lib/test-driver/",
+        "pkgs/build-support/",
+    ];
+    let lower = rel_posix.to_ascii_lowercase();
+    if NONPROD_SUBPATHS
+        .iter()
+        .any(|sub| path_has_subpath(&lower, sub))
+    {
+        return true;
+    }
+    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
+    file_name.starts_with("test_")
+        || file_name.ends_with("_test.py")
+        || file_name.ends_with("_tests.py")
+}
+
+fn path_has_subpath(lower_rel: &str, subpath: &str) -> bool {
+    if lower_rel.starts_with(subpath) {
+        return true;
+    }
+    let mut from = 0usize;
+    while let Some(pos) = lower_rel.get(from..).and_then(|s| s.find(subpath)) {
+        let abs = from + pos;
+        if abs > 0 && lower_rel.as_bytes()[abs - 1] == b'/' {
+            return true;
         }
-        let code_part = trimmed.split('#').next().unwrap_or("");
-        if code_part.contains("shell=True") {
+        from = abs + 1;
+    }
+    false
+}
+
+fn scan_python_antipatterns(rel_posix: &str, content: &str, errors: &mut Vec<String>) {
+    if is_nonprod_python_path(rel_posix) {
+        return;
+    }
+    let scrubbed = scrub_hash_comments_and_strings(content);
+    for (idx, line) in scrubbed.lines().enumerate() {
+        if line.contains("shell=True") {
             errors.push(format!(
                 "Security anti-pattern in {rel_posix}:{}: avoid subprocess with shell=True.",
                 idx + 1
             ));
         }
-        if code_part.contains("pickle.load(") {
+        if line.contains("pickle.load(") {
             errors.push(format!(
                 "Security anti-pattern in {rel_posix}:{}: avoid unsafe pickle.load() deserialization.",
                 idx + 1
@@ -1683,5 +1708,63 @@ mod tests {
             "unstaged deleted link target must fail, got: {:?}",
             report.errors
         );
+    }
+
+    #[test]
+    fn v213_changed_unicode_rust_python_and_secret_guards() {
+        let dir = TempDir::new("v213-guards");
+        for d in ["docs", "src", "tests", ".agents"] {
+            fs::create_dir_all(dir.path().join(d)).unwrap();
+        }
+        fs::write(dir.path().join("docs/café.md"), "# Cafe\n").unwrap();
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            "# Hub\nSee [Guide](./docs/café.md).\n",
+        )
+        .unwrap();
+        let pem_begin = concat!("-----BEGIN RSA ", "PRIVATE KEY-----");
+        let pem_end = concat!("-----END RSA ", "PRIVATE KEY-----");
+        let akia_example = concat!("AKIA", "IOSFODNN7EXAMPLE");
+        fs::write(dir.path().join("src/clean.rs"), format!("/// Mentions `.unwrap()` and `{pem_begin}`.\npub fn ok() {{ let _ = \"avoid .unwrap()\"; }}\n#[cfg(all(unix, test))]\nmod tests {{ fn t() {{ let _ = Some(1).unwrap(); }} }}\n")).unwrap();
+        fs::write(
+            dir.path().join("src/secret.rs"),
+            format!("pub const K: &str = \"{akia_example}\";\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/real_key.pem"),
+            format!("{pem_begin}\nMIIB\n{pem_end}\n"),
+        )
+        .unwrap();
+        fs::write(dir.path().join("src/runner.py"), "\"\"\"docs mention shell=True\"\"\"\n# shell=True\nimport subprocess\nsubprocess.run('ls', shell=True)\n").unwrap();
+        fs::write(
+            dir.path().join("tests/test_runner.py"),
+            "import subprocess\nsubprocess.run('ls', shell=True)\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join(".agents/fitness.json"), r#"{"bannedPatterns":[{"name":"no-unwrap-in-prod-rust","glob":"**/*.rs","excludeGlobs":["**/tests/**"],"pattern":"\\.unwrap\\("},{"name":"no-committed-private-key","glob":"**/*","pattern":"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"},{"name":"no-aws-akia-literal","glob":"**/*","pattern":"\\bAKIA[0-9A-Z]{16}\\b"}]}"#).unwrap();
+        let cfg = RepoConfig {
+            packs: vec!["python".into(), "rust".into()],
+            ..RepoConfig::default()
+        };
+        let full = run_verify(dir.path(), &cfg);
+        let has = |s: &str| full.errors.iter().any(|e| e.contains(s));
+        assert!(has("src/real_key.pem"), "{:?}", full.errors);
+        assert!(
+            !has("src/clean.rs") && !has("src/secret.rs") && !has("tests/test_runner.py"),
+            "{:?}",
+            full.errors
+        );
+        assert!(
+            full.errors
+                .iter()
+                .any(|e| e.contains("src/runner.py") && e.contains("shell=True")),
+            "{:?}",
+            full.errors
+        );
+        assert!(!has("Broken relative link"), "{:?}", full.errors);
+        let filtered = run_verify_filtered(dir.path(), &cfg, Some(&["src/clean.rs".into()]));
+        assert!(filtered.ok, "{:?}", filtered.errors);
+        assert!(filtered.scanned_files <= 2);
     }
 }
