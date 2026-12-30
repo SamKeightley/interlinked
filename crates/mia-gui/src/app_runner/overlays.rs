@@ -416,7 +416,7 @@ fn render_area_nav(
 
 fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
     let st = shell.vcs.state();
-    ui.label_styled("DAW LAYERS (click)", 12.0, 0x98C3_79FF);
+    ui.label_styled("DAW LAYERS", 12.0, 0x98C3_79FF);
     for (idx, layer) in st.layers.iter().take(5).enumerate() {
         let (state_badge, col) = if layer.muted {
             ("[M]", 0x6E73_8DFF)
@@ -433,7 +433,7 @@ fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
         ui.row(
             BoxSpec::row()
                 .fill_x()
-                .with_height(Sizing::Fixed(16.0))
+                .with_height(Sizing::Fixed(18.0))
                 .align_center(),
             |ui| {
                 ui.label_styled(&row, 12.0, col);
@@ -462,7 +462,7 @@ fn emit_editor_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid:
             ui.row(
                 BoxSpec::row()
                     .fill_x()
-                    .with_height(Sizing::Fixed(16.0))
+                    .with_height(Sizing::Fixed(18.0))
                     .align_center(),
                 |ui| {
                     ui.label_styled(&label, 12.0, col);
@@ -690,7 +690,7 @@ fn emit_vcs_main_rows(
                             slice.active_cols.len()
                         )
                     },
-                    |s| sanitize_ascii_line(s, 118),
+                    |s| sanitize_ascii_line(s, 88),
                 );
                 let col = if slice.row == 0 {
                     0xA6DA_95FF

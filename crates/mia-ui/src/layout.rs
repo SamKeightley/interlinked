@@ -538,7 +538,7 @@ pub fn wrap_text_run_against_width(text_slab: &mut TextSlab, run_id: u32, max_wi
         start..end,
         run.font_size_px,
         adv_scale,
-        max_width.max(1.0),
+        max_width.max(1.0) + 0.5,
         &mut text_slab.wrapped_lines,
     );
     if let Some(rm) = text_slab.runs.get_mut(run_id as usize) {
