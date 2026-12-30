@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
 # Zero-dependency SHA-256-verified installer for interlinked (Linux & macOS).
 # Usage:
-#   curl -fsSL -o install.sh https://raw.githubusercontent.com/keighbo/interlinked/main/scripts/install.sh
+#   curl -fsSL -o install.sh https://raw.githubusercontent.com/stkeigh/interlinked/main/scripts/install.sh
 #   sh install.sh [--from-source] [--version <tag>]
 
 set -eu
 
-REPO="${INTERLINKED_REPO:-keighbo/interlinked}"
+REPO="${INTERLINKED_REPO:-stkeigh/interlinked}"
 VERSION="${INTERLINKED_VERSION:-}"
 INSTALL_ROOT="${INTERLINKED_HOME:-$HOME/.interlinked}"
 BIN_DIR="$INSTALL_ROOT/bin"
@@ -24,7 +24,7 @@ OPTIONS:
 ENVIRONMENT:
   INTERLINKED_VERSION Release tag override (same as --version)
   INTERLINKED_HOME    Install root directory (default: ~/.interlinked)
-  INTERLINKED_REPO    GitHub owner/repo slug (default: keighbo/interlinked)
+  INTERLINKED_REPO    GitHub owner/repo slug (default: stkeigh/interlinked)
 EOF
 }
 

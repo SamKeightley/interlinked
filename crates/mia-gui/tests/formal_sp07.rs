@@ -706,7 +706,7 @@ fn sp07_drongo_feed_resize_and_scroll_never_wraps_or_overlaps_rows() {
             format!("c{i:02} short fix")
         } else {
             format!(
-                "c{i:02} feat(broker,cortex,mcp): Merge pull request #{i} from keighbo/docs/interlinked-spec-drift-fixes-with-wide-subject"
+                "c{i:02} feat(broker,cortex,mcp): Merge pull request #{i} from stkeigh/docs/interlinked-spec-drift-fixes-with-wide-subject"
             )
         };
         summaries.push(msg);

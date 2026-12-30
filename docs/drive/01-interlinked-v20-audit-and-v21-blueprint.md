@@ -1,6 +1,6 @@
 # **Interlinked v20.0.0 Theoretical Audit & v21.0 6-Stage Architecture Blueprint**
 
-**Target Repository:** [keighbo/interlinked](https://github.com/keighbo/interlinked)  
+**Target Repository:** [stkeigh/interlinked](https://github.com/stkeigh/interlinked)  
 **Workspace Constraint:** Zero-dependency 7-crate Rust 2024 engine (#![forbid(unsafe_code)] across core, policy, jit, gates, mcp, and cli; audited OS FFI isolated strictly to interlinked-sandbox) + < 100-line Hub-and-Spoke AGENTS.md.
 
 # **1. Cybernetic & Theoretical Audit of Interlinked (v20.0.0)**
