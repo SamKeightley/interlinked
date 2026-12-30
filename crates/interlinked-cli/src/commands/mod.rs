@@ -155,7 +155,7 @@ COMMANDS:
   acp-proxy       Intercept Agent Client Protocol JSON-RPC 2.0 stdio frames inside OS sandbox (--target, --dry-run, --json -- <agent-cmd>)
   daemon          Manage workspace-multiplexed daemon state and TCP IPC router (status | ping | run-once | serve | call) (--target, --addr, --ipc, --max-requests, --json)
   bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
-  gui             Launch Mia 3-Space workstation GUI, export BMP screenshot, or render headless golden frame (--target, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
+  gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command), export BMP screenshot, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
   agent           Render DEC Mode 2026 synchronized output TUI status frame (--target, --render-frame, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
@@ -642,6 +642,7 @@ mod tests {
                 "gui",
                 &[
                     "--target",
+                    "--tab",
                     "--headless-frame",
                     "--screenshot",
                     "--max-frames",

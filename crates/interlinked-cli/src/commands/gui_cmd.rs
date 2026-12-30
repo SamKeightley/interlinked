@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
-//! `interlinked gui` — Live Repository Hydration, 32-bit BGRA `--screenshot <path.bmp>` Export,
-//! Tier-C `--headless-frame` Golden Frame, and `0.0%`-Idle Native Desktop Window Runner.
+//! `interlinked gui` — Tabbed Per-Tool Mia Workstation (`1: Code`, `2: Drongo`, `3: Agent`,
+//! `4: Terminal`, `5: Command`), Live Repository Hydration, 32-bit BGRA `--screenshot <path.bmp>`
+//! Export, Tier-C `--headless-frame` Golden Frame, and `0.0%`-Idle Native Desktop Window Runner.
 
 use std::path::Path;
 #[cfg(feature = "mia-gui")]
@@ -43,9 +44,43 @@ const GUI_SKIP_DIRS: &[&str] = &[
     "build",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum GuiTabChoice {
+    #[default]
+    Code,
+    Drongo,
+    Agent,
+    Terminal,
+    Command,
+}
+
+impl GuiTabChoice {
+    #[cfg(feature = "mia-gui")]
+    const fn to_space_kind(self) -> mia_gui::SpaceKind {
+        match self {
+            Self::Code => mia_gui::SpaceKind::Editor,
+            Self::Drongo => mia_gui::SpaceKind::Vcs,
+            Self::Agent => mia_gui::SpaceKind::Agent,
+            Self::Terminal => mia_gui::SpaceKind::Terminal,
+            Self::Command => mia_gui::SpaceKind::CommandCentre,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Code => "1: Code",
+            Self::Drongo => "2: Drongo",
+            Self::Agent => "3: Agent",
+            Self::Terminal => "4: Terminal",
+            Self::Command => "5: Command",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct GuiCliArgs {
     pub(crate) target: Option<String>,
+    pub(crate) tab: GuiTabChoice,
     pub(crate) headless_frame: bool,
     pub(crate) screenshot: Option<String>,
     pub(crate) max_frames: Option<u64>,
@@ -69,6 +104,7 @@ fn parse_gui_args(args: &[String]) -> Result<GuiCliArgs, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--target" => out.target = Some(next_flag_val(args, &mut i, "--target")?.to_string()),
+            "--tab" => out.tab = parse_gui_tab(next_flag_val(args, &mut i, "--tab")?)?,
             "--headless-frame" => out.headless_frame = true,
             "--screenshot" => {
                 let raw = next_flag_val(args, &mut i, "--screenshot")?.trim();
@@ -106,6 +142,19 @@ fn parse_gui_args(args: &[String]) -> Result<GuiCliArgs, String> {
     Ok(out)
 }
 
+fn parse_gui_tab(raw: &str) -> Result<GuiTabChoice, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "code" | "editor" => Ok(GuiTabChoice::Code),
+        "2" | "drongo" | "vcs" | "git" => Ok(GuiTabChoice::Drongo),
+        "3" | "agent" | "chat" => Ok(GuiTabChoice::Agent),
+        "4" | "terminal" | "term" => Ok(GuiTabChoice::Terminal),
+        "5" | "command" | "cmd" | "command-centre" => Ok(GuiTabChoice::Command),
+        other => Err(format!(
+            "invalid --tab '{other}' (expected code | drongo | agent | terminal | command)"
+        )),
+    }
+}
+
 fn parse_viewport_dim(raw: &str, flag: &str) -> Result<u32, String> {
     raw.parse::<u32>()
         .ok()
@@ -129,8 +178,7 @@ fn resolve_dimensions(args: &GuiCliArgs) -> (u32, u32) {
 
 #[cfg(feature = "mia-gui")]
 struct HydratedWorkstation {
-    shell: mia_gui::WorkstationShell,
-    editor_area: mia_gui::AreaId,
+    app: mia_gui::WorkstationApp,
     hydrated_files: usize,
     hydrated_commits: usize,
 }
@@ -142,7 +190,7 @@ fn run_gui_for_build_cfg(root: &Path, args: &GuiCliArgs) -> i32 {
         return execute_gui_screenshot(root, Path::new(bmp_path), width, height, args);
     }
     if args.headless_frame {
-        let (report, _) = render_hydrated_frame(root, width, height, true);
+        let (report, _) = render_hydrated_frame(root, width, height, args.tab, true);
         print_headless_report(&report, width, height, args.as_json);
         return 0;
     }
@@ -159,14 +207,10 @@ fn print_headless_report(report: &JsonValue, width: u32, height: u32, as_json: b
         .get("goldenFrameFnv1a")
         .and_then(JsonValue::as_str)
         .unwrap_or("0x0");
-    let opaque = report
-        .get("opaqueInstances")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(0);
-    let alpha = report
-        .get("alphaInstances")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(0);
+    let active_tab = report
+        .get("activeTab")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("1: Code");
     let files = report
         .get("hydratedFiles")
         .and_then(JsonValue::as_i64)
@@ -176,7 +220,7 @@ fn print_headless_report(report: &JsonValue, width: u32, height: u32, as_json: b
         .and_then(JsonValue::as_i64)
         .unwrap_or(0);
     println!(
-        "mia-gui [SpaceVcs | SpaceEditor | SpaceAgent]: {width}x{height} | files={files} commits={commits} | opaque={opaque} alpha={alpha} | idle=0.0% (skipped_idle=true) | golden_frame_fnv1a={hash}"
+        "mia-gui [tab={active_tab}]: {width}x{height} | files={files} commits={commits} | idle=0.0% (skipped_idle=true) | golden_frame_fnv1a={hash}"
     );
 }
 
@@ -188,7 +232,8 @@ fn execute_gui_screenshot(
     height: u32,
     args: &GuiCliArgs,
 ) -> i32 {
-    let (mut report, rgba) = render_hydrated_frame(root, width, height, args.headless_frame);
+    let (mut report, rgba) =
+        render_hydrated_frame(root, width, height, args.tab, args.headless_frame);
     let bmp_bytes = mia_gpu::encode_bmp_bgra32(width, height, &rgba);
 
     if let Some(parent) = bmp_path.parent()
@@ -220,8 +265,9 @@ fn execute_gui_screenshot(
         println!("{}", report.to_pretty_string().trim_end());
     } else {
         println!(
-            "mia-gui screenshot written: {} ({width}x{height}, {} bytes)",
+            "mia-gui screenshot written: {} ({width}x{height}, tab={}, {} bytes)",
             path_str,
+            args.tab.label(),
             bmp_bytes.len()
         );
     }
@@ -230,12 +276,8 @@ fn execute_gui_screenshot(
 
 #[cfg(feature = "mia-gui")]
 fn execute_gui_desktop_window(root: &Path, width: u32, height: u32, args: &GuiCliArgs) -> i32 {
-    let hydrated = hydrate_workstation_shell(root);
-    let repo_label = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("workspace");
+    let mut hydrated = hydrate_tabbed_workstation_app(root, width, height, args.tab);
+    let repo_label = resolve_repo_label(root);
     let config = mia_gpu::WindowConfig {
         title: format!("Interlinked — Mia Workstation ({repo_label})"),
         width,
@@ -245,10 +287,15 @@ fn execute_gui_desktop_window(root: &Path, width: u32, height: u32, args: &GuiCl
 
     let files_count = hydrated.hydrated_files;
     let commits_count = hydrated.hydrated_commits;
-    let mut driver = InteractiveGuiDriver::new(hydrated, width, height);
+    let active_tab_label = args.tab.label();
+    let mut spawned_live_shell = false;
 
-    match mia_gpu::run_desktop_window(config, |events, presenter, _waker| {
-        driver.on_window_batch(events, presenter)
+    match mia_gpu::run_desktop_window(config, |events, presenter, waker| {
+        if !spawned_live_shell {
+            spawned_live_shell = true;
+            try_attach_live_terminal_shell(&mut hydrated.app, root, waker.clone());
+        }
+        hydrated.app.handle_window_step(events, presenter)
     }) {
         Ok(frames) => {
             if args.as_json {
@@ -256,6 +303,7 @@ fn execute_gui_desktop_window(root: &Path, width: u32, height: u32, args: &GuiCl
                     ("ok", JsonValue::Bool(true)),
                     ("featureEnabled", JsonValue::Bool(true)),
                     ("desktopWindow", JsonValue::Bool(true)),
+                    ("activeTab", JsonValue::Str(active_tab_label.to_string())),
                     (
                         "framesExecuted",
                         JsonValue::Int(i64::try_from(frames).unwrap_or(i64::MAX)),
@@ -277,6 +325,28 @@ fn execute_gui_desktop_window(root: &Path, width: u32, height: u32, args: &GuiCl
 }
 
 #[cfg(feature = "mia-gui")]
+fn try_attach_live_terminal_shell(
+    app: &mut mia_gui::WorkstationApp,
+    root: &Path,
+    waker: mia_gpu::WindowWaker,
+) {
+    let cwd = root.is_dir().then_some(root);
+    #[cfg(windows)]
+    let spawned =
+        mia_gui::TerminalSession::spawn_piped("cmd.exe", &["/Q"], cwd, 110, 32, Some(waker));
+    #[cfg(not(windows))]
+    let spawned = mia_gui::TerminalSession::spawn_piped("/bin/sh", &[], cwd, 110, 32, Some(waker));
+
+    if let Ok(mut session) = spawned {
+        #[cfg(windows)]
+        let _ = session.write_input(b"echo Interlinked Mia Terminal ready.\r\n");
+        #[cfg(not(windows))]
+        let _ = session.write_input(b"echo Interlinked Mia Terminal ready.\n");
+        app.attach_terminal_session(app.focused_area, session);
+    }
+}
+
+#[cfg(feature = "mia-gui")]
 fn emit_gui_error(msg: &str, as_json: bool) -> i32 {
     if as_json {
         let out = j_obj([
@@ -290,162 +360,13 @@ fn emit_gui_error(msg: &str, as_json: bool) -> i32 {
     }
 }
 
-#[cfg(feature = "mia-gui")]
-struct InteractiveGuiDriver {
-    hydrated: HydratedWorkstation,
-    ui: mia_ui::UiEngine,
-    rhi: mia_gpu::NullRhiBackend,
-    width: u32,
-    height: u32,
-    scale: f32,
-    pointer_px: [f32; 2],
-    primary_down: bool,
-    last_rgba: Vec<u8>,
-    force_present: bool,
-}
-
-#[cfg(feature = "mia-gui")]
-impl InteractiveGuiDriver {
-    fn new(hydrated: HydratedWorkstation, width: u32, height: u32) -> Self {
-        Self {
-            hydrated,
-            ui: mia_ui::UiEngine::new(),
-            rhi: mia_gpu::NullRhiBackend::new(),
-            width,
-            height,
-            scale: 1.0,
-            pointer_px: [0.0, 0.0],
-            primary_down: false,
-            last_rgba: Vec::new(),
-            force_present: true,
-        }
-    }
-
-    fn on_window_batch(
-        &mut self,
-        events: &[mia_gpu::WindowEvent],
-        presenter: &mut dyn mia_gpu::FramePresenter,
-    ) -> mia_gpu::WindowControlFlow {
-        for ev in events {
-            if self.handle_single_event(ev) {
-                return mia_gpu::WindowControlFlow::Exit;
-            }
-        }
-        self.render_and_present(presenter);
-        mia_gpu::WindowControlFlow::WaitIdle
-    }
-
-    fn handle_single_event(&mut self, ev: &mia_gpu::WindowEvent) -> bool {
-        use mia_gpu::{MouseButton, WindowEvent};
-        use mia_gui::{Notifier, NotifierAction, NotifierMask};
-
-        match ev {
-            WindowEvent::CloseRequested => return true,
-            WindowEvent::Resized { width, height } if *width > 0 && *height > 0 => {
-                self.width = *width;
-                self.height = *height;
-                self.force_present = true;
-            }
-            WindowEvent::ScaleFactorChanged(scale) if *scale > 0.0 => {
-                self.scale = *scale;
-                self.force_present = true;
-            }
-            WindowEvent::RedrawRequested => self.force_present = true,
-            WindowEvent::PointerMoved { x, y } => {
-                self.pointer_px = [*x, *y];
-                self.ui.set_pointer(self.pointer_px, self.primary_down);
-            }
-            WindowEvent::PointerButton {
-                button: MouseButton::Left,
-                pressed,
-                x,
-                y,
-            } => {
-                self.pointer_px = [*x, *y];
-                self.primary_down = *pressed;
-                self.ui.set_pointer(self.pointer_px, self.primary_down);
-            }
-            WindowEvent::TextInput(text) => {
-                self.ui.push_text_input(text);
-                self.hydrated.shell.emit_notifier(Notifier {
-                    mask: NotifierMask::ND_BUFFER,
-                    action: NotifierAction::Edited,
-                    target: None,
-                });
-            }
-            WindowEvent::Key {
-                code,
-                pressed: true,
-                modifiers,
-            } => return self.handle_key_press(*code, *modifiers),
-            _ => {}
-        }
-        false
-    }
-
-    fn handle_key_press(&mut self, code: mia_gpu::KeyCode, mods: mia_gpu::ModifiersState) -> bool {
-        use mia_gpu::KeyCode;
-        match code {
-            KeyCode::Char('q') if mods.ctrl => return true,
-            KeyCode::Space if mods.ctrl => {
-                let _ = self
-                    .hydrated
-                    .shell
-                    .toggle_maximize(self.hydrated.editor_area);
-                self.force_present = true;
-            }
-            KeyCode::Tab => self.ui.press_tab(mods.shift),
-            KeyCode::Backspace => self.ui.press_backspace(),
-            KeyCode::Enter => self.ui.press_enter(),
-            _ => {}
-        }
-        false
-    }
-
-    fn render_and_present(&mut self, presenter: &mut dyn mia_gpu::FramePresenter) {
-        let frame = self.hydrated.shell.render_frame(
-            &mut self.ui,
-            &mut self.rhi,
-            [self.width, self.height],
-            self.scale,
-        );
-        if !frame.skipped_idle {
-            self.last_rgba = self
-                .ui
-                .rasterize_tier_c_rgba8(self.width, self.height, &frame);
-            presenter.present_rgba8(self.width, self.height, &self.last_rgba, &frame.damage);
-            self.update_editor_ime_anchor(presenter);
-        } else if self.force_present && !self.last_rgba.is_empty() {
-            let full = mia_gpu::DamageRect::new(
-                0,
-                0,
-                i32::try_from(self.width).unwrap_or(i32::MAX),
-                i32::try_from(self.height).unwrap_or(i32::MAX),
-            );
-            presenter.present_rgba8(self.width, self.height, &self.last_rgba, &[full]);
-        }
-        self.force_present = false;
-    }
-
-    fn update_editor_ime_anchor(&self, presenter: &mut dyn mia_gpu::FramePresenter) {
-        let Some(area) = self.hydrated.shell.mesh.area(self.hydrated.editor_area) else {
-            return;
-        };
-        let [ax, ay, aw, _] = area.rect_px;
-        let caret = mia_gpu::DamageRect::new(ax + 48, ay + 36, 2, 16);
-        let line = mia_gpu::DamageRect::new(ax + 8, ay + 36, (aw - 16).max(16), 16);
-        presenter.set_ime_cursor_area(mia_gpu::ImeCandidateRect::from_caret(
-            caret, line, self.scale, true,
-        ));
-    }
-}
-
 #[cfg(all(test, feature = "mia-gui"))]
 pub(crate) fn render_mia_golden_frame(root: &Path, headless_frame: bool) -> JsonValue {
     let (report, _) = render_hydrated_frame(
         root,
         DEFAULT_HEADLESS_WIDTH,
         DEFAULT_HEADLESS_HEIGHT,
+        GuiTabChoice::Code,
         headless_frame,
     );
     report
@@ -456,29 +377,45 @@ fn render_hydrated_frame(
     root: &Path,
     width: u32,
     height: u32,
+    tab: GuiTabChoice,
     headless_frame: bool,
 ) -> (JsonValue, Vec<u8>) {
-    use mia_gpu::{NullRhiBackend, probe_host_graphics_hal};
+    use mia_gpu::{WindowConfig, WindowEvent, probe_host_graphics_hal, run_headless_window};
     use mia_ui::UiEngine;
 
     let hal = probe_host_graphics_hal();
-    let mut hydrated = hydrate_workstation_shell(root);
-    let mut ui = UiEngine::new();
-    let mut rhi = NullRhiBackend::new();
+    let mut hydrated = hydrate_tabbed_workstation_app(root, width, height, tab);
+    let batches = vec![
+        vec![WindowEvent::RedrawRequested],
+        vec![WindowEvent::RedrawRequested],
+    ];
+    let win_report = run_headless_window(
+        WindowConfig {
+            title: "Mia Headless Tabbed Frame".to_string(),
+            width,
+            height,
+            max_frames: None,
+        },
+        &batches,
+        |events, presenter, _waker| hydrated.app.handle_window_step(events, presenter),
+    );
 
-    let frame = hydrated
-        .shell
-        .render_frame(&mut ui, &mut rhi, [width, height], 1.0);
-    let rgba = ui.rasterize_tier_c_rgba8(width, height, &frame);
+    let rgba = win_report.last_rgba8;
     let golden_hash = UiEngine::golden_frame_fnv1a(&rgba);
-    let idle_frame = hydrated
-        .shell
-        .render_frame(&mut ui, &mut rhi, [width, height], 1.0);
+    let idle_skip = win_report.presents_submitted == 1 && win_report.idle_waits == 2;
+
+    let tab_values: Vec<JsonValue> = mia_gui::app_runner::overlays::TOOL_TABS
+        .iter()
+        .map(|(_, title, _)| JsonValue::Str((*title).to_string()))
+        .collect();
 
     let json = j_obj([
         ("ok", JsonValue::Bool(true)),
         ("featureEnabled", JsonValue::Bool(true)),
         ("headlessFrame", JsonValue::Bool(headless_frame)),
+        ("layoutMode", JsonValue::Str("tabbed".to_string())),
+        ("activeTab", JsonValue::Str(tab.label().to_string())),
+        ("tabs", JsonValue::Array(tab_values)),
         (
             "target",
             JsonValue::Str(root.to_string_lossy().replace('\\', "/")),
@@ -491,14 +428,14 @@ fn render_hydrated_frame(
         (
             "spaces",
             JsonValue::Array(vec![
-                JsonValue::Str("SpaceVcs".to_string()),
                 JsonValue::Str("SpaceEditor".to_string()),
+                JsonValue::Str("SpaceVcs".to_string()),
                 JsonValue::Str("SpaceAgent".to_string()),
+                JsonValue::Str("SpaceTerminal".to_string()),
+                JsonValue::Str("SpaceCommandCentre".to_string()),
             ]),
         ),
-        ("opaqueInstances", j_usize(frame.opaque_instances.len())),
-        ("alphaInstances", j_usize(frame.alpha_instances.len())),
-        ("idleSkip", JsonValue::Bool(idle_frame.skipped_idle)),
+        ("idleSkip", JsonValue::Bool(idle_skip)),
         ("idleCpuPct", JsonValue::Str("0.0%".to_string())),
         (
             "goldenFrameFnv1a",
@@ -509,32 +446,35 @@ fn render_hydrated_frame(
 }
 
 #[cfg(feature = "mia-gui")]
-fn hydrate_workstation_shell(root: &Path) -> HydratedWorkstation {
+fn resolve_repo_label(root: &Path) -> String {
+    let canonical = fs::canonicalize(root).ok();
+    let candidate = canonical.as_deref().unwrap_or(root);
+    candidate
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty() && *s != ".")
+        .unwrap_or("workspace")
+        .to_string()
+}
+
+#[cfg(feature = "mia-gui")]
+fn hydrate_tabbed_workstation_app(
+    root: &Path,
+    width: u32,
+    height: u32,
+    initial_tab: GuiTabChoice,
+) -> HydratedWorkstation {
     use drongo_graph::LaneCheckpoints;
     use interlinked_cortex::PrimitiveSet;
     use mia_gui::{
         AssumptionId, AssumptionPill, AssumptionState, OverlayGreenTree, PartSeq, PreparedVcsFacts,
-        SpaceAgentState, SpaceKind, SpacePart, SplitOrientation, TurnSeq, VcsMsg, WalEventDelta,
-        WorkSpec, WorkSpecId, WorkstationShell,
+        SpaceAgentState, SpaceEditorState, SpacePart, TurnSeq, VcsMsg, WalEventDelta, WorkSpec,
+        WorkSpecId, WorkstationApp,
     };
 
-    let mut shell = WorkstationShell::new();
-    let area_vcs = shell
-        .mesh
-        .area_ids()
-        .first()
-        .copied()
-        .unwrap_or(mia_gui::AreaId(0));
-    let area_editor = shell
-        .split_area(area_vcs, SplitOrientation::Vertical, 1.0 / 3.0)
-        .unwrap_or(area_vcs);
-    let area_agent = shell
-        .split_area(area_editor, SplitOrientation::Vertical, 0.5)
-        .unwrap_or(area_editor);
-
-    shell.switch_area_space(area_vcs, SpaceKind::Vcs);
-    shell.switch_area_space(area_editor, SpaceKind::Editor);
-    shell.switch_area_space(area_agent, SpaceKind::Agent);
+    let mut app = WorkstationApp::new_tabbed([width, height]);
+    let repo_label = resolve_repo_label(root);
+    app.set_repo_title(&repo_label);
 
     let real_files = load_repository_sources(root);
     let hydrated_files = real_files.len();
@@ -547,18 +487,17 @@ fn hydrate_workstation_shell(root: &Path) -> HydratedWorkstation {
         real_files
     };
 
-    // Open secondary files first and primary entry/lib file (`effective_files[0]`) last
-    // so `SpaceEditor` keeps the primary file as the active displayed buffer.
+    // Reset starter placeholder buffer so only real workspace buffers appear in the Code sidebar.
+    *app.shell.editor_mut(app.editor_area) = SpaceEditorState::new(1);
     for (rel, src) in effective_files.iter().skip(1) {
-        let _ = shell.editor_mut(area_editor).open_buffer(rel.as_str(), src);
+        let _ = app.open_editor_file(rel.as_str(), src);
     }
     if let Some((primary_rel, primary_src)) = effective_files.first() {
-        let _ = shell
-            .editor_mut(area_editor)
-            .open_buffer(primary_rel.as_str(), primary_src);
+        let _ = app.open_editor_file(primary_rel.as_str(), primary_src);
     }
 
-    let (topo, hydrated_commits) = load_git_commit_topology(root);
+    let (topo, hydrated_commits, commit_rows) = load_git_commit_topology(root);
+    app.set_commit_log_rows(commit_rows);
     let lane_rows = u32::try_from(topo.commit_count()).unwrap_or(0);
     let lane_slices = LaneCheckpoints::build(&topo).layout_range(&topo, 0, lane_rows);
     let layers = load_drongo_layers(root, &effective_files);
@@ -567,8 +506,9 @@ fn hydrate_workstation_shell(root: &Path) -> HydratedWorkstation {
         lane_slices,
         ..PreparedVcsFacts::default()
     };
-    let _ = shell.vcs.dispatch(VcsMsg::SetLayers(layers), &facts);
-    let _ = shell
+    let _ = app.shell.vcs.dispatch(VcsMsg::SetLayers(layers), &facts);
+    let _ = app
+        .shell
         .vcs
         .dispatch(VcsMsg::UpdateVisibleLanes { top_row: 0 }, &facts);
 
@@ -578,21 +518,32 @@ fn hydrate_workstation_shell(root: &Path) -> HydratedWorkstation {
         .collect();
     let green = OverlayGreenTree::from_sources(&source_refs);
     let base_id = green.current_id();
-    shell.agent = SpaceAgentState::new(green);
-    shell.agent.apply_wal_delta(WalEventDelta::UpsertPart {
+    app.shell.agent = SpaceAgentState::new(green);
+    app.shell.agent.apply_wal_delta(WalEventDelta::UpsertPart {
         turn: TurnSeq(1),
         part: PartSeq(0),
+        payload: SpacePart::Prose {
+            text: format!(
+                "Mounted '{repo_label}' ({hydrated_files} files, {hydrated_commits} commits). Select any tool tab above or type below."
+            ),
+            is_user: false,
+            synthetic: false,
+        },
+    });
+    app.shell.agent.apply_wal_delta(WalEventDelta::UpsertPart {
+        turn: TurnSeq(1),
+        part: PartSeq(1),
         payload: SpacePart::Assumption(AssumptionPill {
             id: AssumptionId([1; 16]),
             checkpoint_green: base_id,
-            question_short: "Raster mode".to_string(),
-            chosen_default: "Tier-C".to_string(),
-            alternatives: vec!["GPU".to_string()],
+            question_short: "Workspace layout".to_string(),
+            chosen_default: "Tabbed".to_string(),
+            alternatives: vec!["Split".to_string()],
             state: AssumptionState::Speculative,
             dependent_specs: vec![WorkSpecId([2; 16])],
         }),
     });
-    let _ = shell.agent.dispatch_zero_history_worker(WorkSpec {
+    let _ = app.shell.agent.dispatch_zero_history_worker(WorkSpec {
         spec_id: WorkSpecId([2; 16]),
         base_green: base_id,
         target_layer: [1; 32],
@@ -602,12 +553,13 @@ fn hydrate_workstation_shell(root: &Path) -> HydratedWorkstation {
         required_primitives: PrimitiveSet::default(),
         autonomy_tier: 1,
         assumption_deps: vec![AssumptionId([1; 16])],
-        contract: "Verify 3-Space shell".to_string(),
+        contract: "Index workspace CST & commit DAG".to_string(),
     });
 
+    app.switch_tab(initial_tab.to_space_kind());
+
     HydratedWorkstation {
-        shell,
-        editor_area: area_editor,
+        app,
         hydrated_files,
         hydrated_commits,
     }
@@ -666,38 +618,48 @@ fn source_priority_key(rel: &str) -> (u8, usize, &str) {
             | "main.py"
     ) {
         0
-    } else if rel.ends_with("/src/lib.rs") || rel.ends_with("/src/main.rs") {
+    } else if rel.ends_with("mia-gui/src/lib.rs")
+        || rel.ends_with("interlinked-cli/src/main.rs")
+        || rel.ends_with("/src/main.rs")
+    {
         1
-    } else if rel.ends_with(".md") || rel.ends_with(".MD") {
-        3
-    } else {
+    } else if rel.ends_with("/src/lib.rs") {
         2
+    } else if rel.ends_with(".md") || rel.ends_with(".MD") {
+        4
+    } else {
+        3
     };
     (rank, depth, rel)
 }
 
 #[cfg(feature = "mia-gui")]
-fn load_git_commit_topology(root: &Path) -> (drongo_graph::CommitTopology, usize) {
+fn load_git_commit_topology(root: &Path) -> (drongo_graph::CommitTopology, usize, Vec<String>) {
     use drongo_graph::CommitTopology;
     use interlinked_core::util::resolve_git_dir;
 
     if resolve_git_dir(root).is_some()
-        && let Some((oids, parents)) = try_read_git_log_commits(root)
+        && let Some((oids, parents, summaries)) = try_read_git_log_commits(root)
         && !oids.is_empty()
     {
         let count = oids.len();
-        return (CommitTopology::from_commits(&oids, &parents), count);
+        return (
+            CommitTopology::from_commits(&oids, &parents),
+            count,
+            summaries,
+        );
     }
     let fallback_oids = [[1u8; 20], [2u8; 20], [3u8; 20]];
     let fallback_parents = vec![vec![1], vec![2], vec![]];
     (
         CommitTopology::from_commits(&fallback_oids, &fallback_parents),
         0,
+        Vec::new(),
     )
 }
 
 #[cfg(feature = "mia-gui")]
-type GitLogGraph = (Vec<[u8; 20]>, Vec<Vec<u32>>);
+type GitLogGraph = (Vec<[u8; 20]>, Vec<Vec<u32>>, Vec<String>);
 
 #[cfg(feature = "mia-gui")]
 fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
@@ -706,7 +668,7 @@ fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["log", "-n", "64", "--format=%H%x00%P"])
+        .args(["log", "-n", "64", "--format=%H%x00%P%x00%s"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -716,7 +678,7 @@ fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
     }
 
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut raw_rows: Vec<([u8; 20], Vec<[u8; 20]>)> = Vec::new();
+    let mut raw_rows: Vec<([u8; 20], Vec<[u8; 20]>, String)> = Vec::new();
     let mut oid_to_row: BTreeMap<[u8; 20], u32> = BTreeMap::new();
 
     for line in text.lines() {
@@ -724,8 +686,11 @@ fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
         if trimmed.is_empty() {
             continue;
         }
-        let (sha_part, parents_part) = trimmed.split_once('\0').unwrap_or((trimmed, ""));
-        let Some(commit_oid) = GitOid20::from_hex(sha_part.trim()) else {
+        let mut parts = trimmed.splitn(3, '\0');
+        let sha_part = parts.next().unwrap_or("").trim();
+        let parents_part = parts.next().unwrap_or("");
+        let subject_part = parts.next().unwrap_or("").trim();
+        let Some(commit_oid) = GitOid20::from_hex(sha_part) else {
             continue;
         };
         let row_idx = u32::try_from(raw_rows.len()).unwrap_or(u32::MAX);
@@ -735,7 +700,10 @@ fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
             .filter_map(GitOid20::from_hex)
             .map(|g| g.0)
             .collect();
-        raw_rows.push((commit_oid.0, parent_oids));
+        let short_sha = sha_part.get(..7).unwrap_or(sha_part);
+        let tag = if row_idx == 0 { " [HEAD]" } else { "" };
+        let summary = format!("{short_sha}{tag}  {subject_part}");
+        raw_rows.push((commit_oid.0, parent_oids, summary));
     }
 
     if raw_rows.is_empty() {
@@ -744,7 +712,8 @@ fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
 
     let mut oids = Vec::with_capacity(raw_rows.len());
     let mut parents = Vec::with_capacity(raw_rows.len());
-    for (idx, (oid, p_oids)) in raw_rows.into_iter().enumerate() {
+    let mut summaries = Vec::with_capacity(raw_rows.len());
+    for (idx, (oid, p_oids, summary)) in raw_rows.into_iter().enumerate() {
         let cur_row = u32::try_from(idx).unwrap_or(u32::MAX);
         let mapped: Vec<u32> = p_oids
             .into_iter()
@@ -753,8 +722,9 @@ fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
             .collect();
         oids.push(oid);
         parents.push(mapped);
+        summaries.push(summary);
     }
-    Some((oids, parents))
+    Some((oids, parents, summaries))
 }
 
 #[cfg(feature = "mia-gui")]
@@ -830,6 +800,7 @@ fn run_gui_for_build_cfg(_root: &Path, args: &GuiCliArgs) -> i32 {
         let out = j_obj([
             ("ok", JsonValue::Bool(true)),
             ("featureEnabled", JsonValue::Bool(false)),
+            ("activeTab", JsonValue::Str(args.tab.label().to_string())),
             ("headlessFrame", JsonValue::Bool(args.headless_frame)),
             ("width", JsonValue::Int(i64::from(width))),
             ("height", JsonValue::Int(i64::from(height))),
@@ -889,7 +860,7 @@ mod tests {
     }
 
     #[test]
-    fn gui_screenshot_hydrates_live_repo_and_writes_non_uniform_bmp() {
+    fn gui_screenshot_hydrates_live_repo_and_renders_distinct_per_tool_tabs() {
         let dir = temp_gui_dir("bmp-export");
         fs::write(
             dir.join("src/lib.rs"),
@@ -899,39 +870,69 @@ mod tests {
         fs::write(dir.join("README.md"), "# Temp Workstation Repo\n").unwrap();
         let has_git = seed_temp_git_repo(&dir);
 
-        let bmp_path = dir.join("out/workstation.bmp");
+        let bmp_code = dir.join("out/tab_code.bmp");
+        let bmp_drongo = dir.join("out/tab_drongo.bmp");
         let target_str = dir.to_string_lossy().to_string();
-        let bmp_str = bmp_path.to_string_lossy().to_string();
+        let code_str = bmp_code.to_string_lossy().to_string();
+        let drongo_str = bmp_drongo.to_string_lossy().to_string();
 
         assert_eq!(
             dispatch(&s(&[
                 "gui",
                 "--target",
                 &target_str,
+                "--tab",
+                "code",
                 "--screenshot",
-                &bmp_str,
+                &code_str,
                 "--width",
-                "320",
+                "640",
                 "--height",
-                "180",
+                "360",
+                "--json",
+            ])),
+            0
+        );
+        assert_eq!(
+            dispatch(&s(&[
+                "gui",
+                "--target",
+                &target_str,
+                "--tab",
+                "drongo",
+                "--screenshot",
+                &drongo_str,
+                "--width",
+                "640",
+                "--height",
+                "360",
                 "--json",
             ])),
             0
         );
 
-        let bmp_bytes = fs::read(&bmp_path).unwrap();
+        let bmp_bytes = fs::read(&bmp_code).unwrap();
+        let drongo_bytes = fs::read(&bmp_drongo).unwrap();
         assert_eq!(&bmp_bytes[0..2], b"BM");
-        assert_eq!(bmp_bytes.len(), 54 + 320 * 180 * 4);
+        assert_eq!(bmp_bytes.len(), 54 + 640 * 360 * 4);
+        assert_ne!(
+            bmp_bytes, drongo_bytes,
+            "Code and Drongo tabs must render distinct views"
+        );
 
         let distinct_pixels: BTreeSet<[u8; 4]> =
             bmp_bytes[54..].as_chunks::<4>().0.iter().copied().collect();
         assert!(
-            distinct_pixels.len() >= 6,
-            "expected non-uniform rendered workstation pixels, got {} unique color(s)",
+            distinct_pixels.len() >= 8,
+            "expected multi-colored tabbed workstation + crisp glyph pixels, got {} unique color(s)",
             distinct_pixels.len()
         );
 
         let frame_json = render_mia_golden_frame(&dir, true);
+        assert_eq!(
+            frame_json.get("layoutMode").and_then(JsonValue::as_str),
+            Some("tabbed")
+        );
         assert_eq!(
             frame_json.get("hydratedFiles").and_then(JsonValue::as_i64),
             Some(2)
@@ -949,32 +950,33 @@ mod tests {
     }
 
     #[test]
-    fn interactive_gui_driver_runs_wait_idle_and_exits_on_close_requested() {
+    fn tabbed_workstation_app_runs_wait_idle_and_exits_on_close_requested() {
         let dir = temp_gui_dir("headless-driver");
         fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
 
-        let hydrated = hydrate_workstation_shell(&dir);
+        let mut hydrated = hydrate_tabbed_workstation_app(&dir, 480, 270, GuiTabChoice::Agent);
         assert_eq!(hydrated.hydrated_files, 1);
+        assert_eq!(hydrated.app.focused_space(), mia_gui::SpaceKind::Agent);
 
-        let mut driver = InteractiveGuiDriver::new(hydrated, 240, 140);
         let batches = vec![
+            vec![mia_gpu::WindowEvent::RedrawRequested],
             vec![mia_gpu::WindowEvent::RedrawRequested],
             vec![mia_gpu::WindowEvent::CloseRequested],
         ];
         let report = mia_gpu::run_headless_window(
             mia_gpu::WindowConfig {
-                title: "Driver Test".to_owned(),
-                width: 240,
-                height: 140,
+                title: "Tabbed Driver Test".to_owned(),
+                width: 480,
+                height: 270,
                 max_frames: Some(4),
             },
             &batches,
-            |events, presenter, _waker| driver.on_window_batch(events, presenter),
+            |events, presenter, _waker| hydrated.app.handle_window_step(events, presenter),
         );
 
-        assert_eq!(report.frames_executed, 2);
+        assert_eq!(report.frames_executed, 3);
         assert_eq!(report.presents_submitted, 1);
-        assert_eq!(report.idle_waits, 1);
+        assert_eq!(report.idle_waits, 2);
         assert!(report.last_ime_rect.is_some());
 
         let _ = fs::remove_dir_all(&dir);

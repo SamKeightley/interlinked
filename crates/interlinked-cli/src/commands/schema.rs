@@ -361,9 +361,10 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "gui",
-        description: "Launch Mia 3-Space workstation GUI shell, export a 32-bit BGRA BMP screenshot, or render a deterministic Tier-C headless golden frame.",
+        description: "Launch tabbed Mia workstation GUI shell (1: Code, 2: Drongo, 3: Agent, 4: Terminal, 5: Command), export a 32-bit BGRA BMP screenshot, or render a deterministic Tier-C headless golden frame.",
         flags: &[
             "--target",
+            "--tab",
             "--headless-frame",
             "--screenshot",
             "--max-frames",

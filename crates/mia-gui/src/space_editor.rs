@@ -859,6 +859,28 @@ impl SpaceEditorState {
         self.buffers.get(&id).map(|b| b.path.as_str())
     }
 
+    /// Returns up to `limit` `(buffer_id, path)` entries for open buffers in deterministic ID order.
+    #[must_use]
+    pub fn open_buffer_paths(&self, limit: usize) -> Vec<(u64, String)> {
+        self.buffers
+            .iter()
+            .take(limit)
+            .map(|(&id, b)| (id, b.path.clone()))
+            .collect()
+    }
+
+    /// Switches the active displayed buffer to `buffer_id` if open, preserving its text and CST.
+    pub fn set_active_buffer(&mut self, buffer_id: u64) -> bool {
+        let Some(managed) = self.buffers.get(&buffer_id) else {
+            return false;
+        };
+        self.active_buffer_id = Some(buffer_id);
+        self.scroll_pin = None;
+        let end_byte = managed.causal.cord().len_bytes();
+        self.selections = SelectionSet::from_raw(vec![EditorSelection::caret(end_byte)]);
+        true
+    }
+
     #[must_use]
     pub fn active_text(&self) -> Option<String> {
         let id = self.active_buffer_id?;

@@ -1,8 +1,9 @@
-//! Interactive [`WorkstationApp`] event controller driving [`WorkstationShell`] and legible
-//! 3-Space [`UiEngine`] text/widget overlays across [`mia_gpu::run_desktop_window`] and
-//! [`mia_gpu::run_headless_window`] with `0.0%` idle CPU sleep (`UIG-01`).
+//! Interactive [`WorkstationApp`] event controller driving [`WorkstationShell`] with dedicated
+//! per-tool tabs (`1: Code`, `2: Drongo`, `3: Agent`, `4: Terminal`, `5: Command`) or multi-pane
+//! planar splits across [`mia_gpu::run_desktop_window`] and [`mia_gpu::run_headless_window`]
+//! with `0.0%` idle CPU sleep (`UIG-01`).
 
-mod overlays;
+pub mod overlays;
 
 use std::collections::BTreeMap;
 
@@ -16,11 +17,16 @@ use mia_gpu::{
 };
 use mia_ui::{A11yRole, UiEngine, UiFrameOutput};
 
-use self::overlays::{OverlayBuildCtx, build_overlay_tree, sanitize_ascii_line};
-use crate::planar_mesh::{
-    AreaId, EdgeId, PlanarScreenMesh, ScrArea, ScreenOverrideMode, SpaceKind, SplitOrientation,
+use self::overlays::{
+    EDITOR_NAV_MAX_FILES, OverlayBuildCtx, TOOL_TABS, build_overlay_tree,
+    hit_test_editor_nav_file_index, hit_test_tool_tab, hit_test_vcs_nav_layer_index,
+    sanitize_ascii_line, tool_tab_title,
 };
-use crate::rna_notifier::{Notifier, NotifierAction, NotifierMask};
+use crate::planar_mesh::{
+    AreaId, EdgeId, PlanarScreenMesh, RegionSlot, ScrArea, ScreenOverrideMode, SpaceKind,
+    SplitOrientation,
+};
+use crate::rna_notifier::{DataCoreTx, Notifier, NotifierAction, NotifierMask};
 use crate::shell::WorkstationShell;
 use crate::space_agent::{
     AssumptionId, AssumptionPill, AssumptionState, OverlayGreenTree, PartSeq,
@@ -36,7 +42,7 @@ const SPLITTER_HIT_TOLERANCE_PX: i32 = 5;
 pub(super) const STARTER_EDITOR_PATH: &str = "src/workstation.rs";
 pub(super) const STARTER_EDITOR_SOURCE: &str = "\
 pub fn run_workstation(seed: u64) -> u64 {
-    // Deterministic 3-Space Sovereign Forge core
+    // Deterministic tabbed Sovereign Forge core
     seed.wrapping_add(1)
 }
 ";
@@ -48,12 +54,14 @@ pub struct SplitterDragState {
     pub orientation: SplitOrientation,
 }
 
-/// Complete interactive 3-Space workstation application controller coupling [`WorkstationShell`],
-/// [`UiEngine`], [`NullRhiBackend`], keyboard/pointer/IME routing, Quick-Ask `CacheReadEphemeral`
-/// HUD, and optional live piped [`TerminalSession`] subprocesses.
+/// Complete interactive workstation application controller coupling [`WorkstationShell`],
+/// separate retained shell/overlay [`UiEngine`] trees, clickable top-bar tool tabs,
+/// keyboard/pointer/IME routing, Quick-Ask `CacheReadEphemeral` HUD, and live piped
+/// [`TerminalSession`] subprocesses.
 pub struct WorkstationApp {
     pub shell: WorkstationShell,
     pub ui: UiEngine,
+    overlay_ui: UiEngine,
     pub rhi: NullRhiBackend,
     pub focused_area: AreaId,
     pub splitter_drag: Option<SplitterDragState>,
@@ -61,6 +69,7 @@ pub struct WorkstationApp {
     pub prompt_draft: String,
     pub status_banner: String,
     pub repo_title: String,
+    pub commit_log_rows: Vec<String>,
     pub viewport_px: [u32; 2],
     pub scale_factor: f32,
     pub vcs_area: AreaId,
@@ -84,13 +93,37 @@ pub struct WorkstationApp {
 
 impl Default for WorkstationApp {
     fn default() -> Self {
-        Self::new_three_space([1280, 720])
+        Self::new_tabbed([1280, 720])
     }
 }
 
 impl WorkstationApp {
-    /// Initializes a `[SpaceVcs | SpaceEditor | SpaceAgent]` 3-way split workstation shell ready
-    /// for live repository hydration or immediate interactive editing.
+    /// Initializes the workstation with **each tool on its own dedicated full-viewport tab**
+    /// (`1: Code`, `2: Drongo`, `3: Agent`, `4: Terminal`, `5: Command`), starting on `1: Code`.
+    #[must_use]
+    pub fn new_tabbed(viewport_px: [u32; 2]) -> Self {
+        let clamped_vp = [viewport_px[0].max(1), viewport_px[1].max(1)];
+        let mut shell = WorkstationShell::new();
+        let root_area = shell.mesh.area_ids().first().copied().unwrap_or(AreaId(0));
+        shell.switch_area_space(root_area, SpaceKind::Editor);
+
+        seed_starter_vcs(&mut shell);
+        seed_starter_editor(&mut shell, root_area);
+        seed_starter_agent(&mut shell);
+        seed_starter_terminal(&mut shell, root_area);
+        seed_starter_command_centre(&mut shell, "interlinked");
+
+        Self::from_seeded_shell(
+            shell,
+            clamped_vp,
+            (root_area, root_area, root_area, root_area),
+            "Ready -- Tabbed Workstation [1:Code | 2:Drongo | 3:Agent | 4:Terminal | 5:Command]"
+                .to_owned(),
+        )
+    }
+
+    /// Initializes a `[SpaceVcs | SpaceEditor | SpaceAgent]` 3-way side-by-side split shell
+    /// (retained for planar splitter & multi-pane workflows).
     #[must_use]
     pub fn new_three_space(viewport_px: [u32; 2]) -> Self {
         let clamped_vp = [viewport_px[0].max(1), viewport_px[1].max(1)];
@@ -111,17 +144,34 @@ impl WorkstationApp {
         seed_starter_editor(&mut shell, editor_area);
         seed_starter_agent(&mut shell);
 
+        Self::from_seeded_shell(
+            shell,
+            clamped_vp,
+            (editor_area, vcs_area, editor_area, agent_area),
+            "Ready -- [SpaceVcs | SpaceEditor | SpaceAgent]".to_owned(),
+        )
+    }
+
+    fn from_seeded_shell(
+        shell: WorkstationShell,
+        viewport_px: [u32; 2],
+        areas: (AreaId, AreaId, AreaId, AreaId),
+        status_banner: String,
+    ) -> Self {
+        let (focused_area, vcs_area, editor_area, agent_area) = areas;
         Self {
             shell,
             ui: UiEngine::new(),
+            overlay_ui: UiEngine::new(),
             rhi: NullRhiBackend::new(),
-            focused_area: editor_area,
+            focused_area,
             splitter_drag: None,
             show_quick_ask_hud: false,
             prompt_draft: String::new(),
-            status_banner: "Ready -- [SpaceVcs | SpaceEditor | SpaceAgent]".to_owned(),
+            status_banner,
             repo_title: "interlinked".to_owned(),
-            viewport_px: clamped_vp,
+            commit_log_rows: Vec::new(),
+            viewport_px,
             scale_factor: 1.0,
             vcs_area,
             editor_area,
@@ -143,10 +193,53 @@ impl WorkstationApp {
         }
     }
 
-    /// Updates the displayed repository title in the top workstation bar.
+    /// Updates the displayed repository title in the top workstation bar and Command Centre tab.
     pub fn set_repo_title(&mut self, title: impl Into<String>) {
-        self.repo_title = sanitize_ascii_line(&title.into(), 64);
+        let clean = sanitize_ascii_line(&title.into(), 64);
+        seed_starter_command_centre(&mut self.shell, &clean);
+        self.repo_title = clean;
         self.overlay_dirty = true;
+    }
+
+    /// Populates human-readable commit history rows (`"<short_sha> <subject>"`) for `2: Drongo`.
+    pub fn set_commit_log_rows(&mut self, rows: Vec<String>) {
+        self.commit_log_rows = rows;
+        self.overlay_dirty = true;
+    }
+
+    /// Switches the focused workspace tab (or focused split area) to `target_space`.
+    pub fn switch_tab(&mut self, target_space: SpaceKind) {
+        self.shell
+            .switch_area_space(self.focused_area, target_space);
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_WORKSPACE,
+            action: NotifierAction::WorkspaceLayout,
+            target: None,
+        });
+        self.status_banner = format!("Active Tab -> {}", tool_tab_title(target_space));
+        self.overlay_dirty = true;
+        self.force_full_damage = true;
+    }
+
+    /// Cycles forward (`reverse = false`) or backward (`reverse = true`) through the 5 tool tabs.
+    pub fn cycle_tab(&mut self, reverse: bool) {
+        let current = self.focused_space();
+        let cur_idx = TOOL_TABS
+            .iter()
+            .position(|&(k, _, _)| k == current)
+            .unwrap_or(0);
+        let next_idx = if reverse {
+            (cur_idx + TOOL_TABS.len() - 1) % TOOL_TABS.len()
+        } else {
+            (cur_idx + 1) % TOOL_TABS.len()
+        };
+        self.switch_tab(TOOL_TABS[next_idx].0);
+    }
+
+    /// Returns `true` if a live piped [`TerminalSession`] is already attached to `area_id`.
+    #[must_use]
+    pub fn has_terminal_session(&self, area_id: AreaId) -> bool {
+        self.terminal_sessions.contains_key(&area_id)
     }
 
     /// Opens a file buffer inside `self.editor_area` and positions the caret at the end of the file.
@@ -208,10 +301,17 @@ impl WorkstationApp {
         events: &[WindowEvent],
         presenter: &mut dyn FramePresenter,
     ) -> WindowControlFlow {
-        if events
-            .iter()
-            .any(|ev| matches!(ev, WindowEvent::CloseRequested))
-        {
+        if events.iter().any(|ev| {
+            matches!(ev, WindowEvent::CloseRequested)
+                || matches!(
+                    ev,
+                    WindowEvent::Key {
+                        code: KeyCode::Char('q' | 'Q'),
+                        pressed: true,
+                        modifiers,
+                    } if modifiers.ctrl && !modifiers.alt && !modifiers.shift
+                )
+        }) {
             return WindowControlFlow::Exit;
         }
 
@@ -283,6 +383,7 @@ impl WorkstationApp {
     fn on_pointer_moved(&mut self, x: f32, y: f32) {
         self.pointer_px = [x, y];
         self.ui.set_pointer([x, y], self.pointer_down);
+        self.overlay_ui.set_pointer([x, y], self.pointer_down);
         let Some(drag) = self.splitter_drag else {
             return;
         };
@@ -315,6 +416,7 @@ impl WorkstationApp {
         }
         self.pointer_down = pressed;
         self.ui.set_pointer([x, y], pressed);
+        self.overlay_ui.set_pointer([x, y], pressed);
         if !pressed {
             self.splitter_drag = None;
             return;
@@ -322,6 +424,13 @@ impl WorkstationApp {
 
         let ix = x.round() as i32;
         let iy = y.round() as i32;
+        let (top_h, _, _) = WorkstationShell::bar_layout_px(self.viewport_px, self.scale_factor);
+
+        if let Some(tab_space) = hit_test_tool_tab(ix, iy, top_h, self.scale_factor) {
+            self.switch_tab(tab_space);
+            return;
+        }
+
         if self.shell.mesh.override_mode() == ScreenOverrideMode::None
             && let Some(hit) =
                 hit_test_interior_splitter(&self.shell.mesh, ix, iy, SPLITTER_HIT_TOLERANCE_PX)
@@ -330,16 +439,76 @@ impl WorkstationApp {
             return;
         }
 
-        if let Some(hit_area) = find_visible_area_at(&self.shell.mesh, ix, iy)
-            && hit_area != self.focused_area
-        {
-            self.focused_area = hit_area;
-            self.status_banner = format!(
-                "Focused area #{} ({})",
-                hit_area.0,
-                self.focused_space().label()
-            );
-            self.overlay_dirty = true;
+        if let Some(hit_area) = find_visible_area_at(&self.shell.mesh, ix, iy) {
+            if hit_area != self.focused_area {
+                self.focused_area = hit_area;
+                self.status_banner = format!(
+                    "Focused area #{} ({})",
+                    hit_area.0,
+                    self.focused_space().label()
+                );
+                self.overlay_dirty = true;
+            }
+            self.try_handle_sidebar_click(hit_area, ix, iy);
+        }
+    }
+
+    fn try_handle_sidebar_click(&mut self, area_id: AreaId, ix: i32, iy: i32) {
+        let Some(area) = self.shell.mesh.area(area_id) else {
+            return;
+        };
+        let kind = area.active_space();
+        let nav_rect = area.region(RegionSlot::Navigation).rect_px;
+
+        match kind {
+            SpaceKind::Editor => {
+                let files = self
+                    .shell
+                    .editor(area_id)
+                    .map(|e| e.open_buffer_paths(EDITOR_NAV_MAX_FILES))
+                    .unwrap_or_default();
+                if let Some(idx) =
+                    hit_test_editor_nav_file_index(ix, iy, nav_rect, files.len(), self.scale_factor)
+                    && let Some((bid, path)) = files.get(idx)
+                    && self.shell.editor_mut(area_id).set_active_buffer(*bid)
+                {
+                    self.shell.emit_notifier(Notifier {
+                        mask: NotifierMask::ND_BUFFER,
+                        action: NotifierAction::SelectionChanged,
+                        target: None,
+                    });
+                    self.status_banner = format!("Opened {path}");
+                    self.overlay_dirty = true;
+                    self.force_full_damage = true;
+                }
+            }
+            SpaceKind::Vcs => {
+                let mut layers = self.shell.vcs.state().layers.clone();
+                if let Some(idx) =
+                    hit_test_vcs_nav_layer_index(ix, iy, nav_rect, layers.len(), self.scale_factor)
+                    && let Some(layer) = layers.get_mut(idx)
+                {
+                    layer.muted = !layer.muted;
+                    let msg_txt = format!(
+                        "Track '{}' -> {}",
+                        layer.name,
+                        if layer.muted { "MUTED" } else { "ACTIVE" }
+                    );
+                    let facts = PreparedVcsFacts {
+                        lane_slices: self.shell.vcs.state().visible_lanes.clone(),
+                        ..PreparedVcsFacts::default()
+                    };
+                    let _ = self.shell.vcs.dispatch(VcsMsg::SetLayers(layers), &facts);
+                    self.shell.emit_notifier(Notifier {
+                        mask: NotifierMask::ND_VCS,
+                        action: NotifierAction::PropertyMutated,
+                        target: None,
+                    });
+                    self.status_banner = msg_txt;
+                    self.overlay_dirty = true;
+                }
+            }
+            SpaceKind::Agent | SpaceKind::Terminal | SpaceKind::CommandCentre => {}
         }
     }
 
@@ -413,26 +582,29 @@ impl WorkstationApp {
             self.handle_escape_key();
             return;
         }
+        if modifiers.ctrl && code == KeyCode::Tab {
+            self.cycle_tab(modifiers.shift);
+            return;
+        }
+        if (modifiers.ctrl || modifiers.alt)
+            && let Some(tab_space) = digit_to_tool_tab(code)
+        {
+            self.switch_tab(tab_space);
+            return;
+        }
         if modifiers.ctrl && code == KeyCode::Space {
             let mode = self.shell.toggle_maximize_area(self.focused_area);
             self.status_banner = match mode {
                 ScreenOverrideMode::Maximized(a) => format!("Maximized area #{} (Ctrl+Space)", a.0),
                 ScreenOverrideMode::DistractionFree(a) => format!("Distraction-free area #{}", a.0),
-                ScreenOverrideMode::None => "Restored 3-Space planar split".to_owned(),
+                ScreenOverrideMode::None => "Restored workspace layout".to_owned(),
             };
             self.overlay_dirty = true;
             self.force_full_damage = true;
             return;
         }
         if let Some(target_space) = fkey_to_space(code) {
-            self.shell
-                .switch_area_space(self.focused_area, target_space);
-            self.status_banner = format!(
-                "Switched area #{} -> {}",
-                self.focused_area.0,
-                target_space.label()
-            );
-            self.overlay_dirty = true;
+            self.switch_tab(target_space);
             return;
         }
         if modifiers.alt && matches!(code, KeyCode::Char('/' | '?')) {
@@ -499,7 +671,7 @@ impl WorkstationApp {
             return;
         }
         match code {
-            KeyCode::Tab => self.ui.press_tab(modifiers.shift),
+            KeyCode::Tab => self.overlay_ui.press_tab(modifiers.shift),
             KeyCode::Backspace => self.on_backspace(),
             KeyCode::Enter => self.on_enter(),
             _ => {}
@@ -507,8 +679,9 @@ impl WorkstationApp {
     }
 
     fn is_ui_text_input_focused(&self) -> bool {
-        self.ui.slabs().focus.focused().is_some_and(|node| {
-            self.ui.slabs().a11y.roles.get(node.slot()).copied() == Some(A11yRole::TextInput)
+        self.overlay_ui.slabs().focus.focused().is_some_and(|node| {
+            self.overlay_ui.slabs().a11y.roles.get(node.slot()).copied()
+                == Some(A11yRole::TextInput)
         })
     }
 
@@ -516,7 +689,7 @@ impl WorkstationApp {
         if text.is_empty() {
             return;
         }
-        self.ui.push_text_input(text);
+        self.overlay_ui.push_text_input(text);
 
         if self.show_quick_ask_hud || self.focused_space() == SpaceKind::Agent {
             if !self.is_ui_text_input_focused() {
@@ -542,7 +715,7 @@ impl WorkstationApp {
     }
 
     fn on_backspace(&mut self) {
-        self.ui.press_backspace();
+        self.overlay_ui.press_backspace();
 
         if self.show_quick_ask_hud || self.focused_space() == SpaceKind::Agent {
             if !self.is_ui_text_input_focused() {
@@ -568,7 +741,7 @@ impl WorkstationApp {
     }
 
     fn on_enter(&mut self) {
-        self.ui.press_enter();
+        self.overlay_ui.press_enter();
 
         if self.show_quick_ask_hud {
             self.submit_quick_ask_query();
@@ -586,7 +759,7 @@ impl WorkstationApp {
                     self.emit_editor_edit_notifier();
                 }
             }
-            SpaceKind::Terminal => self.forward_terminal_input(b"\n"),
+            SpaceKind::Terminal => self.forward_terminal_input(b"\r\n"),
             SpaceKind::Vcs | SpaceKind::CommandCentre => {}
         }
     }
@@ -636,6 +809,28 @@ impl WorkstationApp {
                 synthetic: false,
             },
         });
+
+        let active_file = self
+            .shell
+            .editor(self.editor_area)
+            .and_then(|e| e.active_path())
+            .unwrap_or(STARTER_EDITOR_PATH)
+            .to_owned();
+        let commits = self.shell.vcs.state().visible_lanes.len().max(1);
+        let reply = format!(
+            "Workspace '{}' ready (active file: {active_file}, {commits} commits indexed).",
+            self.repo_title
+        );
+        self.shell.agent.apply_wal_delta(WalEventDelta::UpsertPart {
+            turn,
+            part: PartSeq(1),
+            payload: SpacePart::Prose {
+                text: reply,
+                is_user: false,
+                synthetic: false,
+            },
+        });
+
         self.shell.emit_notifier(Notifier {
             mask: NotifierMask::ND_AGENT,
             action: NotifierAction::StreamDelta,
@@ -694,7 +889,7 @@ impl WorkstationApp {
         if shell_frame.skipped_idle
             && !self.overlay_dirty
             && !self.force_full_damage
-            && self.ui.is_idle()
+            && self.overlay_ui.is_idle()
             && self.has_presented_once
         {
             return;
@@ -727,7 +922,7 @@ impl WorkstationApp {
         };
 
         let [w, h] = self.viewport_px;
-        let fresh_rgba = self.ui.rasterize_tier_c_rgba8(w, h, &combined);
+        let fresh_rgba = self.overlay_ui.rasterize_tier_c_rgba8(w, h, &combined);
         let expected_bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
         if self.framebuffer_rgba8.len() != expected_bytes || !self.has_presented_once {
             self.framebuffer_rgba8 = fresh_rgba;
@@ -816,10 +1011,14 @@ impl WorkstationApp {
         } else {
             1.0
         };
+        if self.overlay_dirty {
+            self.overlay_ui.request_repaint();
+        }
         let mut ctx = OverlayBuildCtx {
             shell: &self.shell,
             repo_title: &self.repo_title,
             status_banner: &self.status_banner,
+            commit_log_rows: &self.commit_log_rows,
             prompt_draft: &mut self.prompt_draft,
             focused_area: self.focused_area,
             show_quick_ask_hud: self.show_quick_ask_hud,
@@ -828,9 +1027,21 @@ impl WorkstationApp {
             viewport_px: self.viewport_px,
             scale: safe_scale,
         };
-        self.ui.build_frame(self.viewport_px, safe_scale, |ui| {
-            build_overlay_tree(ui, &mut ctx);
-        })
+        self.overlay_ui
+            .build_frame(self.viewport_px, safe_scale, |ui| {
+                build_overlay_tree(ui, &mut ctx);
+            })
+    }
+}
+
+const fn digit_to_tool_tab(code: KeyCode) -> Option<SpaceKind> {
+    match code {
+        KeyCode::Char('1') => Some(SpaceKind::Editor),
+        KeyCode::Char('2') => Some(SpaceKind::Vcs),
+        KeyCode::Char('3') => Some(SpaceKind::Agent),
+        KeyCode::Char('4') => Some(SpaceKind::Terminal),
+        KeyCode::Char('5') => Some(SpaceKind::CommandCentre),
+        _ => None,
     }
 }
 
@@ -840,6 +1051,7 @@ const fn fkey_to_space(code: KeyCode) -> Option<SpaceKind> {
         KeyCode::F2 => Some(SpaceKind::Editor),
         KeyCode::F3 => Some(SpaceKind::Agent),
         KeyCode::F4 => Some(SpaceKind::Terminal),
+        KeyCode::F5 => Some(SpaceKind::CommandCentre),
         _ => None,
     }
 }
@@ -1047,6 +1259,21 @@ fn seed_starter_agent(shell: &mut WorkstationShell) {
         required_primitives: PrimitiveSet::default(),
         autonomy_tier: 1,
         assumption_deps: vec![AssumptionId([3; 16])],
-        contract: "Verify 3-Space invariants".to_owned(),
+        contract: "Verify workstation invariants".to_owned(),
     });
+}
+
+fn seed_starter_terminal(shell: &mut WorkstationShell, area_id: AreaId) {
+    shell
+        .terminal_mut(area_id)
+        .feed_bytes(b"Interlinked Mia Terminal (VT500) -- type a command and press Enter\r\n");
+}
+
+fn seed_starter_command_centre(shell: &mut WorkstationShell, project_name: &str) {
+    let mut tx = DataCoreTx::begin(shell.history.current());
+    tx.mutate_command_centre(|cc| {
+        cc.mounted_projects = vec![project_name.to_owned()];
+        cc.active_project_index = 0;
+    });
+    shell.history.commit_tx(tx, &mut shell.bus);
 }

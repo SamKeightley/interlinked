@@ -602,3 +602,86 @@ fn verify_bmp_bgra32_artifact(width: u32, height: u32, rgba8: &[u8]) {
         "expected multi-panel UI + text colors in rasterized framebuffer"
     );
 }
+
+#[test]
+fn sp07_tabbed_workstation_per_tool_tabs_mouse_and_keyboard_switching() {
+    use mia_gui::app_runner::overlays::{TOOL_TABS, tab_button_rect_px};
+
+    let mut app = WorkstationApp::new_tabbed([960, 540]);
+    let _ = app.open_editor_file("src/alpha.rs", "pub fn alpha() -> u32 { 1 }\n");
+    let _ = app.open_editor_file("src/beta.rs", "pub fn beta() -> u32 { 2 }\n");
+    assert_eq!(app.shell.mesh.visible_area_ids().len(), 1);
+    assert_eq!(app.focused_space(), SpaceKind::Editor);
+
+    let (top_h, _, _) = mia_gui::WorkstationShell::bar_layout_px([960, 540], 1.0);
+    let mut visited_spaces = Vec::new();
+    let click_batches: Vec<Vec<WindowEvent>> = (0..TOOL_TABS.len())
+        .map(|idx| {
+            let [rx, ry, rw, rh] = tab_button_rect_px(idx, top_h, 1.0);
+            let cx = (rx + rw / 2) as f32;
+            let cy = (ry + rh / 2) as f32;
+            vec![
+                WindowEvent::PointerButton {
+                    button: MouseButton::Left,
+                    pressed: true,
+                    x: cx,
+                    y: cy,
+                },
+                WindowEvent::PointerButton {
+                    button: MouseButton::Left,
+                    pressed: false,
+                    x: cx,
+                    y: cy,
+                },
+            ]
+        })
+        .collect();
+
+    let report = run_headless_window(
+        WindowConfig {
+            title: "SP-07 Tabbed Tool Switching".to_owned(),
+            width: 960,
+            height: 540,
+            max_frames: None,
+        },
+        &click_batches,
+        |events, presenter, _waker| {
+            let flow = app.handle_window_step(events, presenter);
+            visited_spaces.push(app.focused_space());
+            flow
+        },
+    );
+
+    assert_eq!(
+        visited_spaces,
+        vec![
+            SpaceKind::Editor,
+            SpaceKind::Vcs,
+            SpaceKind::Agent,
+            SpaceKind::Terminal,
+            SpaceKind::CommandCentre,
+        ]
+    );
+    assert_eq!(report.presents_submitted, 5);
+
+    // Ctrl+Tab wraps from 5: Command back to 1: Code, and Ctrl+3 jumps straight to 3: Agent.
+    let ctrl = ModifiersState {
+        ctrl: true,
+        ..ModifiersState::default()
+    };
+    let kbd_batches = vec![
+        vec![key_down(KeyCode::Tab, ctrl)],
+        vec![key_down(KeyCode::Char('3'), ctrl)],
+    ];
+    let _ = run_headless_window(
+        WindowConfig {
+            title: "SP-07 Tabbed Keyboard Switching".to_owned(),
+            width: 960,
+            height: 540,
+            max_frames: None,
+        },
+        &kbd_batches,
+        |events, presenter, _waker| app.handle_window_step(events, presenter),
+    );
+    assert_eq!(app.focused_space(), SpaceKind::Agent);
+}
