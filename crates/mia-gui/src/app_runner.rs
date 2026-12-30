@@ -159,10 +159,16 @@ impl WorkstationApp {
         status_banner: String,
     ) -> Self {
         let (focused_area, vcs_area, editor_area, agent_area) = areas;
+        let mut ui = UiEngine::new();
+        let mut overlay_ui = UiEngine::new();
+        if let Some(ttf) = mia_ui::TtfFont::system_monospace() {
+            ui.set_primary_ttf(ttf.clone());
+            overlay_ui.set_primary_ttf(ttf);
+        }
         Self {
             shell,
-            ui: UiEngine::new(),
-            overlay_ui: UiEngine::new(),
+            ui,
+            overlay_ui,
             rhi: NullRhiBackend::new(),
             focused_area,
             splitter_drag: None,

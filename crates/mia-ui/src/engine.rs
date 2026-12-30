@@ -185,6 +185,11 @@ impl UiEngine {
 
     /// Installs an optional pure-Rust parsed [`TtfFont`] for vector outline glyph rasterization.
     pub fn set_primary_ttf(&mut self, font: TtfFont) {
+        let base_adv = glyph_advance_5x7(b'M', 14.0).max(1.0);
+        let ttf_adv = font.char_advance_px('M', 14.0);
+        if ttf_adv > 0.0 {
+            self.slabs.text.advance_scale = (ttf_adv / base_adv).clamp(0.35, 2.5);
+        }
         self.primary_ttf = Some(font);
         self.explicit_external_dirty = true;
     }
@@ -803,10 +808,20 @@ impl UiEngine {
             .utf8_arena
             .get(s..s + caret_off)
             .unwrap_or(&[]);
-        let adv_x: f32 = bytes
-            .iter()
-            .map(|&b| glyph_advance_5x7(b, run.font_size_px) * scale)
-            .sum();
+        let adv_x: f32 = if let Some(ttf) = &self.primary_ttf {
+            std::str::from_utf8(bytes)
+                .map(|s| {
+                    s.chars()
+                        .map(|c| ttf.char_advance_px(c, run.font_size_px * scale))
+                        .sum()
+                })
+                .unwrap_or(0.0)
+        } else {
+            bytes
+                .iter()
+                .map(|&b| glyph_advance_5x7(b, run.font_size_px) * scale)
+                .sum()
+        };
         let cx = (origin[0] + adv_x).round();
         let cy = origin[1].round();
         let ch = line_h_px.round().max(8.0);
@@ -845,7 +860,10 @@ impl UiEngine {
 
         for ch in chars {
             if ch == ' ' || ch == '\t' {
-                pen_x += glyph_advance_5x7(ch as u8, phys_font_px);
+                pen_x += self.primary_ttf.as_ref().map_or_else(
+                    || glyph_advance_5x7(ch as u8, phys_font_px),
+                    |font| font.char_advance_px(ch, phys_font_px),
+                );
                 continue;
             }
             let packed = if let Some(ttf) = &self.primary_ttf {
@@ -882,7 +900,7 @@ impl UiEngine {
             return;
         }
         let gx = (pen[0] + g.bearing_px[0]).round();
-        let gy = (pen[1] + g.bearing_px[1].max(0.0)).round();
+        let gy = (pen[1] + g.bearing_px[1]).round();
         let z = self
             .bounds_tree
             .insert([gx as i32, gy as i32, gw as i32, gh as i32]);

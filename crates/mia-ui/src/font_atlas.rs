@@ -312,6 +312,31 @@ impl TtfFont {
         lookup_cmap_format4(&self.data, self.cmap_fmt4_offset, code as u16).unwrap_or(0)
     }
 
+    /// Computes exact horizontal advance in physical pixels for `ch` (including `' '` and `'\t'`).
+    #[must_use]
+    pub fn char_advance_px(&self, ch: char, font_size_px: f32) -> f32 {
+        if font_size_px <= 0.0 {
+            return 0.0;
+        }
+        if ch == '\t' {
+            return 4.0 * self.char_advance_px(' ', font_size_px);
+        }
+        if ch < ' ' {
+            return 0.0;
+        }
+        let scale = font_size_px / f32::from(self.units_per_em.max(1));
+        let (adv_fu, _) = self.horizontal_metrics(self.glyph_index(ch));
+        f32::from(adv_fu) * scale
+    }
+
+    /// Loads and caches the host OS developer monospace TrueType font once per process
+    /// (e.g. `consola.ttf` / `CascadiaMono.ttf` on Windows, `SFNSMono.ttf` / `Monaco.ttf` on macOS,
+    /// `DejaVuSansMono.ttf` / `LiberationMono-Regular.ttf` on Linux), honoring `INTERLINKED_FONT_PATH`.
+    #[must_use]
+    pub fn system_monospace() -> Option<Self> {
+        load_cached_system_monospace()
+    }
+
     /// Returns `(advance_width, left_side_bearing)` in font design units from `hmtx`.
     #[must_use]
     pub fn horizontal_metrics(&self, glyph_id: u16) -> (u16, i16) {
@@ -824,9 +849,9 @@ impl FontAtlas {
             return Some(found);
         }
 
-        let scale = (size_px / 7.0).max(1.0);
-        let gw = ((5.0 * scale).ceil() as u32).max(1);
-        let gh = ((7.0 * scale).ceil() as u32).max(1);
+        let scale = (size_px / 7.0).round().max(1.0);
+        let gw = ((5.0 * scale) as u32).max(1);
+        let gh = ((7.0 * scale) as u32).max(1);
         let [ax, ay] = self.allocate_shelf_rect(gw, gh)?;
 
         let ascii = if ch.is_ascii() { ch as u8 } else { 0x7F };
@@ -1012,13 +1037,18 @@ impl FontAtlas {
 
     fn rasterize_curves_mono(&mut self, ax: u32, ay: u32, gw: u32, gh: u32) {
         for py in 0..gh {
-            let sy = (py as f32) + 0.5;
             for px in 0..gw {
-                let sx = (px as f32) + 0.5;
-                let w = eval_quadratic_winding(sx, sy, &self.curve_scratch)
-                    .abs()
-                    .clamp(0.0, 1.0);
-                let a = (w * 255.0).round() as u8;
+                let mut acc = 0.0f32;
+                for vy in 0..2 {
+                    let sy = (py as f32) + ((vy as f32) + 0.5) * 0.5;
+                    for vx in 0..2 {
+                        let sx = (px as f32) + ((vx as f32) + 0.5) * 0.5;
+                        acc += eval_quadratic_winding(sx, sy, &self.curve_scratch)
+                            .abs()
+                            .clamp(0.0, 1.0);
+                    }
+                }
+                let a = ((acc * 0.25) * 255.0).round() as u8;
                 self.write_texel(ax + px, ay + py, [255, 255, 255, a]);
             }
         }
@@ -1028,12 +1058,16 @@ impl FontAtlas {
         let sub_w = (gw as usize) * 3 + 5;
         let mut sub_row = vec![0.0f32; sub_w];
         for py in 0..gh {
-            let sy = (py as f32) + 0.5;
-            for (si, slot) in sub_row.iter_mut().enumerate() {
-                let sx = ((si as f32) - 1.5) / 3.0;
-                *slot = eval_quadratic_winding(sx, sy, &self.curve_scratch)
-                    .abs()
-                    .clamp(0.0, 1.0);
+            sub_row.fill(0.0);
+            for vy in 0..4 {
+                let sy = (py as f32) + ((vy as f32) + 0.5) * 0.25;
+                for (si, slot) in sub_row.iter_mut().enumerate() {
+                    let sx = ((si as f32) - 1.5) / 3.0;
+                    *slot += eval_quadratic_winding(sx, sy, &self.curve_scratch)
+                        .abs()
+                        .clamp(0.0, 1.0)
+                        * 0.25;
+                }
             }
             for px in 0..gw {
                 let base = (px as usize) * 3 + 3;
@@ -1151,7 +1185,10 @@ impl FontAtlas {
                 continue;
             }
             if ch == ' ' || ch == '\t' {
-                pen_x += glyph_advance_5x7(ch as u8, phys_font_px);
+                pen_x += ttf.map_or_else(
+                    || glyph_advance_5x7(ch as u8, phys_font_px),
+                    |font| font.char_advance_px(ch, phys_font_px),
+                );
                 continue;
             }
             let packed = if let Some(font) = ttf {
@@ -1180,7 +1217,7 @@ fn glyph_to_instance(g: AtlasGlyph, ch: char, spec: GlyphRunSpec) -> Option<Uber
         return None;
     }
     let gx = (spec.origin_px[0] + g.bearing_px[0]).round();
-    let gy = (spec.origin_px[1] + g.bearing_px[1].max(0.0)).round();
+    let gy = (spec.origin_px[1] + g.bearing_px[1]).round();
     let kind = if g.is_subpixel {
         PrimKind::GlyphSubpixel
     } else {
@@ -1196,6 +1233,66 @@ fn glyph_to_instance(g: AtlasGlyph, ch: char, spec: GlyphRunSpec) -> Option<Uber
         kind_tex_flags: pack_kind_tex_flags(kind, 0, 0.0),
         z_order: spec.z_order,
     })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_cached_system_monospace() -> Option<TtfFont> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_cached_system_monospace() -> Option<TtfFont> {
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    static CACHED: OnceLock<Option<TtfFont>> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let mut candidates = Vec::with_capacity(12);
+            if let Ok(custom) = std::env::var("INTERLINKED_FONT_PATH")
+                && !custom.trim().is_empty()
+            {
+                candidates.push(PathBuf::from(custom));
+            }
+            if let Ok(windir) = std::env::var("WINDIR") {
+                for name in [
+                    "consola.ttf",
+                    "CascadiaMono.ttf",
+                    "CascadiaCode.ttf",
+                    "cour.ttf",
+                    "segoeui.ttf",
+                ] {
+                    candidates.push(PathBuf::from(&windir).join("Fonts").join(name));
+                }
+            }
+            for path in [
+                r"C:\Windows\Fonts\consola.ttf",
+                r"C:\Windows\Fonts\CascadiaMono.ttf",
+                r"C:\Windows\Fonts\CascadiaCode.ttf",
+                r"C:\Windows\Fonts\cour.ttf",
+                "/System/Library/Fonts/SFNSMono.ttf",
+                "/System/Library/Fonts/Monaco.ttf",
+                "/Library/Fonts/Courier New.ttf",
+                "/System/Library/Fonts/Supplemental/Courier New.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+                "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+            ] {
+                candidates.push(PathBuf::from(path));
+            }
+
+            for path in candidates {
+                if let Ok(bytes) = std::fs::read(&path)
+                    && let Some(parsed) = TtfFont::parse(&bytes)
+                {
+                    return Some(parsed);
+                }
+            }
+            None
+        })
+        .clone()
 }
 
 #[cfg(test)]

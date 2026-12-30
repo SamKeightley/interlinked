@@ -532,10 +532,12 @@ pub fn wrap_text_run_against_width(text_slab: &mut TextSlab, run_id: u32, max_wi
     let start = run.byte_offset as usize;
     let end = start.saturating_add(run.byte_len as usize);
     let first_line = text_slab.wrapped_lines.len() as u32;
+    let adv_scale = text_slab.advance_scale.max(0.25);
     let emitted = emit_wrapped_spans(
         &text_slab.utf8_arena,
         start..end,
         run.font_size_px,
+        adv_scale,
         max_width.max(1.0),
         &mut text_slab.wrapped_lines,
     );
@@ -550,6 +552,7 @@ fn emit_wrapped_spans(
     arena: &[u8],
     range: std::ops::Range<usize>,
     font_size_px: f32,
+    adv_scale: f32,
     max_width: f32,
     out_lines: &mut Vec<WrappedLineSpan>,
 ) -> u32 {
@@ -560,7 +563,7 @@ fn emit_wrapped_spans(
     let mut emitted = 0u32;
     while pos < bytes.len() {
         let (next_pos, span, trailing_nl) =
-            scan_next_wrapped_line(bytes, pos, font_size_px, max_width);
+            scan_next_wrapped_line(bytes, pos, font_size_px, adv_scale, max_width);
         out_lines.push(span);
         emitted += 1;
         pos = next_pos;
@@ -580,6 +583,7 @@ fn scan_next_wrapped_line(
     bytes: &[u8],
     line_start: usize,
     font_size_px: f32,
+    adv_scale: f32,
     max_width: f32,
 ) -> (usize, WrappedLineSpan, bool) {
     let mut pos = line_start;
@@ -600,7 +604,7 @@ fn scan_next_wrapped_line(
             pos += 1;
             continue;
         }
-        let adv = glyph_advance_5x7(b, font_size_px);
+        let adv = glyph_advance_5x7(b, font_size_px) * adv_scale;
         if (line_w + adv) > max_width && pos > line_start && (b & 0xC0) != 0x80 {
             if let Some((brk_pos, brk_w)) = last_break {
                 let span = WrappedLineSpan {

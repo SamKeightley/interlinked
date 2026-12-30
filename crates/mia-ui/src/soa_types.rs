@@ -769,6 +769,8 @@ pub struct TextSlab {
     pub runs: Vec<RetainedTextRun>,
     /// Wrapped line slices generated during layout `PassFitY`.
     pub wrapped_lines: Vec<WrappedLineSpan>,
+    /// Horizontal metric ratio relative to fallback `5x7` (`1.0` for `5x7`, `~0.64` for TrueType monospace).
+    pub advance_scale: f32,
 }
 
 impl Default for TextSlab {
@@ -785,6 +787,7 @@ impl TextSlab {
             utf8_arena: Vec::with_capacity(128 * 1024),
             runs: Vec::with_capacity(2_048),
             wrapped_lines: Vec::with_capacity(4_096),
+            advance_scale: 1.0,
         }
     }
 

@@ -210,7 +210,7 @@ fn render_top_bar_overlay(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rec
                         emit_tool_tab_pill(ui, idx, label, kind == active_space, accent);
                     }
                     ui.spacer();
-                    ui.label_styled(&right_hint, 10.5, 0x8AAD_F4FF);
+                    ui.label_styled(&right_hint, 12.5, 0x8AAD_F4FF);
                 },
             );
         },
@@ -232,13 +232,13 @@ fn emit_tool_tab_pill(
     let style = Style {
         layout: BoxSpec::row()
             .fixed(TAB_WIDTH_LOGICAL, TAB_HEIGHT_LOGICAL)
-            .pad_xy(10.0, 4.0)
+            .pad_xy(10.0, 3.0)
             .align_center(),
         visual: VisualStyle::solid(bg).radius(5.0).border(bw, border),
     };
     let key = format!("tool_tab_{idx}");
     ui.panel(&key, style, |ui| {
-        ui.label_styled(label, 11.0, text_col);
+        ui.label_styled(label, 13.0, text_col);
     });
 }
 
@@ -280,9 +280,9 @@ fn render_bottom_status_overlay(
                     .gap(8.0)
                     .align_center(),
                 |ui| {
-                    ui.label_styled(&banner, 10.5, 0xA6DA_95FF);
+                    ui.label_styled(&banner, 12.0, 0xA6DA_95FF);
                     ui.spacer();
-                    ui.label_styled(&right_meta, 10.5, 0xA5AD_CBFF);
+                    ui.label_styled(&right_meta, 12.0, 0xA5AD_CBFF);
                 },
             );
         },
@@ -351,12 +351,12 @@ fn render_area_header(
                     .gap(10.0)
                     .align_center(),
                 |ui| {
-                    ui.label_styled(badge, 11.0, accent);
-                    ui.label_styled("|", 11.0, 0x494D_64FF);
-                    ui.label_styled(&title, 11.0, 0xEDEE_F5FF);
+                    ui.label_styled(badge, 13.0, accent);
+                    ui.label_styled("|", 13.0, 0x494D_64FF);
+                    ui.label_styled(&title, 13.0, 0xEDEE_F5FF);
                     ui.spacer();
                     if !focus_tag.is_empty() {
-                        ui.label_styled(focus_tag, 10.5, 0xEED4_9FFF);
+                        ui.label_styled(focus_tag, 12.0, 0xEED4_9FFF);
                     }
                 },
             );
@@ -416,7 +416,7 @@ fn render_area_nav(
 
 fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
     let st = shell.vcs.state();
-    ui.label_styled("DAW LAYERS (click)", 10.5, 0x98C3_79FF);
+    ui.label_styled("DAW LAYERS (click)", 12.0, 0x98C3_79FF);
     for (idx, layer) in st.layers.iter().take(5).enumerate() {
         let (state_badge, col) = if layer.muted {
             ("[M]", 0x6E73_8DFF)
@@ -436,7 +436,7 @@ fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
                 .with_height(Sizing::Fixed(16.0))
                 .align_center(),
             |ui| {
-                ui.label_styled(&row, 10.5, col);
+                ui.label_styled(&row, 12.0, col);
             },
         );
     }
@@ -446,11 +446,11 @@ fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
         st.clean_merged_count,
         st.superposition_cards.len()
     );
-    ui.label_styled(&mix, 10.5, 0xA5AD_CBFF);
+    ui.label_styled(&mix, 12.0, 0xA5AD_CBFF);
 }
 
 fn emit_editor_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid: AreaId) {
-    ui.label_styled("OPEN FILES", 10.5, 0x61AF_EFFF);
+    ui.label_styled("OPEN FILES", 12.0, 0x61AF_EFFF);
     if let Some(ed) = shell.editor(aid) {
         let active_id = ed.active_buffer_id();
         for (bid, path) in ed.open_buffer_paths(EDITOR_NAV_MAX_FILES) {
@@ -458,26 +458,26 @@ fn emit_editor_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid:
             let is_cur = Some(bid) == active_id;
             let prefix = if is_cur { "> " } else { "  " };
             let col = if is_cur { 0xFFFF_FFFF } else { 0xA5AD_CBFF };
-            let label = format!("{prefix}{}", sanitize_ascii_line(&short_name, 19));
+            let label = format!("{prefix}{}", sanitize_ascii_line(&short_name, 23));
             ui.row(
                 BoxSpec::row()
                     .fill_x()
                     .with_height(Sizing::Fixed(16.0))
                     .align_center(),
                 |ui| {
-                    ui.label_styled(&label, 10.0, col);
+                    ui.label_styled(&label, 12.0, col);
                 },
             );
         }
 
-        ui.label_styled("CST SYMBOLS", 10.5, 0x8AAD_F4FF);
+        ui.label_styled("CST SYMBOLS", 12.0, 0x8AAD_F4FF);
         let names = ed.active_symbol_names(7);
         if names.is_empty() {
-            ui.label_styled("  (no symbols)", 10.0, 0x6E73_8DFF);
+            ui.label_styled("  (no symbols)", 11.5, 0x6E73_8DFF);
         } else {
             for sym in names {
-                let label = format!("  fn {}", sanitize_ascii_line(&sym, 17));
-                ui.label_styled(&label, 10.0, 0xCAD3_F5FF);
+                let label = format!("  fn {}", sanitize_ascii_line(&sym, 19));
+                ui.label_styled(&label, 12.0, 0xCAD3_F5FF);
             }
         }
         ui.spacer();
@@ -486,7 +486,7 @@ fn emit_editor_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid:
             ed.active_diagnostic_count(),
             ed.trivia_sidecar.len()
         );
-        ui.label_styled(&meta, 10.0, 0x939A_B7FF);
+        ui.label_styled(&meta, 11.5, 0x939A_B7FF);
     }
 }
 
@@ -501,7 +501,7 @@ fn compact_sidebar_file_label(path: &str) -> String {
 }
 
 fn emit_agent_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
-    ui.label_styled("SWIMLANES", 10.5, 0xC678_DDFF);
+    ui.label_styled("SWIMLANES", 12.0, 0xC678_DDFF);
     let mut lane_rows = 0usize;
     for part in shell.agent.transcript_parts().values() {
         if lane_rows >= 7 {
@@ -520,62 +520,62 @@ fn emit_agent_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
                     WorkerTypestate::RefactorPure { .. } => "PURE",
                 };
                 let line = format!("W{:02x} L{autonomy_tier} [{ts}]", spec_id.0[0]);
-                ui.label_styled(&line, 10.5, 0xEDEE_F5FF);
+                ui.label_styled(&line, 12.0, 0xEDEE_F5FF);
                 lane_rows += 1;
             }
             SpacePart::Assumption(pill) => {
                 let line = format!(
                     "? {}: {}",
-                    sanitize_ascii_line(&pill.question_short, 10),
-                    sanitize_ascii_line(&pill.chosen_default, 8)
+                    sanitize_ascii_line(&pill.question_short, 11),
+                    sanitize_ascii_line(&pill.chosen_default, 9)
                 );
-                ui.label_styled(&line, 10.5, 0xE5C0_7BFF);
+                ui.label_styled(&line, 12.0, 0xE5C0_7BFF);
                 lane_rows += 1;
             }
             _ => {}
         }
     }
     ui.spacer();
-    ui.label_styled("Alt+/ Quick-Ask", 10.0, 0x8AAD_F4FF);
+    ui.label_styled("Alt+/ Quick-Ask", 11.5, 0x8AAD_F4FF);
 }
 
 fn emit_terminal_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid: AreaId) {
-    ui.label_styled("SESSION", 10.5, 0xE5C0_7BFF);
+    ui.label_styled("SESSION", 12.0, 0xE5C0_7BFF);
     if let Some(term) = shell.terminal(aid) {
         let snap = term.snapshot_visible_viewport();
         ui.label_styled(
             &format!("Grid: {}x{}", snap.cols, snap.rows),
-            10.5,
+            12.0,
             0xCAD3_F5FF,
         );
         ui.label_styled(
             &format!("Ring: {} rows", term.total_ring_rows()),
-            10.5,
+            12.0,
             0xA5AD_CBFF,
         );
         ui.label_styled(
             &format!("Cursor: ({}, {})", snap.cursor_row, snap.cursor_col),
-            10.0,
+            11.5,
             0x939A_B7FF,
         );
     }
     ui.spacer();
-    ui.label_styled("Type + Enter", 10.0, 0xA6DA_95FF);
+    ui.label_styled("Type + Enter", 11.5, 0xA6DA_95FF);
 }
 
 fn emit_command_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
-    ui.label_styled("WORKSPACES", 10.5, 0x56B6_C2FF);
+    ui.label_styled("WORKSPACES", 12.0, 0x56B6_C2FF);
     let snap = shell.history.current();
     if snap.command_centre.mounted_projects.is_empty() {
-        ui.label_styled("> interlinked", 10.5, 0xFFFF_FFFF);
+        ui.label_styled("> interlinked", 12.0, 0xFFFF_FFFF);
     } else {
         for (idx, proj) in snap.command_centre.mounted_projects.iter().enumerate() {
             let active = idx == snap.command_centre.active_project_index;
             let prefix = if active { "> " } else { "  " };
             let col = if active { 0xFFFF_FFFF } else { 0xCAD3_F5FF };
             ui.label_styled(
-                &format!("{prefix}{}", sanitize_ascii_line(proj, 18)),
-                10.5,
+                &format!("{prefix}{}", sanitize_ascii_line(proj, 20)),
+                12.0,
                 col,
             );
         }
@@ -673,10 +673,10 @@ fn emit_vcs_main_rows(
     let st = shell.vcs.state();
     let top = st.top_row as usize;
 
-    ui.col(BoxSpec::col().fill().pad_xy(8.0, 6.0).gap(4.0), |ui| {
+    ui.col(BoxSpec::col().fill().pad_xy(8.0, 6.0).gap(3.0), |ui| {
         if st.visible_lanes.is_empty() {
-            ui.label_styled("c00 [HEAD -> main] workspace clean", 11.5, 0xA6DA_95FF);
-            ui.label_styled("c01 [root] initial repository snapshot", 11.5, 0xA5AD_CBFF);
+            ui.label_styled("c00 [HEAD -> main] workspace clean", 13.5, 0xA6DA_95FF);
+            ui.label_styled("c01 [root] initial repository snapshot", 13.5, 0xA5AD_CBFF);
         } else {
             for slice in st.visible_lanes.iter().skip(top).take(max_lines.min(28)) {
                 let idx = slice.row as usize;
@@ -690,14 +690,14 @@ fn emit_vcs_main_rows(
                             slice.active_cols.len()
                         )
                     },
-                    |s| sanitize_ascii_line(s, 96),
+                    |s| sanitize_ascii_line(s, 118),
                 );
                 let col = if slice.row == 0 {
                     0xA6DA_95FF
                 } else {
                     0xD8DE_E9FF
                 };
-                ui.label_styled(&summary, 11.5, col);
+                ui.label_styled(&summary, 13.5, col);
             }
         }
         for card in st.superposition_cards.iter().take(2) {
@@ -707,7 +707,7 @@ fn emit_vcs_main_rows(
                 card.selected_variant + 1,
                 card.variants.len()
             );
-            ui.label_styled(&fork_txt, 11.0, 0xE5C0_7BFF);
+            ui.label_styled(&fork_txt, 13.0, 0xE5C0_7BFF);
         }
     });
 }
@@ -755,7 +755,7 @@ fn emit_editor_main_rows(
             } else {
                 0xE6E9_F4FF
             };
-            ui.label_styled(&numbered, 11.5, color);
+            ui.label_styled(&numbered, 14.0, color);
         }
     });
 }
@@ -785,11 +785,11 @@ fn render_agent_main_overlay(
             ui.col(BoxSpec::col().fill().pad_all(10.0).gap(5.0), |ui| {
                 ui.label_styled(
                     "AGENT CONVERSATION & ZERO-HISTORY WORKER WAL (type message below + press Enter)",
-                    10.5,
+                    12.5,
                     0x939A_B7FF,
                 );
                 for (text, color) in &lines {
-                    ui.label_styled(text, 11.5, *color);
+                    ui.label_styled(text, 13.5, *color);
                 }
                 ui.spacer();
                 let resp: TextInputResponse = ui.text_input("agent_prompt_input", draft);
@@ -870,7 +870,7 @@ fn emit_terminal_main_rows(
 ) {
     ui.col(BoxSpec::col().fill().pad_all(8.0).gap(3.0), |ui| {
         let Some(term) = shell.terminal(aid) else {
-            ui.label_styled("$ mia-terminal ready", 11.5, 0xA6DA_95FF);
+            ui.label_styled("$ mia-terminal ready", 14.0, 0xA6DA_95FF);
             return;
         };
         let snap = term.snapshot_visible_viewport();
@@ -878,14 +878,14 @@ fn emit_terminal_main_rows(
         for r in 0..snap.rows.min(max_lines.min(34)) {
             let line = snap.row_text(r);
             if !line.is_empty() {
-                ui.label_styled(&sanitize_ascii_line(&line, 110), 11.5, 0xD8DE_E9FF);
+                ui.label_styled(&sanitize_ascii_line(&line, 120), 14.0, 0xD8DE_E9FF);
                 emitted += 1;
             }
         }
         if emitted == 0 {
             ui.label_styled(
                 "$ mia-terminal (VT500 live shell -- type a command and press Enter)",
-                11.5,
+                14.0,
                 0xA6DA_95FF,
             );
         }
@@ -901,25 +901,25 @@ fn emit_command_centre_main(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, re
     ui.col(BoxSpec::col().fill().pad_all(14.0).gap(8.0), |ui| {
         ui.label_styled(
             &format!("PROJECT COMMAND CENTRE :: {repo_title}"),
-            13.0,
+            16.0,
             0x56B6_C2FF,
         );
         ui.label_styled(
             "Dedicated tab hosting the polymorphic SpaceCommandCentre plugin seam (Phase 7).",
-            11.0,
+            13.0,
             0xA5AD_CBFF,
         );
         ui.label_styled(
             &format!(
                 "Active Telemetry  --  Commits: {commits}  |  Drongo DAW Tracks: {layers}  |  Agent WAL Events: {wal_len}"
             ),
-            11.5,
+            13.5,
             0xA6DA_95FF,
         );
         if snap.command_centre.mounted_projects.is_empty() {
             ui.label_styled(
                 &format!("  [0] {repo_title} (active workspace)"),
-                11.5,
+                13.5,
                 0xEDEE_F5FF,
             );
         } else {
@@ -930,7 +930,7 @@ fn emit_command_centre_main(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, re
                     ""
                 };
                 let line = format!("  [{idx}] {}{tag}", sanitize_ascii_line(proj, 48));
-                ui.label_styled(&line, 11.5, 0xEDEE_F5FF);
+                ui.label_styled(&line, 13.5, 0xEDEE_F5FF);
             }
         }
     });
@@ -986,7 +986,7 @@ fn render_area_footer(
             ui.row(
                 BoxSpec::row().fill().pad_xy(10.0, 3.0).align_center(),
                 |ui| {
-                    ui.label_styled(&footer_text, 10.0, 0x939A_B7FF);
+                    ui.label_styled(&footer_text, 12.0, 0x939A_B7FF);
                 },
             );
         },
