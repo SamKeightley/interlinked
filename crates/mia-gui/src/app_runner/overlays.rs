@@ -13,6 +13,10 @@ const TAB_HEIGHT_LOGICAL: f32 = 22.0;
 const TAB_GAP_LOGICAL: f32 = 6.0;
 const TAB_TOP_PAD_LOGICAL: f32 = 3.0;
 
+/// Physical pixel row height matching [`crate::space_vcs::LaneDagRenderConfig::default_in`] (`22.0 px`).
+const VCS_DAG_ROW_HEIGHT_PX: f32 = 22.0;
+const CODE_LINE_HEIGHT_LOGICAL: f32 = 19.0;
+
 pub(crate) const EDITOR_NAV_MAX_FILES: usize = 8;
 const EDITOR_NAV_HEADER_Y_LOGICAL: f32 = 22.0;
 const EDITOR_NAV_ROW_STRIDE_LOGICAL: f32 = 19.0;
@@ -142,19 +146,57 @@ pub(super) fn build_overlay_tree(ui: &mut UiBuilder<'_>, ctx: &mut OverlayBuildC
 }
 
 pub(super) fn sanitize_ascii_line(raw: &str, max_chars: usize) -> String {
-    let mut out = String::with_capacity(raw.len().min(max_chars));
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut clean = String::with_capacity(raw.len().min(max_chars + 4));
     for ch in raw.chars() {
-        if out.len() >= max_chars {
-            break;
-        }
         match ch {
             '\r' | '\n' => {}
-            '\t' => out.push_str("    "),
-            ' '..='~' => out.push(ch),
-            _ => out.push('?'),
+            '\t' => clean.push_str("    "),
+            ' '..='~' => clean.push(ch),
+            _ => clean.push('?'),
         }
     }
-    out
+    if clean.len() <= max_chars {
+        return clean;
+    }
+    if max_chars <= 3 {
+        clean.truncate(max_chars);
+        return clean;
+    }
+    clean.truncate(max_chars - 3);
+    clean.push_str("...");
+    clean
+}
+
+/// Computes the maximum single-line character budget that comfortably fits inside `logical_w`
+/// after subtracting `pad_x`, leaving a clean margin before the right edge.
+#[must_use]
+fn max_chars_for_width(logical_w: f32, font_size_px: f32, pad_x: f32) -> usize {
+    let char_adv = (font_size_px * 0.58).max(4.0);
+    let usable = (logical_w - pad_x).max(0.0);
+    (usable / char_adv).floor() as usize
+}
+
+/// Emits a strictly single-line clipped row so text never soft-wraps or overlaps sibling rows.
+fn single_line_row(
+    ui: &mut UiBuilder<'_>,
+    row_height_logical: f32,
+    text: &str,
+    font_size_px: f32,
+    color_rgba: u32,
+) {
+    ui.row(
+        BoxSpec::row()
+            .fill_x()
+            .with_height(Sizing::Fixed(row_height_logical))
+            .align_center()
+            .clipped(true, true),
+        |ui| {
+            ui.label_styled(text, font_size_px, color_rgba);
+        },
+    );
 }
 
 fn place_at_px_rect(
@@ -190,7 +232,13 @@ fn render_top_bar_overlay(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rec
         .mesh
         .area(ctx.focused_area)
         .map_or(SpaceKind::Editor, crate::planar_mesh::ScrArea::active_space);
-    let right_hint = format!("{}  |  Ctrl+1..5 / Tab  |  Alt+/ Quick-Ask", ctx.repo_title);
+    let bar_logical_w = (rect_px[2] as f32) / ctx.scale;
+    let tabs_span_w = TAB_START_LOGICAL_X
+        + (TOOL_TABS.len() as f32) * TAB_WIDTH_LOGICAL
+        + ((TOOL_TABS.len() - 1) as f32) * TAB_GAP_LOGICAL;
+    let right_budget = max_chars_for_width(bar_logical_w - tabs_span_w, 12.0, 28.0);
+    let full_hint = format!("{}  |  Ctrl+1..5 / Tab  |  Alt+/ Quick-Ask", ctx.repo_title);
+    let right_hint = sanitize_ascii_line(&full_hint, right_budget);
 
     place_at_px_rect(
         ui,
@@ -199,20 +247,26 @@ fn render_top_bar_overlay(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rec
         ctx.scale,
         VisualStyle::solid(0x1316_1FFF),
         |ui| {
-            ui.row(
-                BoxSpec::row()
-                    .fill()
-                    .pad_xy(TAB_START_LOGICAL_X, TAB_TOP_PAD_LOGICAL)
-                    .gap(TAB_GAP_LOGICAL)
-                    .align_center(),
-                |ui| {
-                    for (idx, &(kind, label, accent)) in TOOL_TABS.iter().enumerate() {
-                        emit_tool_tab_pill(ui, idx, label, kind == active_space, accent);
-                    }
-                    ui.spacer();
-                    ui.label_styled(&right_hint, 12.5, 0x8AAD_F4FF);
-                },
-            );
+            let mut row_spec = BoxSpec::row()
+                .fill()
+                .gap(TAB_GAP_LOGICAL)
+                .align_center()
+                .clipped(true, true);
+            row_spec.pad = [
+                TAB_START_LOGICAL_X,
+                TAB_TOP_PAD_LOGICAL,
+                16.0,
+                TAB_TOP_PAD_LOGICAL,
+            ];
+            ui.row(row_spec, |ui| {
+                for (idx, &(kind, label, accent)) in TOOL_TABS.iter().enumerate() {
+                    emit_tool_tab_pill(ui, idx, label, kind == active_space, accent);
+                }
+                ui.spacer();
+                if !right_hint.is_empty() {
+                    ui.label_styled(&right_hint, 12.0, 0x8AAD_F4FF);
+                }
+            });
         },
     );
 }
@@ -233,7 +287,8 @@ fn emit_tool_tab_pill(
         layout: BoxSpec::row()
             .fixed(TAB_WIDTH_LOGICAL, TAB_HEIGHT_LOGICAL)
             .pad_xy(10.0, 3.0)
-            .align_center(),
+            .align_center()
+            .clipped(true, true),
         visual: VisualStyle::solid(bg).radius(5.0).border(bw, border),
     };
     let key = format!("tool_tab_{idx}");
@@ -258,13 +313,17 @@ fn render_bottom_status_overlay(
         ScreenOverrideMode::Maximized(_) => "MAXIMIZED",
         ScreenOverrideMode::DistractionFree(_) => "ZEN",
     };
-    let banner = sanitize_ascii_line(ctx.status_banner, 78);
-    let right_meta = format!(
+    let bar_logical_w = (rect_px[2] as f32) / ctx.scale;
+    let total_chars = max_chars_for_width(bar_logical_w, 12.0, 36.0);
+    let right_raw = format!(
         "{mode_tag} | Active: {} | WAL:{} | {:.2}x",
         tool_tab_title(active_space),
         ctx.shell.agent.wal_len(),
         ctx.scale
     );
+    let right_meta = sanitize_ascii_line(&right_raw, total_chars / 2);
+    let left_budget = total_chars.saturating_sub(right_meta.len() + 4);
+    let banner = sanitize_ascii_line(ctx.status_banner, left_budget);
 
     place_at_px_rect(
         ui,
@@ -273,18 +332,17 @@ fn render_bottom_status_overlay(
         ctx.scale,
         VisualStyle::solid(0x1114_1CFF),
         |ui| {
-            ui.row(
-                BoxSpec::row()
-                    .fill()
-                    .pad_xy(10.0, 4.0)
-                    .gap(8.0)
-                    .align_center(),
-                |ui| {
-                    ui.label_styled(&banner, 12.0, 0xA6DA_95FF);
-                    ui.spacer();
-                    ui.label_styled(&right_meta, 12.0, 0xA5AD_CBFF);
-                },
-            );
+            let mut row_spec = BoxSpec::row()
+                .fill()
+                .gap(12.0)
+                .align_center()
+                .clipped(true, true);
+            row_spec.pad = [12.0, 3.0, 16.0, 3.0];
+            ui.row(row_spec, |ui| {
+                ui.label_styled(&banner, 12.0, 0xA6DA_95FF);
+                ui.spacer();
+                ui.label_styled(&right_meta, 12.0, 0xA5AD_CBFF);
+            });
         },
     );
 }
@@ -333,8 +391,12 @@ fn render_area_header(
         SpaceKind::Terminal => ("TERMINAL", 0xE5C0_7BFF),
         SpaceKind::CommandCentre => ("COMMAND CENTRE", 0x56B6_C2FF),
     };
+    let hdr_logical_w = (rect_px[2] as f32) / ctx.scale;
+    let reserved_chars = badge.len() + focus_tag.len() + 6;
+    let detail_budget =
+        max_chars_for_width(hdr_logical_w, 13.0, 32.0).saturating_sub(reserved_chars);
     let detail = area_header_detail(ctx.shell, aid, kind);
-    let title = sanitize_ascii_line(&detail, 64);
+    let title = sanitize_ascii_line(&detail, detail_budget);
     let key = format!("area_hdr_{}", aid.0);
 
     place_at_px_rect(
@@ -344,22 +406,23 @@ fn render_area_header(
         ctx.scale,
         VisualStyle::solid(0x1B1F_2BFF),
         |ui| {
-            ui.row(
-                BoxSpec::row()
-                    .fill()
-                    .pad_xy(10.0, 4.0)
-                    .gap(10.0)
-                    .align_center(),
-                |ui| {
-                    ui.label_styled(badge, 13.0, accent);
+            let mut row_spec = BoxSpec::row()
+                .fill()
+                .gap(10.0)
+                .align_center()
+                .clipped(true, true);
+            row_spec.pad = [12.0, 3.0, 16.0, 3.0];
+            ui.row(row_spec, |ui| {
+                ui.label_styled(badge, 13.0, accent);
+                if !title.is_empty() {
                     ui.label_styled("|", 13.0, 0x494D_64FF);
                     ui.label_styled(&title, 13.0, 0xEDEE_F5FF);
-                    ui.spacer();
-                    if !focus_tag.is_empty() {
-                        ui.label_styled(focus_tag, 12.0, 0xEED4_9FFF);
-                    }
-                },
-            );
+                }
+                ui.spacer();
+                if !focus_tag.is_empty() {
+                    ui.label_styled(focus_tag, 12.0, 0xEED4_9FFF);
+                }
+            });
         },
     );
 }
@@ -392,6 +455,7 @@ fn render_area_nav(
     info: (AreaId, SpaceKind, [i32; 4]),
 ) {
     let (aid, kind, rect_px) = info;
+    let nav_chars = max_chars_for_width((rect_px[2] as f32) / ctx.scale, 12.0, 16.0).max(10);
     let key = format!("area_nav_{}", aid.0);
     place_at_px_rect(
         ui,
@@ -401,22 +465,26 @@ fn render_area_nav(
         VisualStyle::solid(0x161A_24FF),
         |ui| {
             ui.col(
-                BoxSpec::col().fill().pad_all(6.0).gap(3.0),
+                BoxSpec::col()
+                    .fill()
+                    .pad_all(6.0)
+                    .gap(2.0)
+                    .clipped(true, true),
                 |ui| match kind {
-                    SpaceKind::Vcs => emit_vcs_nav_labels(ui, ctx.shell),
-                    SpaceKind::Editor => emit_editor_nav_labels(ui, ctx.shell, aid),
-                    SpaceKind::Agent => emit_agent_nav_labels(ui, ctx.shell),
+                    SpaceKind::Vcs => emit_vcs_nav_labels(ui, ctx.shell, nav_chars),
+                    SpaceKind::Editor => emit_editor_nav_labels(ui, ctx.shell, aid, nav_chars),
+                    SpaceKind::Agent => emit_agent_nav_labels(ui, ctx.shell, nav_chars),
                     SpaceKind::Terminal => emit_terminal_nav_labels(ui, ctx.shell, aid),
-                    SpaceKind::CommandCentre => emit_command_nav_labels(ui, ctx.shell),
+                    SpaceKind::CommandCentre => emit_command_nav_labels(ui, ctx.shell, nav_chars),
                 },
             );
         },
     );
 }
 
-fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
+fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, max_chars: usize) {
     let st = shell.vcs.state();
-    ui.label_styled("DAW LAYERS", 12.0, 0x98C3_79FF);
+    single_line_row(ui, 18.0, "DAW LAYERS", 12.0, 0x98C3_79FF);
     for (idx, layer) in st.layers.iter().take(5).enumerate() {
         let (state_badge, col) = if layer.muted {
             ("[M]", 0x6E73_8DFF)
@@ -425,32 +493,33 @@ fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
         } else {
             ("[ON]", 0xCAD3_F5FF)
         };
-        let row = format!(
+        let raw = format!(
             "T{idx} {} {state_badge} ({})",
-            sanitize_ascii_line(&layer.name, 10),
+            layer.name,
             layer.deltas.len()
         );
-        ui.row(
-            BoxSpec::row()
-                .fill_x()
-                .with_height(Sizing::Fixed(18.0))
-                .align_center(),
-            |ui| {
-                ui.label_styled(&row, 12.0, col);
-            },
-        );
+        let row = sanitize_ascii_line(&raw, max_chars);
+        single_line_row(ui, 18.0, &row, 12.0, col);
     }
     ui.spacer();
-    let mix = format!(
-        "Clean:{}  Forks:{}",
-        st.clean_merged_count,
-        st.superposition_cards.len()
+    let mix = sanitize_ascii_line(
+        &format!(
+            "Clean:{} Forks:{}",
+            st.clean_merged_count,
+            st.superposition_cards.len()
+        ),
+        max_chars,
     );
-    ui.label_styled(&mix, 12.0, 0xA5AD_CBFF);
+    single_line_row(ui, 17.0, &mix, 11.5, 0xA5AD_CBFF);
 }
 
-fn emit_editor_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid: AreaId) {
-    ui.label_styled("OPEN FILES", 12.0, 0x61AF_EFFF);
+fn emit_editor_nav_labels(
+    ui: &mut UiBuilder<'_>,
+    shell: &WorkstationShell,
+    aid: AreaId,
+    max_chars: usize,
+) {
+    single_line_row(ui, 18.0, "OPEN FILES", 12.0, 0x61AF_EFFF);
     if let Some(ed) = shell.editor(aid) {
         let active_id = ed.active_buffer_id();
         for (bid, path) in ed.open_buffer_paths(EDITOR_NAV_MAX_FILES) {
@@ -458,35 +527,30 @@ fn emit_editor_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid:
             let is_cur = Some(bid) == active_id;
             let prefix = if is_cur { "> " } else { "  " };
             let col = if is_cur { 0xFFFF_FFFF } else { 0xA5AD_CBFF };
-            let label = format!("{prefix}{}", sanitize_ascii_line(&short_name, 23));
-            ui.row(
-                BoxSpec::row()
-                    .fill_x()
-                    .with_height(Sizing::Fixed(18.0))
-                    .align_center(),
-                |ui| {
-                    ui.label_styled(&label, 12.0, col);
-                },
-            );
+            let label = sanitize_ascii_line(&format!("{prefix}{short_name}"), max_chars);
+            single_line_row(ui, 18.0, &label, 12.0, col);
         }
 
-        ui.label_styled("CST SYMBOLS", 12.0, 0x8AAD_F4FF);
-        let names = ed.active_symbol_names(7);
+        single_line_row(ui, 18.0, "CST SYMBOLS", 12.0, 0x8AAD_F4FF);
+        let names = ed.active_symbol_names(8);
         if names.is_empty() {
-            ui.label_styled("  (no symbols)", 11.5, 0x6E73_8DFF);
+            single_line_row(ui, 17.0, "  (no symbols)", 11.5, 0x6E73_8DFF);
         } else {
             for sym in names {
-                let label = format!("  fn {}", sanitize_ascii_line(&sym, 19));
-                ui.label_styled(&label, 12.0, 0xCAD3_F5FF);
+                let label = sanitize_ascii_line(&format!("  fn {sym}"), max_chars);
+                single_line_row(ui, 17.0, &label, 12.0, 0xCAD3_F5FF);
             }
         }
         ui.spacer();
-        let meta = format!(
-            "Diag:{}  Trivia:{}",
-            ed.active_diagnostic_count(),
-            ed.trivia_sidecar.len()
+        let meta = sanitize_ascii_line(
+            &format!(
+                "Diag:{} Trivia:{}",
+                ed.active_diagnostic_count(),
+                ed.trivia_sidecar.len()
+            ),
+            max_chars,
         );
-        ui.label_styled(&meta, 11.5, 0x939A_B7FF);
+        single_line_row(ui, 17.0, &meta, 11.5, 0x939A_B7FF);
     }
 }
 
@@ -500,11 +564,11 @@ fn compact_sidebar_file_label(path: &str) -> String {
     }
 }
 
-fn emit_agent_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
-    ui.label_styled("SWIMLANES", 12.0, 0xC678_DDFF);
+fn emit_agent_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, max_chars: usize) {
+    single_line_row(ui, 18.0, "SWIMLANES", 12.0, 0xC678_DDFF);
     let mut lane_rows = 0usize;
     for part in shell.agent.transcript_parts().values() {
-        if lane_rows >= 7 {
+        if lane_rows >= 8 {
             break;
         }
         match part {
@@ -519,65 +583,70 @@ fn emit_agent_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
                     WorkerTypestate::AwaitingGreen { .. } => "GREEN",
                     WorkerTypestate::RefactorPure { .. } => "PURE",
                 };
-                let line = format!("W{:02x} L{autonomy_tier} [{ts}]", spec_id.0[0]);
-                ui.label_styled(&line, 12.0, 0xEDEE_F5FF);
+                let line = sanitize_ascii_line(
+                    &format!("W{:02x} L{autonomy_tier} [{ts}]", spec_id.0[0]),
+                    max_chars,
+                );
+                single_line_row(ui, 18.0, &line, 12.0, 0xEDEE_F5FF);
                 lane_rows += 1;
             }
             SpacePart::Assumption(pill) => {
-                let line = format!(
-                    "? {}: {}",
-                    sanitize_ascii_line(&pill.question_short, 11),
-                    sanitize_ascii_line(&pill.chosen_default, 9)
+                let line = sanitize_ascii_line(
+                    &format!("? {}: {}", pill.question_short, pill.chosen_default),
+                    max_chars,
                 );
-                ui.label_styled(&line, 12.0, 0xE5C0_7BFF);
+                single_line_row(ui, 18.0, &line, 12.0, 0xE5C0_7BFF);
                 lane_rows += 1;
             }
             _ => {}
         }
     }
     ui.spacer();
-    ui.label_styled("Alt+/ Quick-Ask", 11.5, 0x8AAD_F4FF);
+    single_line_row(ui, 17.0, "Alt+/ Quick-Ask", 11.5, 0x8AAD_F4FF);
 }
 
 fn emit_terminal_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, aid: AreaId) {
-    ui.label_styled("SESSION", 12.0, 0xE5C0_7BFF);
+    single_line_row(ui, 18.0, "SESSION", 12.0, 0xE5C0_7BFF);
     if let Some(term) = shell.terminal(aid) {
         let snap = term.snapshot_visible_viewport();
-        ui.label_styled(
+        single_line_row(
+            ui,
+            18.0,
             &format!("Grid: {}x{}", snap.cols, snap.rows),
             12.0,
             0xCAD3_F5FF,
         );
-        ui.label_styled(
+        single_line_row(
+            ui,
+            18.0,
             &format!("Ring: {} rows", term.total_ring_rows()),
             12.0,
             0xA5AD_CBFF,
         );
-        ui.label_styled(
+        single_line_row(
+            ui,
+            18.0,
             &format!("Cursor: ({}, {})", snap.cursor_row, snap.cursor_col),
             11.5,
             0x939A_B7FF,
         );
     }
     ui.spacer();
-    ui.label_styled("Type + Enter", 11.5, 0xA6DA_95FF);
+    single_line_row(ui, 17.0, "Type + Enter", 11.5, 0xA6DA_95FF);
 }
 
-fn emit_command_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell) {
-    ui.label_styled("WORKSPACES", 12.0, 0x56B6_C2FF);
+fn emit_command_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, max_chars: usize) {
+    single_line_row(ui, 18.0, "WORKSPACES", 12.0, 0x56B6_C2FF);
     let snap = shell.history.current();
     if snap.command_centre.mounted_projects.is_empty() {
-        ui.label_styled("> interlinked", 12.0, 0xFFFF_FFFF);
+        single_line_row(ui, 18.0, "> interlinked", 12.0, 0xFFFF_FFFF);
     } else {
         for (idx, proj) in snap.command_centre.mounted_projects.iter().enumerate() {
             let active = idx == snap.command_centre.active_project_index;
             let prefix = if active { "> " } else { "  " };
             let col = if active { 0xFFFF_FFFF } else { 0xCAD3_F5FF };
-            ui.label_styled(
-                &format!("{prefix}{}", sanitize_ascii_line(proj, 20)),
-                12.0,
-                col,
-            );
+            let row = sanitize_ascii_line(&format!("{prefix}{proj}"), max_chars);
+            single_line_row(ui, 18.0, &row, 12.0, col);
         }
     }
 }
@@ -589,13 +658,11 @@ fn render_area_main(
 ) {
     let (aid, kind, is_focused, rect_px) = info;
     let key = format!("area_main_{}", aid.0);
-    let max_lines = (((rect_px[3] as f32) / ctx.scale - 16.0) / 16.0)
-        .floor()
-        .max(1.0) as usize;
+    let scale = ctx.scale;
 
     match kind {
         SpaceKind::Vcs => {
-            let lane_gutter = (42.0 * ctx.scale).round() as i32;
+            let lane_gutter = (42.0 * scale).round() as i32;
             let text_rect = [
                 rect_px[0] + lane_gutter,
                 rect_px[1],
@@ -608,10 +675,10 @@ fn render_area_main(
                 ui,
                 &key,
                 text_rect,
-                ctx.scale,
+                scale,
                 VisualStyle::solid(0x1C22_2CFF),
                 |ui| {
-                    emit_vcs_main_rows(ui, shell, log_rows, max_lines);
+                    emit_vcs_main_rows(ui, shell, log_rows, text_rect, scale);
                 },
             );
         }
@@ -624,15 +691,15 @@ fn render_area_main(
                 ui,
                 &key,
                 rect_px,
-                ctx.scale,
+                scale,
                 VisualStyle::solid(0x1E22_2EFF),
                 |ui| {
-                    emit_editor_main_rows(ui, shell, aid, max_lines);
+                    emit_editor_main_rows(ui, shell, aid, rect_px, scale);
                 },
             );
         }
         SpaceKind::Agent => {
-            render_agent_main_overlay(ui, ctx, &key, rect_px, max_lines, is_focused);
+            render_agent_main_overlay(ui, ctx, &key, rect_px, is_focused);
         }
         SpaceKind::Terminal => {
             let shell = ctx.shell;
@@ -640,10 +707,10 @@ fn render_area_main(
                 ui,
                 &key,
                 rect_px,
-                ctx.scale,
+                scale,
                 VisualStyle::solid(0x1014_1CFF),
                 |ui| {
-                    emit_terminal_main_rows(ui, shell, aid, max_lines);
+                    emit_terminal_main_rows(ui, shell, aid, rect_px, scale);
                 },
             );
         }
@@ -654,10 +721,10 @@ fn render_area_main(
                 ui,
                 &key,
                 rect_px,
-                ctx.scale,
+                scale,
                 VisualStyle::solid(0x1A21_2BFF),
                 |ui| {
-                    emit_command_centre_main(ui, shell, repo_title);
+                    emit_command_centre_main(ui, shell, repo_title, rect_px, scale);
                 },
             );
         }
@@ -668,17 +735,39 @@ fn emit_vcs_main_rows(
     ui: &mut UiBuilder<'_>,
     shell: &WorkstationShell,
     commit_log_rows: &[String],
-    max_lines: usize,
+    text_rect_px: [i32; 4],
+    scale: f32,
 ) {
     let st = shell.vcs.state();
     let top = st.top_row as usize;
+    let row_h_logical = VCS_DAG_ROW_HEIGHT_PX / scale;
+    let max_rows = ((text_rect_px[3] as f32) / VCS_DAG_ROW_HEIGHT_PX)
+        .floor()
+        .max(1.0) as usize;
+    let logical_w = (text_rect_px[2] as f32) / scale;
+    let max_chars = max_chars_for_width(logical_w, 13.0, 28.0).max(20);
 
-    ui.col(BoxSpec::col().fill().pad_xy(8.0, 6.0).gap(3.0), |ui| {
+    let mut col_spec = BoxSpec::col().fill().gap(0.0).clipped(true, true);
+    col_spec.pad = [8.0, 0.0, 16.0, 0.0];
+
+    ui.col(col_spec, |ui| {
         if st.visible_lanes.is_empty() {
-            ui.label_styled("c00 [HEAD -> main] workspace clean", 13.5, 0xA6DA_95FF);
-            ui.label_styled("c01 [root] initial repository snapshot", 13.5, 0xA5AD_CBFF);
+            single_line_row(
+                ui,
+                row_h_logical,
+                "c00 [HEAD -> main] workspace clean",
+                13.0,
+                0xA6DA_95FF,
+            );
+            single_line_row(
+                ui,
+                row_h_logical,
+                "c01 [root] initial repository snapshot",
+                13.0,
+                0xA5AD_CBFF,
+            );
         } else {
-            for slice in st.visible_lanes.iter().skip(top).take(max_lines.min(28)) {
+            for slice in st.visible_lanes.iter().skip(top).take(max_rows) {
                 let idx = slice.row as usize;
                 let summary = commit_log_rows.get(idx).map_or_else(
                     || {
@@ -690,24 +779,27 @@ fn emit_vcs_main_rows(
                             slice.active_cols.len()
                         )
                     },
-                    |s| sanitize_ascii_line(s, 88),
+                    |s| sanitize_ascii_line(s, max_chars),
                 );
                 let col = if slice.row == 0 {
                     0xA6DA_95FF
                 } else {
                     0xD8DE_E9FF
                 };
-                ui.label_styled(&summary, 13.5, col);
+                single_line_row(ui, row_h_logical, &summary, 13.0, col);
             }
         }
         for card in st.superposition_cards.iter().take(2) {
-            let fork_txt = format!(
-                "SUPERPOSITION FORK sym#{:x} -- variant {}/{}",
-                card.symbol_id.0 & 0xFFFF,
-                card.selected_variant + 1,
-                card.variants.len()
+            let fork_txt = sanitize_ascii_line(
+                &format!(
+                    "SUPERPOSITION FORK sym#{:x} -- variant {}/{}",
+                    card.symbol_id.0 & 0xFFFF,
+                    card.selected_variant + 1,
+                    card.variants.len()
+                ),
+                max_chars,
             );
-            ui.label_styled(&fork_txt, 13.0, 0xE5C0_7BFF);
+            single_line_row(ui, row_h_logical, &fork_txt, 12.5, 0xE5C0_7BFF);
         }
     });
 }
@@ -716,7 +808,8 @@ fn emit_editor_main_rows(
     ui: &mut UiBuilder<'_>,
     shell: &WorkstationShell,
     aid: AreaId,
-    max_lines: usize,
+    rect_px: [i32; 4],
+    scale: f32,
 ) {
     let (raw_text, top_row, caret_row) = match shell.editor(aid) {
         Some(ed) => (
@@ -728,15 +821,27 @@ fn emit_editor_main_rows(
         None => (STARTER_EDITOR_SOURCE.to_owned(), 0, 0),
     };
 
-    ui.col(BoxSpec::col().fill().pad_xy(8.0, 6.0).gap(3.0), |ui| {
+    let logical_w = (rect_px[2] as f32) / scale;
+    let logical_h = (rect_px[3] as f32) / scale;
+    let max_lines = ((logical_h - 12.0) / CODE_LINE_HEIGHT_LOGICAL)
+        .floor()
+        .max(1.0) as usize;
+    let code_budget = max_chars_for_width(logical_w, 14.0, 28.0)
+        .saturating_sub(8)
+        .max(16);
+
+    let mut col_spec = BoxSpec::col().fill().gap(0.0).clipped(true, true);
+    col_spec.pad = [8.0, 6.0, 16.0, 6.0];
+
+    ui.col(col_spec, |ui| {
         for (vis_idx, line) in raw_text
             .split('\n')
             .skip(top_row)
-            .take(max_lines.min(36))
+            .take(max_lines)
             .enumerate()
         {
             let doc_row = top_row + vis_idx;
-            let clean = sanitize_ascii_line(line, 112);
+            let clean = sanitize_ascii_line(line, code_budget);
             let marker = if doc_row == caret_row { '>' } else { ' ' };
             let numbered = format!("{marker}{:>4} | {clean}", doc_row + 1);
             let trimmed = clean.trim_start();
@@ -755,7 +860,7 @@ fn emit_editor_main_rows(
             } else {
                 0xE6E9_F4FF
             };
-            ui.label_styled(&numbered, 14.0, color);
+            single_line_row(ui, CODE_LINE_HEIGHT_LOGICAL, &numbered, 14.0, color);
         }
     });
 }
@@ -765,12 +870,14 @@ fn render_agent_main_overlay(
     ctx: &mut OverlayBuildCtx<'_>,
     key: &str,
     rect_px: [i32; 4],
-    max_lines: usize,
     is_focused: bool,
 ) {
-    let transcript_budget = max_lines.saturating_sub(4).clamp(1, 22);
-    let lines = collect_agent_transcript_lines(ctx.shell, transcript_budget);
     let scale = ctx.scale;
+    let logical_w = (rect_px[2] as f32) / scale;
+    let logical_h = (rect_px[3] as f32) / scale;
+    let max_chars = max_chars_for_width(logical_w, 13.5, 32.0).max(24);
+    let transcript_budget = (((logical_h - 68.0) / 21.0).floor().max(1.0) as usize).min(48);
+    let lines = collect_agent_transcript_lines(ctx.shell, transcript_budget, max_chars);
     let capture_ime = is_focused && !ctx.show_quick_ask_hud;
     let draft = &mut *ctx.prompt_draft;
     let ime_out = &mut *ctx.ime_caret_out;
@@ -782,14 +889,16 @@ fn render_agent_main_overlay(
         scale,
         VisualStyle::solid(0x1D20_2DFF),
         |ui| {
-            ui.col(BoxSpec::col().fill().pad_all(10.0).gap(5.0), |ui| {
-                ui.label_styled(
+            let mut col_spec = BoxSpec::col().fill().gap(2.0).clipped(true, true);
+            col_spec.pad = [10.0, 8.0, 16.0, 10.0];
+            ui.col(col_spec, |ui| {
+                let heading = sanitize_ascii_line(
                     "AGENT CONVERSATION & ZERO-HISTORY WORKER WAL (type message below + press Enter)",
-                    12.5,
-                    0x939A_B7FF,
+                    max_chars,
                 );
+                single_line_row(ui, 19.0, &heading, 12.5, 0x939A_B7FF);
                 for (text, color) in &lines {
-                    ui.label_styled(text, 13.5, *color);
+                    single_line_row(ui, 20.0, text, 13.5, *color);
                 }
                 ui.spacer();
                 let resp: TextInputResponse = ui.text_input("agent_prompt_input", draft);
@@ -801,35 +910,37 @@ fn render_agent_main_overlay(
     );
 }
 
-fn collect_agent_transcript_lines(shell: &WorkstationShell, limit: usize) -> Vec<(String, u32)> {
+fn collect_agent_transcript_lines(
+    shell: &WorkstationShell,
+    limit: usize,
+    max_chars: usize,
+) -> Vec<(String, u32)> {
     let parts = shell.agent.transcript_parts();
     let skip_n = parts.len().saturating_sub(limit);
     let mut out = Vec::with_capacity(limit);
 
     for ((turn, part_seq), part) in parts.iter().skip(skip_n) {
-        out.push(format_transcript_part(turn.0, part_seq.0, part));
+        out.push(format_transcript_part(turn.0, part_seq.0, part, max_chars));
     }
     out
 }
 
-fn format_transcript_part(turn: u64, part_seq: u32, part: &SpacePart) -> (String, u32) {
-    match part {
+fn format_transcript_part(
+    turn: u64,
+    part_seq: u32,
+    part: &SpacePart,
+    max_chars: usize,
+) -> (String, u32) {
+    let (raw, col) = match part {
         SpacePart::Prose { text, is_user, .. } => {
             let role = if *is_user { "USER" } else { "AGENT" };
-            let col = if *is_user { 0x8AAD_F4FF } else { 0xA6DA_95FF };
-            (
-                format!(
-                    "[T{turn}.{part_seq}] {role}: {}",
-                    sanitize_ascii_line(text, 88)
-                ),
-                col,
-            )
+            let c = if *is_user { 0x8AAD_F4FF } else { 0xA6DA_95FF };
+            (format!("[T{turn}.{part_seq}] {role}: {text}"), c)
         }
         SpacePart::Assumption(pill) => (
             format!(
                 "[T{turn}.{part_seq}] ASSUMPTION {} = {} (speculative default)",
-                sanitize_ascii_line(&pill.question_short, 28),
-                sanitize_ascii_line(&pill.chosen_default, 20)
+                pill.question_short, pill.chosen_default
             ),
             0xE5C0_7BFF,
         ),
@@ -845,80 +956,120 @@ fn format_transcript_part(turn: u64, part_seq: u32, part: &SpacePart) -> (String
             0xC678_DDFF,
         ),
         SpacePart::ToolCall { tool_name, .. } => (
-            format!(
-                "[T{turn}.{part_seq}] TOOL {}",
-                sanitize_ascii_line(tool_name, 44)
-            ),
+            format!("[T{turn}.{part_seq}] TOOL {tool_name}"),
             0x61AF_EFFF,
         ),
         SpacePart::AdvisorCheckpoint(cp) => (
-            format!(
-                "[T{turn}.{part_seq}] ADVISOR {}",
-                sanitize_ascii_line(&cp.brief, 44)
-            ),
+            format!("[T{turn}.{part_seq}] ADVISOR {}", cp.brief),
             0xF5A9_7FFF,
         ),
         _ => (format!("[T{turn}.{part_seq}] EVENT"), 0xA5AD_CBFF),
-    }
+    };
+    (sanitize_ascii_line(&raw, max_chars), col)
 }
 
 fn emit_terminal_main_rows(
     ui: &mut UiBuilder<'_>,
     shell: &WorkstationShell,
     aid: AreaId,
-    max_lines: usize,
+    rect_px: [i32; 4],
+    scale: f32,
 ) {
-    ui.col(BoxSpec::col().fill().pad_all(8.0).gap(3.0), |ui| {
+    let logical_w = (rect_px[2] as f32) / scale;
+    let logical_h = (rect_px[3] as f32) / scale;
+    let max_lines = ((logical_h - 14.0) / CODE_LINE_HEIGHT_LOGICAL)
+        .floor()
+        .max(1.0) as usize;
+    let max_chars = max_chars_for_width(logical_w, 14.0, 24.0).max(20);
+
+    let mut col_spec = BoxSpec::col().fill().gap(0.0).clipped(true, true);
+    col_spec.pad = [8.0, 6.0, 16.0, 6.0];
+
+    ui.col(col_spec, |ui| {
         let Some(term) = shell.terminal(aid) else {
-            ui.label_styled("$ mia-terminal ready", 14.0, 0xA6DA_95FF);
+            single_line_row(
+                ui,
+                CODE_LINE_HEIGHT_LOGICAL,
+                "$ mia-terminal ready",
+                14.0,
+                0xA6DA_95FF,
+            );
             return;
         };
         let snap = term.snapshot_visible_viewport();
         let mut emitted = 0usize;
-        for r in 0..snap.rows.min(max_lines.min(34)) {
+        for r in 0..snap.rows.min(max_lines) {
             let line = snap.row_text(r);
             if !line.is_empty() {
-                ui.label_styled(&sanitize_ascii_line(&line, 120), 14.0, 0xD8DE_E9FF);
+                single_line_row(
+                    ui,
+                    CODE_LINE_HEIGHT_LOGICAL,
+                    &sanitize_ascii_line(&line, max_chars),
+                    14.0,
+                    0xD8DE_E9FF,
+                );
                 emitted += 1;
             }
         }
         if emitted == 0 {
-            ui.label_styled(
+            let msg = sanitize_ascii_line(
                 "$ mia-terminal (VT500 live shell -- type a command and press Enter)",
-                14.0,
-                0xA6DA_95FF,
+                max_chars,
             );
+            single_line_row(ui, CODE_LINE_HEIGHT_LOGICAL, &msg, 14.0, 0xA6DA_95FF);
         }
     });
 }
 
-fn emit_command_centre_main(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, repo_title: &str) {
+fn emit_command_centre_main(
+    ui: &mut UiBuilder<'_>,
+    shell: &WorkstationShell,
+    repo_title: &str,
+    rect_px: [i32; 4],
+    scale: f32,
+) {
     let snap = shell.history.current();
     let commits = shell.vcs.state().visible_lanes.len().max(1);
     let layers = shell.vcs.state().layers.len();
     let wal_len = shell.agent.wal_len();
+    let logical_w = (rect_px[2] as f32) / scale;
+    let max_chars = max_chars_for_width(logical_w, 13.5, 36.0).max(24);
 
-    ui.col(BoxSpec::col().fill().pad_all(14.0).gap(8.0), |ui| {
-        ui.label_styled(
-            &format!("PROJECT COMMAND CENTRE :: {repo_title}"),
+    ui.col(BoxSpec::col().fill().pad_all(14.0).gap(6.0).clipped(true, true), |ui| {
+        single_line_row(
+            ui,
+            22.0,
+            &sanitize_ascii_line(&format!("PROJECT COMMAND CENTRE :: {repo_title}"), max_chars),
             16.0,
             0x56B6_C2FF,
         );
-        ui.label_styled(
-            "Dedicated tab hosting the polymorphic SpaceCommandCentre plugin seam (Phase 7).",
+        single_line_row(
+            ui,
+            19.0,
+            &sanitize_ascii_line(
+                "Dedicated tab hosting the polymorphic SpaceCommandCentre plugin seam (Phase 7).",
+                max_chars,
+            ),
             13.0,
             0xA5AD_CBFF,
         );
-        ui.label_styled(
-            &format!(
-                "Active Telemetry  --  Commits: {commits}  |  Drongo DAW Tracks: {layers}  |  Agent WAL Events: {wal_len}"
+        single_line_row(
+            ui,
+            20.0,
+            &sanitize_ascii_line(
+                &format!(
+                    "Active Telemetry  --  Commits: {commits}  |  Drongo DAW Tracks: {layers}  |  Agent WAL Events: {wal_len}"
+                ),
+                max_chars,
             ),
             13.5,
             0xA6DA_95FF,
         );
         if snap.command_centre.mounted_projects.is_empty() {
-            ui.label_styled(
-                &format!("  [0] {repo_title} (active workspace)"),
+            single_line_row(
+                ui,
+                20.0,
+                &sanitize_ascii_line(&format!("  [0] {repo_title} (active workspace)"), max_chars),
                 13.5,
                 0xEDEE_F5FF,
             );
@@ -929,8 +1080,8 @@ fn emit_command_centre_main(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, re
                 } else {
                     ""
                 };
-                let line = format!("  [{idx}] {}{tag}", sanitize_ascii_line(proj, 48));
-                ui.label_styled(&line, 13.5, 0xEDEE_F5FF);
+                let line = sanitize_ascii_line(&format!("  [{idx}] {proj}{tag}"), max_chars);
+                single_line_row(ui, 20.0, &line, 13.5, 0xEDEE_F5FF);
             }
         }
     });
@@ -942,7 +1093,7 @@ fn render_area_footer(
     info: (AreaId, SpaceKind, [i32; 4]),
 ) {
     let (aid, kind, rect_px) = info;
-    let footer_text = match kind {
+    let footer_raw = match kind {
         SpaceKind::Editor => {
             let (ln, col) = ctx
                 .shell
@@ -975,6 +1126,8 @@ fn render_area_footer(
             "SpaceCommandCentre Plugin Slot  |  NotifierMask::ND_COMMAND_CENTRE".to_owned()
         }
     };
+    let budget = max_chars_for_width((rect_px[2] as f32) / ctx.scale, 12.0, 28.0);
+    let footer_text = sanitize_ascii_line(&footer_raw, budget);
     let key = format!("area_ftr_{}", aid.0);
     place_at_px_rect(
         ui,
@@ -983,12 +1136,11 @@ fn render_area_footer(
         ctx.scale,
         VisualStyle::solid(0x1518_22FF),
         |ui| {
-            ui.row(
-                BoxSpec::row().fill().pad_xy(10.0, 3.0).align_center(),
-                |ui| {
-                    ui.label_styled(&footer_text, 12.0, 0x939A_B7FF);
-                },
-            );
+            let mut row_spec = BoxSpec::row().fill().align_center().clipped(true, true);
+            row_spec.pad = [12.0, 2.0, 16.0, 2.0];
+            ui.row(row_spec, |ui| {
+                ui.label_styled(&footer_text, 12.0, 0x939A_B7FF);
+            });
         },
     );
 }
@@ -1022,6 +1174,8 @@ fn render_quick_ask_hud_overlay(
         .shadow(10.0, 2.0, 0x0000_0099);
 
     let scale = ctx.scale;
+    let max_chars = max_chars_for_width((hud_w as f32) / scale, 12.0, 28.0).max(20);
+    let receipt_clamped = sanitize_ascii_line(&receipt_line, max_chars);
     let draft = &mut *ctx.prompt_draft;
     let ime_out = &mut *ctx.ime_caret_out;
 
@@ -1033,12 +1187,14 @@ fn render_quick_ask_hud_overlay(
         vis,
         |ui| {
             ui.col(Style::fill().pad(10.0).gap(6.0), |ui| {
-                ui.label_styled(
+                single_line_row(
+                    ui,
+                    18.0,
                     "QUICK-ASK SIDE QUERY HUD [Alt+/ | Esc Close]",
-                    11.0,
+                    12.5,
                     0x8AAD_F4FF,
                 );
-                ui.label_styled(&receipt_line, 10.5, 0xA6DA_95FF);
+                single_line_row(ui, 18.0, &receipt_clamped, 12.0, 0xA6DA_95FF);
                 let resp = ui.text_input("quick_ask_prompt_input", draft);
                 *ime_out = resp.ime_caret_px;
             });
@@ -1055,8 +1211,8 @@ fn compute_editor_caret_px(shell: &WorkstationShell, aid: AreaId, main_rect: [i3
         None => (0, 0, 0),
     };
     let vis_row = i32::try_from(row.saturating_sub(top)).unwrap_or(0);
-    let vis_col = i32::try_from(col.min(96)).unwrap_or(0);
-    let x = (main_rect[0] + 54 + vis_col * 8).min(main_rect[0] + main_rect[2].saturating_sub(4));
-    let y = (main_rect[1] + 6 + vis_row * 17).min(main_rect[1] + main_rect[3].saturating_sub(16));
-    [x, y, 2, 15]
+    let vis_col = i32::try_from(col.min(128)).unwrap_or(0);
+    let x = (main_rect[0] + 66 + vis_col * 8).min(main_rect[0] + main_rect[2].saturating_sub(4));
+    let y = (main_rect[1] + 6 + vis_row * 19).min(main_rect[1] + main_rect[3].saturating_sub(16));
+    [x, y, 2, 16]
 }

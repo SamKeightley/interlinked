@@ -685,3 +685,72 @@ fn sp07_tabbed_workstation_per_tool_tabs_mouse_and_keyboard_switching() {
     );
     assert_eq!(app.focused_space(), SpaceKind::Agent);
 }
+
+#[test]
+fn sp07_drongo_feed_resize_and_scroll_never_wraps_or_overlaps_rows() {
+    use drongo_graph::{CommitTopology, LaneCheckpoints};
+    use mia_gui::{PreparedVcsFacts, VcsMsg};
+
+    let mut app = WorkstationApp::new_tabbed([1280, 720]);
+    let mut oids = Vec::with_capacity(32);
+    let mut parents = Vec::with_capacity(32);
+    let mut summaries = Vec::with_capacity(32);
+    for i in 0..32u8 {
+        oids.push([i.wrapping_add(1); 20]);
+        parents.push(if i < 31 {
+            vec![u32::from(i + 1)]
+        } else {
+            Vec::new()
+        });
+        let msg = if i % 2 == 0 {
+            format!("c{i:02} short fix")
+        } else {
+            format!(
+                "c{i:02} feat(broker,cortex,mcp): Merge pull request #{i} from keighbo/docs/interlinked-spec-drift-fixes-with-wide-subject"
+            )
+        };
+        summaries.push(msg);
+    }
+    let topo = CommitTopology::from_commits(&oids, &parents);
+    let lane_slices = LaneCheckpoints::build(&topo).layout_range(&topo, 0, 32);
+    let facts = PreparedVcsFacts {
+        logical_now_ms: 10_000,
+        lane_slices,
+        ..PreparedVcsFacts::default()
+    };
+    let _ = app
+        .shell
+        .vcs
+        .dispatch(VcsMsg::UpdateVisibleLanes { top_row: 0 }, &facts);
+    app.set_commit_log_rows(summaries);
+    app.switch_tab(SpaceKind::Vcs);
+
+    let batches = vec![
+        vec![WindowEvent::RedrawRequested],
+        vec![
+            WindowEvent::Resized {
+                width: 1920,
+                height: 1200,
+            },
+            WindowEvent::PointerMoved { x: 600.0, y: 300.0 },
+        ],
+        vec![WindowEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -3.0,
+        }],
+    ];
+    let report = run_headless_window(
+        WindowConfig {
+            title: "SP-07 Drongo Scroll & Resize".to_owned(),
+            width: 1280,
+            height: 720,
+            max_frames: None,
+        },
+        &batches,
+        |events, presenter, _waker| app.handle_window_step(events, presenter),
+    );
+
+    assert_eq!(app.shell.vcs.state().top_row, 9);
+    assert_eq!((report.last_width, report.last_height), (1920, 1200));
+    assert_eq!(report.presents_submitted, 3);
+}

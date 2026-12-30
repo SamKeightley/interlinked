@@ -649,7 +649,8 @@ impl VcsStore {
             ];
             out_alpha.extend(emit_lane_dag_quads(&fallback, &cfg));
         } else {
-            out_alpha.extend(emit_lane_dag_quads(&self.state.visible_lanes, &cfg));
+            let top = (self.state.top_row as usize).min(self.state.visible_lanes.len());
+            out_alpha.extend(emit_lane_dag_quads(&self.state.visible_lanes[top..], &cfg));
         }
 
         let pill_w = 72.0f32.min(((rw / 3).max(28)) as f32);

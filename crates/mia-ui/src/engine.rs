@@ -185,11 +185,15 @@ impl UiEngine {
 
     /// Installs an optional pure-Rust parsed [`TtfFont`] for vector outline glyph rasterization.
     pub fn set_primary_ttf(&mut self, font: TtfFont) {
-        let base_adv = glyph_advance_5x7(b'M', 14.0).max(1.0);
-        let ttf_adv = font.char_advance_px('M', 14.0);
-        if ttf_adv > 0.0 {
-            self.slabs.text.advance_scale = (ttf_adv / base_adv).clamp(0.35, 2.5);
+        let mut em_table = [0.6f32; 95];
+        for (i, slot) in em_table.iter_mut().enumerate() {
+            let ch = char::from((i as u8) + 32);
+            let adv = font.char_advance_px(ch, 1.0);
+            if adv > 0.0 {
+                *slot = adv;
+            }
         }
+        self.slabs.text.ascii_advance_em = Some(Box::new(em_table));
         self.primary_ttf = Some(font);
         self.explicit_external_dirty = true;
     }

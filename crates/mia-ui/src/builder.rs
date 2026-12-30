@@ -8,7 +8,6 @@ pub use crate::engine::{UiEngine, UiFrameOutput};
 pub type UiFrameBuilder<'a> = UiBuilder<'a>;
 
 use crate::bounds_slug::QuadCurve;
-use crate::font_atlas::measure_text_5x7;
 use crate::soa::{
     A11yRole, Axis, BoxSpec, DirtyMask, FNV1A_OFFSET_64, FNV1A_PRIME_64, FocusNode, INVALID_SLOT,
     NodeId, NodePayload, ReconcileTable, SignalId, Sizing, Style, UiSoaSlabs, VisualStyle,
@@ -253,8 +252,7 @@ impl<'a> UiBuilder<'a> {
     pub fn button(&mut self, label: &str) -> WidgetResponse {
         let local_key = ReconcileTable::hash_label(0x4254_4E00, label);
         let visible = ReconcileTable::visible_label(label);
-        let [mut tw, th] = measure_text_5x7(visible, 14.0);
-        tw *= self.slabs.text.advance_scale;
+        let [tw, th] = self.slabs.text.measure_text(visible, 14.0);
         let spec = BoxSpec::row()
             .fixed((tw + 20.0).max(32.0), (th + 10.0).max(26.0))
             .pad_xy(10.0, 5.0)
@@ -327,8 +325,7 @@ impl<'a> UiBuilder<'a> {
                 .mark_dirty(node_id, DirtyMask::REQ_PAINT | DirtyMask::REQ_LAYOUT);
         }
 
-        let adv_w =
-            (measure_text_5x7(buffer, 14.0)[0] * self.slabs.text.advance_scale).round() as i32;
+        let adv_w = self.slabs.text.measure_text(buffer, 14.0)[0].round() as i32;
         let ime_caret_px = [
             resp.rect_px[0] + 8 + adv_w,
             resp.rect_px[1] + 4,
@@ -692,8 +689,7 @@ impl<'a> UiBuilder<'a> {
             NodePayload::TextRun(id) => Some(id),
             _ => None,
         };
-        let mut intrinsic = measure_text_5x7(text, font_size_px);
-        intrinsic[0] *= self.slabs.text.advance_scale;
+        let intrinsic = self.slabs.text.measure_text(text, font_size_px);
         let (run_id, layout_changed, paint_changed) =
             self.slabs
                 .text

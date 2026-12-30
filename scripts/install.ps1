@@ -1,6 +1,6 @@
 # Zero-dependency SHA-256-verified installer for interlinked (Windows PowerShell 5.1+ / pwsh).
 # Usage:
-#   Invoke-WebRequest -Uri https://raw.githubusercontent.com/SamKeightley/interlinked/main/scripts/install.ps1 -OutFile install.ps1
+#   Invoke-WebRequest -Uri https://raw.githubusercontent.com/keighbo/interlinked/main/scripts/install.ps1 -OutFile install.ps1
 #   .\install.ps1 [-FromSource] [-Version <tag>]
 
 [CmdletBinding()]
@@ -24,7 +24,7 @@ foreach ($arg in ($ExtraArgs | Where-Object { $_ })) {
     }
 }
 
-$Repo = if ($env:INTERLINKED_REPO) { $env:INTERLINKED_REPO } else { 'SamKeightley/interlinked' }
+$Repo = if ($env:INTERLINKED_REPO) { $env:INTERLINKED_REPO } else { 'keighbo/interlinked' }
 $InstallRoot = if ($env:INTERLINKED_HOME) { $env:INTERLINKED_HOME } else { Join-Path $HOME '.interlinked' }
 $BinDir = Join-Path $InstallRoot 'bin'
 $DestBin = Join-Path $BinDir 'interlinked.exe'

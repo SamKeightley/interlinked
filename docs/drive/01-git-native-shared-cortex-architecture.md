@@ -2,7 +2,7 @@
 
 - **Source Artifacts:**
   - Google Doc: [Git-Native Multi-Agent Shared Cortex Architecture](https://docs.google.com/document/d/1KSAsFqmsUQ1Ga-hnEKTgw8mrcj6zlgtByO_mKTitPWc/edit) (Drive Folder `01 — Interlinked Architecture & Audits`)
-  - Appendix Baseline: [GitHub Snapshot — SamKeightley/interlinked (v21.3.0)](https://docs.google.com/document/d/17Xu3oobhkiw-JDWKOqdVZ2S5XlbxE5uaC_wNyjsHLIk/edit) (`2026-12-29`)
+  - Appendix Baseline: [GitHub Snapshot — keighbo/interlinked (v21.3.0)](https://docs.google.com/document/d/17Xu3oobhkiw-JDWKOqdVZ2S5XlbxE5uaC_wNyjsHLIk/edit) (`2026-12-29`)
 - **Primary Module Targets:** `crates/interlinked-core/src/shared_cortex.rs` (v21.0 bundle) evolving into `crates/interlinked-cortex` (Phase 3B / v22; see [`01-interlinked-v22-architecture.md`](./01-interlinked-v22-architecture.md) and [`06-site-implementation-plan.md`](./06-site-implementation-plan.md))
 - **Design Goal:** Provide `N` concurrent coding agents and human developers across local `git worktree` checkouts, CI runners, and remote clones with a real-time, conflict-free shared knowledge base using **zero external cloud servers or databases** — 100% invisible inside `.git/` with zero working-tree dirtiness.
 
@@ -72,7 +72,7 @@ git update-ref refs/notes/interlinked/peers/agent-alpha "$COMMIT_SHA"
 
 ```ini
 [remote "origin"]
-    url = git@github.com:SamKeightley/interlinked.git
+    url = git@github.com:keighbo/interlinked.git
     fetch = +refs/heads/*:refs/remotes/origin/*
     fetch = +refs/notes/interlinked/*:refs/notes/interlinked/*
 ```
@@ -193,11 +193,11 @@ flowchart TD
 
 ---
 
-## Appendix A: Baseline Repository Snapshot — `SamKeightley/interlinked` (`v21.3.0`)
+## Appendix A: Baseline Repository Snapshot — `keighbo/interlinked` (`v21.3.0`)
 
 Captured `2026-12-29` via GitHub MCP Server (`17Xu3oobhkiw-JDWKOqdVZ2S5XlbxE5uaC_wNyjsHLIk`) as the authoritative repository baseline against which the Shared Cortex, Stria, and v21/v22 architectural upgrades are grounded:
 
-- **Repository:** [SamKeightley/interlinked](https://github.com/SamKeightley/interlinked)
+- **Repository:** [keighbo/interlinked](https://github.com/keighbo/interlinked)
 - **Default Branch:** `main`
 - **Engine Architecture:** 100% Pure-Rust 2024 7-crate workspace (`interlinked-core`, `interlinked-policy`, `interlinked-jit`, `interlinked-gates`, `interlinked-sandbox`, `interlinked-mcp`, `interlinked-cli`); legacy Python dual-engine retired.
 - **Root Repository Layout:** `AGENTS.md`, `BOOTSTRAP.md` (`19.8 KB`), `Cargo.toml`, `Cargo.lock`, `README.md` (`32.8 KB`), `RELEASE_NOTES.md` (`10.2 KB`), `manifest.json` (`37.2 KB`), `pack.schema.json` (`6.1 KB`), `clippy.toml`, `deny.toml`, `rustfmt.toml`, `crates/`, `docs/`, `evals/`, `assets/`, `release_notes/`, `scripts/`, `templates/`, `wiki/`.

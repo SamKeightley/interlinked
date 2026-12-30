@@ -1,6 +1,6 @@
 # **Interlinked & Stria — Engineering & Research Workspace**
 
-**Primary Repository:** [SamKeightley/interlinked](https://github.com/SamKeightley/interlinked)
+**Primary Repository:** [keighbo/interlinked](https://github.com/keighbo/interlinked)
 
 **Baseline Version Audited:** Interlinked v20.0.0 (Zero-Dependency 7-Crate Rust 2024 Engine + 3-Ring Modular Pack Catalog)
 
@@ -43,7 +43,7 @@ This workspace consolidates all theoretical audits, first-principles systems res
 
 # **4. Reference Sources Synthesized**
 
-  - **Interlinked Repository:** [SamKeightley/interlinked](https://github.com/SamKeightley/interlinked)
+  - **Interlinked Repository:** [keighbo/interlinked](https://github.com/keighbo/interlinked)
   - **Graphite Engineering Guides:** [Graphite Refactoring Code Best Practices](https://graphite.com/guides/refactoring-code-best-practices)
   - **OpenHands Agentic Refactoring Corpus Research:** [OpenHands Code Refactoring Research](https://www.openhands.dev/blog/code-refactoring)
   - **Fively Full-Cycle Product, SaaS & AI Engineering Catalog:** [Fively Expertise Catalog](https://fively.dev/expertise/)

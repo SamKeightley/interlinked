@@ -3,7 +3,7 @@
 - **Source Conversation 2:** [Interlinked Deployment Architecture](https://gemini.google.com/app/51816a1a3d09924e) (1 Turn, 2026-12-29)
 - **Source Conversation 8:** [Inaccessible Chat Link — Local-Bridge Cloud-to-Machine MCP Portal](https://gemini.google.com/app/55feeb4b01bbbce7) (4 Turns, 2026-12-27)
 - **Notebook Container:** `Interlinked` Gemini Notebook (`d83b5169-3432-441a-9ca9-4373f2383068`)
-- **Primary Repository:** [SamKeightley/interlinked](https://github.com/SamKeightley/interlinked)
+- **Primary Repository:** [keighbo/interlinked](https://github.com/keighbo/interlinked)
 - **Companion Workspace Specifications:** [00-workspace-overview-and-roadmap.md](./00-workspace-overview-and-roadmap.md) | [01-interlinked-v22-architecture.md](./01-interlinked-v22-architecture.md) | [01-git-native-shared-cortex-architecture.md](./01-git-native-shared-cortex-architecture.md) | [06-site-implementation-plan.md](./06-site-implementation-plan.md) | [07-chat-sovereign-forge-and-agent-workflows.md](./07-chat-sovereign-forge-and-agent-workflows.md) | [09-chat-specializations-and-stria-mesh-deep-dives.md](./09-chat-specializations-and-stria-mesh-deep-dives.md)
 
 ---
@@ -118,8 +118,8 @@ Retiring Python from the `Interlinked` runtime eliminated split-brain logic drif
 3. **Channel 3 — OS, Systems & Declarative Package Managers:**
    - Automated release-workflow manifest PRs update:
      - **Windows:** **WinGet** (`microsoft/winget-pkgs` via `komac` / `winget-releaser`) and **Scoop** bucket JSON manifest.
-     - **macOS / Linux:** **Homebrew Tap** (`brew install samkeightley/tap/interlinked`).
-     - **Rust & Reproducible Toolchains:** **`cargo-binstall`** (`[package.metadata.binstall]` URL + SHA-256 template in root `Cargo.toml` so `cargo binstall interlinked` skips compilation), **Mise** (`mise use -g interlinked`), and a root **`flake.nix`** (`nix run github:SamKeightley/interlinked`).
+     - **macOS / Linux:** **Homebrew Tap** (`brew install keighbo/tap/interlinked`).
+     - **Rust & Reproducible Toolchains:** **`cargo-binstall`** (`[package.metadata.binstall]` URL + SHA-256 template in root `Cargo.toml` so `cargo binstall interlinked` skips compilation), **Mise** (`mise use -g interlinked`), and a root **`flake.nix`** (`nix run github:keighbo/interlinked`).
 
 4. **Channel 4 — Thin `~200`-Line Editor Extensions (VS Code Marketplace, OpenVSX, Zed & JetBrains):**
    - Ships an ultra-thin extension wrapper (covering VS Code, Cursor, Windsurf, VSCodium, Zed, and JetBrains IDEs) containing **zero duplicated TypeScript policy logic**.
@@ -131,8 +131,8 @@ Retiring Python from the `Interlinked` runtime eliminated split-brain logic drif
 
 6. **Channel 6 — Cloud Agent Sandboxes, Containers & SLSA Level 3 Supply-Chain Attestations:**
    - **Composite GitHub Action (`interlinked-action`) & `copilot-setup-steps.yml`:** Installs the binary in `< 2 s`, fetches `+refs/notes/interlinked/*:refs/notes/interlinked/*`, hydrates `$GIT_COMMON_DIR/interlinked/cortex.bin`, and runs `interlinked validate-kit` / `sync --check`.
-   - **OCI Devcontainer Feature:** `ghcr.io/samkeightley/devcontainer-features/interlinked:1`.
-   - **Cryptographic Provenance:** Every release asset emits `SHA256SUMS`, keyless Sigstore **Cosign** OIDC signatures, and **SLSA Build Level 3 / GitHub Artifact Attestations** verifiable offline or via `gh attestation verify interlinked.exe --repo SamKeightley/interlinked`.
+   - **OCI Devcontainer Feature:** `ghcr.io/keighbo/devcontainer-features/interlinked:1`.
+   - **Cryptographic Provenance:** Every release asset emits `SHA256SUMS`, keyless Sigstore **Cosign** OIDC signatures, and **SLSA Build Level 3 / GitHub Artifact Attestations** verifiable offline or via `gh attestation verify interlinked.exe --repo keighbo/interlinked`.
 
 ---
 

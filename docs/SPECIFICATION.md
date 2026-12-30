@@ -1,7 +1,7 @@
 # Interlinked & Sovereign Forge — Official Master Specification
 
 - **Status:** Canonical Normative Master Specification (`v22.1-master`, grounded on live `v21.3.0` baseline)
-- **Repository & Binary:** `SamKeightley/interlinked` · unified binary `interlinked` (CLI shorthand alias `il`, background workspace daemon `interlinked daemon`)
+- **Repository & Binary:** `keighbo/interlinked` · unified binary `interlinked` (CLI shorthand alias `il`, background workspace daemon `interlinked daemon`)
 - **Companion References:** [`docs/architecture.md`](./architecture.md) · [`docs/frontier-theories.md`](./frontier-theories.md) · [`docs/assurance-ledger.md`](./assurance-ledger.md) · [`docs/decisions/0001-cli-engine-catalog-in-repo.md`](./decisions/0001-cli-engine-catalog-in-repo.md) · [`docs/decisions/TOMBSTONES.md`](./decisions/TOMBSTONES.md) · [`docs/drive/README.md`](./drive/README.md) · [`docs/drive/01-interlinked-v20-audit-and-v21-blueprint.md`](./drive/01-interlinked-v20-audit-and-v21-blueprint.md) · [`docs/drive/01-interlinked-v22-architecture.md`](./drive/01-interlinked-v22-architecture.md) · [`docs/drive/02-frontier-skill-synthesis.md`](./drive/02-frontier-skill-synthesis.md) · [`docs/drive/03-stria-vcs-specification.md`](./drive/03-stria-vcs-specification.md) · [`docs/drive/05-neogit-mesh-native-vcs-notes.md`](./drive/05-neogit-mesh-native-vcs-notes.md) · [`docs/drive/10-custom-ui-blender-shell-and-three-spaces-audit.md`](./drive/10-custom-ui-blender-shell-and-three-spaces-audit.md)
 
 ---
@@ -13,7 +13,7 @@ This specification unifies the **Interlinked Cybernetic Engineering Baseline**, 
 ### 1.1 Six Normative Architectural Locks (`ND-01`..`ND-06`)
 
 1. **`ND-01` — One Unified Binary & 100% Zero External Crates Across the Entire Workspace (`0` `crates.io` Packages):**
-   - All subsystems ship from `SamKeightley/interlinked` ([`Cargo.toml`](../Cargo.toml)) as one executable (`interlinked` with alias `il`). A single per-user multiplexed daemon (`interlinked daemon`) hosts 15–50+ repositories simultaneously via memory-mapped (`mmap`) state over `\\.\pipe\interlinked` on Windows and `$XDG_RUNTIME_DIR/interlinked.sock` on Unix.
+   - All subsystems ship from `keighbo/interlinked` ([`Cargo.toml`](../Cargo.toml)) as one executable (`interlinked` with alias `il`). A single per-user multiplexed daemon (`interlinked daemon`) hosts 15–50+ repositories simultaneously via memory-mapped (`mmap`) state over `\\.\pipe\interlinked` on Windows and `$XDG_RUNTIME_DIR/interlinked.sock` on Unix.
    - **Zero Third-Party Dependencies in Both Rings:** Neither Ring 1 (Headless Core) nor Ring 2 (Native 120–240 FPS Desktop Workstation, `--features mia-gui`) permits **any** `crates.io` dependency (`0` `wgpu`, `0` `egui`, `0` `gpui`, `0` `winit`, `0` `accesskit`, `0` `taffy`, `0` `libgit2`, `0` `gix`, `0` `tokio`, `0` `axum`). Every crate compiles strictly on Rust `std`.
    - **3-Crate `unsafe` TCB Quarantine:** `unsafe_code = "warn"` (paired with `#![deny(unsafe_op_in_unsafe_fn)]` and documented safety invariants) is strictly quarantined to **three** OS/GPU HAL crates: `crates/interlinked-sandbox`, `crates/drongo-fs`, and `crates/mia-gpu` (`mia_gpu::hal` runtime `LoadLibraryW` / `dlopen` dynamic binding, while `mia_gpu::rhi` enforces `#[forbid(unsafe_code)]`). All other **19 workspace crates** enforce `#![forbid(unsafe_code)]`.
 2. **`ND-02` — Headless Protocol Spine First & First-Principles `mia-gpu` / `mia-ui` Engine:**

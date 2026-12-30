@@ -769,8 +769,9 @@ pub struct TextSlab {
     pub runs: Vec<RetainedTextRun>,
     /// Wrapped line slices generated during layout `PassFitY`.
     pub wrapped_lines: Vec<WrappedLineSpan>,
-    /// Horizontal metric ratio relative to fallback `5x7` (`1.0` for `5x7`, `~0.64` for TrueType monospace).
-    pub advance_scale: f32,
+    /// Exact per-ASCII-character (`0x20..=0x7E`) horizontal advance in ems (`advance / font_size_px`)
+    /// when a [`crate::TtfFont`] is installed (`None` uses built-in `5x7` fallback metrics).
+    pub ascii_advance_em: Option<Box<[f32; 95]>>,
 }
 
 impl Default for TextSlab {
@@ -787,8 +788,54 @@ impl TextSlab {
             utf8_arena: Vec::with_capacity(128 * 1024),
             runs: Vec::with_capacity(2_048),
             wrapped_lines: Vec::with_capacity(4_096),
-            advance_scale: 1.0,
+            ascii_advance_em: None,
         }
+    }
+
+    /// Exact logical horizontal advance for `utf8_byte` at `font_size_px` using installed TrueType
+    /// `hmtx` metrics when present, or the `5x7` fallback table otherwise.
+    #[must_use]
+    pub fn byte_advance(&self, utf8_byte: u8, font_size_px: f32) -> f32 {
+        if font_size_px <= 0.0 {
+            return 0.0;
+        }
+        let Some(ref table) = self.ascii_advance_em else {
+            return crate::font_atlas::glyph_advance_5x7(utf8_byte, font_size_px);
+        };
+        if utf8_byte == b'\t' {
+            return 4.0 * table[0] * font_size_px;
+        }
+        if utf8_byte < 32 || (utf8_byte & 0xC0) == 0x80 {
+            return 0.0;
+        }
+        if (32..=126).contains(&utf8_byte) {
+            table[usize::from(utf8_byte - 32)] * font_size_px
+        } else {
+            table[usize::from(b'M' - 32)] * font_size_px
+        }
+    }
+
+    /// Measures unwrapped `[width, height]` of `text` using active TrueType or `5x7` metrics.
+    #[must_use]
+    pub fn measure_text(&self, text: &str, font_size_px: f32) -> [f32; 2] {
+        let line_h = crate::font_atlas::line_height_5x7(font_size_px);
+        if text.is_empty() {
+            return [0.0, line_h];
+        }
+        let mut cur_w = 0.0f32;
+        let mut max_w = 0.0f32;
+        let mut lines = 1u32;
+        for b in text.bytes() {
+            if b == b'\n' {
+                max_w = max_w.max(cur_w);
+                cur_w = 0.0;
+                lines += 1;
+            } else if b != b'\r' {
+                cur_w += self.byte_advance(b, font_size_px);
+            }
+        }
+        max_w = max_w.max(cur_w);
+        [max_w, (lines as f32) * line_h]
     }
 
     /// Resets transient wrapped line spans before a layout solve while keeping retained text runs.

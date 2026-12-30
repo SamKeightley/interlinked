@@ -14,13 +14,13 @@ Install a SHA-256-verified prebuilt binary (`linux-x86_64`, `linux-arm64`, `maco
 
 ```bash
 # Linux & macOS (2-step download + SHA-256 verification; pass --from-source to compile via Cargo)
-curl -fsSL -o install.sh https://raw.githubusercontent.com/SamKeightley/interlinked/main/scripts/install.sh
+curl -fsSL -o install.sh https://raw.githubusercontent.com/keighbo/interlinked/main/scripts/install.sh
 sh install.sh && rm -f install.sh
 ```
 
 ```powershell
 # Windows PowerShell (2-step download + SHA-256 verification; pass -FromSource to compile via Cargo)
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/SamKeightley/interlinked/main/scripts/install.ps1 -OutFile install.ps1
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/keighbo/interlinked/main/scripts/install.ps1 -OutFile install.ps1
 .\install.ps1; Remove-Item install.ps1
 ```
 
@@ -85,7 +85,7 @@ Register `https://<your-https-host>/mcp` with `Authorization: Bearer <INTERLINKE
 
 Paste this short prompt into your coding agent inside your **target repository**—the agent auto-inspects your repo and presents **clickable multiple-choice buttons** (`Multi-Agent OFF` by default):
 
-> Bootstrap this repo from `https://github.com/SamKeightley/interlinked.git` (`BOOTSTRAP.md`).
+> Bootstrap this repo from `https://github.com/keighbo/interlinked.git` (`BOOTSTRAP.md`).
 
 Or run directly from your terminal with the native `interlinked` binary:
 
@@ -100,11 +100,11 @@ interlinked budget --target .                    # Verify always-loaded token re
 
 ### Option B — Day-N Expansion (Mode 2), Upgrade (Mode 3), Stealth (Mode 4) & Read-Only MCP
 
-> Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to install the `numerical-and-dsp` and `formal-methods` packs into this repository.
+> Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/keighbo/interlinked` to install the `numerical-and-dsp` and `formal-methods` packs into this repository.
 
-> Follow Mode 3 (Upgrade) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to upgrade unmodified rules and skills cleanly via `interlinked upgrade` without overwriting our customized `AGENTS.md` or `docs/`.
+> Follow Mode 3 (Upgrade) in `BOOTSTRAP.md` from `https://github.com/keighbo/interlinked` to upgrade unmodified rules and skills cleanly via `interlinked upgrade` without overwriting our customized `AGENTS.md` or `docs/`.
 
-> Follow Mode 4 (Stealth) in `BOOTSTRAP.md` from `https://github.com/SamKeightley/interlinked` to install locally via `.git/info/exclude` with zero `git status` diff (or expose rules read-only via `interlinked mcp` / `interlinked mcp --http`).
+> Follow Mode 4 (Stealth) in `BOOTSTRAP.md` from `https://github.com/keighbo/interlinked` to install locally via `.git/info/exclude` with zero `git status` diff (or expose rules read-only via `interlinked mcp` / `interlinked mcp --http`).
 
 **Verify Expected Output:** Before writing any file (unless Express Mode has zero overwrites), the agent prints a compact 5-line Setup Card + grouped file plan and waits for `yes` or overrides. After applying, confirm:
 - Root `AGENTS.md` is `< 100` lines with zero leftover `{{PLACEHOLDERS}}`.

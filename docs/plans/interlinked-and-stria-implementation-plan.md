@@ -1,6 +1,6 @@
 # Interlinked & Stria Implementation Plan
 
-Phased rollout originally grounded in `SamKeightley/interlinked` `main` (`dccc0c0`, v21.3.0) and the three canonical Drive archives.
+Phased rollout originally grounded in `keighbo/interlinked` `main` (`dccc0c0`, v21.3.0) and the three canonical Drive archives.
 
 > **Status note (`4afbb8a`):** Historical baseline snapshot — superseded by `main` commit `4afbb8a`, which implements Phases 1–6 across 22 zero-dependency crates (with Stria renamed to Drongo in `57eab0e` / `4afbb8a`).
 
@@ -109,7 +109,7 @@ Once Phase 0 locks and Phase 2 hardening pass CI, layer the distributed VCS, sha
 
 ## Sources
 
-1. [GitHub Snapshot — SamKeightley-interlinked (v21.3.0)](https://docs.google.com/document/d/17Xu3oobhkiw-JDWKOqdVZ2S5XlbxE5uaC_wNyjsHLIk/edit)
+1. [GitHub Snapshot — keighbo-interlinked (v21.3.0)](https://docs.google.com/document/d/17Xu3oobhkiw-JDWKOqdVZ2S5XlbxE5uaC_wNyjsHLIk/edit)
 2. [Interlinked v20 Audit & v21 6-Stage Architecture Blueprint](https://docs.google.com/document/d/1RXqqr5KpJQbUA5K2YZa5kOSfMmEfM3xha2vhwI9SLiY/edit)
 3. [Interlinked v22 — Latent Primitives, Skill Quotient, Simplex Repo Cortex & Editor Architecture](https://docs.google.com/document/d/1suFDcFFWcPUWzY98cSvZYYjd7TA0ADX-tWIqRUk7fSY/edit)
 4. [Interlinked — Master Skills & Frontier Research Hub](https://docs.google.com/document/d/1uQOqXuJ5EcVf3uqDMHVOis2P5tU3jeNZL_Z4SqFGmcU/edit)

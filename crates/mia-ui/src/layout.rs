@@ -532,12 +532,12 @@ pub fn wrap_text_run_against_width(text_slab: &mut TextSlab, run_id: u32, max_wi
     let start = run.byte_offset as usize;
     let end = start.saturating_add(run.byte_len as usize);
     let first_line = text_slab.wrapped_lines.len() as u32;
-    let adv_scale = text_slab.advance_scale.max(0.25);
+    let ascii_em = text_slab.ascii_advance_em.as_deref().copied();
     let emitted = emit_wrapped_spans(
         &text_slab.utf8_arena,
         start..end,
         run.font_size_px,
-        adv_scale,
+        ascii_em.as_ref(),
         max_width.max(1.0) + 0.5,
         &mut text_slab.wrapped_lines,
     );
@@ -552,7 +552,7 @@ fn emit_wrapped_spans(
     arena: &[u8],
     range: std::ops::Range<usize>,
     font_size_px: f32,
-    adv_scale: f32,
+    ascii_em: Option<&[f32; 95]>,
     max_width: f32,
     out_lines: &mut Vec<WrappedLineSpan>,
 ) -> u32 {
@@ -563,7 +563,7 @@ fn emit_wrapped_spans(
     let mut emitted = 0u32;
     while pos < bytes.len() {
         let (next_pos, span, trailing_nl) =
-            scan_next_wrapped_line(bytes, pos, font_size_px, adv_scale, max_width);
+            scan_next_wrapped_line(bytes, pos, font_size_px, ascii_em, max_width);
         out_lines.push(span);
         emitted += 1;
         pos = next_pos;
@@ -583,7 +583,7 @@ fn scan_next_wrapped_line(
     bytes: &[u8],
     line_start: usize,
     font_size_px: f32,
-    adv_scale: f32,
+    ascii_em: Option<&[f32; 95]>,
     max_width: f32,
 ) -> (usize, WrappedLineSpan, bool) {
     let mut pos = line_start;
@@ -604,7 +604,7 @@ fn scan_next_wrapped_line(
             pos += 1;
             continue;
         }
-        let adv = glyph_advance_5x7(b, font_size_px) * adv_scale;
+        let adv = measure_byte_adv(b, font_size_px, ascii_em);
         if (line_w + adv) > max_width && pos > line_start && (b & 0xC0) != 0x80 {
             if let Some((brk_pos, brk_w)) = last_break {
                 let span = WrappedLineSpan {
@@ -633,6 +633,24 @@ fn scan_next_wrapped_line(
         width_px: line_w,
     };
     (bytes.len(), span, false)
+}
+
+#[must_use]
+fn measure_byte_adv(b: u8, font_size_px: f32, ascii_em: Option<&[f32; 95]>) -> f32 {
+    let Some(table) = ascii_em else {
+        return glyph_advance_5x7(b, font_size_px);
+    };
+    if b == b'\t' {
+        return 4.0 * table[0] * font_size_px;
+    }
+    if b < 32 || (b & 0xC0) == 0x80 {
+        return 0.0;
+    }
+    if (32..=126).contains(&b) {
+        table[usize::from(b - 32)] * font_size_px
+    } else {
+        table[usize::from(b'M' - 32)] * font_size_px
+    }
 }
 
 fn pass_distribute_y(slabs: &mut UiSoaSlabs, scratch: &mut LayoutScratch) {
@@ -754,17 +772,8 @@ fn evaluate_flutter_relayout_boundary(
     let spec = slabs.box_spec[slot as usize];
     let tight_minmax = (spec.max_size[0] - spec.min_size[0]).abs() < WATER_EPS
         && (spec.max_size[1] - spec.min_size[1]).abs() < WATER_EPS;
-    let is_tight = (matches!(spec.width, Sizing::Fixed(_))
-        && matches!(spec.height, Sizing::Fixed(_)))
-        || tight_minmax;
-    let sized_by_parent = matches!(spec.width, Sizing::Grow(_) | Sizing::Percent(_))
-        && matches!(spec.height, Sizing::Grow(_) | Sizing::Percent(_));
-    let parent_uses_size = slabs
-        .box_spec
-        .get(parent_slot as usize)
-        .is_some_and(|ps| matches!(ps.width, Sizing::Fit) || matches!(ps.height, Sizing::Fit));
-
-    is_tight || sized_by_parent || !parent_uses_size
+    (matches!(spec.width, Sizing::Fixed(_)) && matches!(spec.height, Sizing::Fixed(_)))
+        || tight_minmax
 }
 
 fn position_children_of(slabs: &mut UiSoaSlabs, parent_idx: usize, first_child: u32) {
