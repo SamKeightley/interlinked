@@ -182,7 +182,7 @@ fn load_cached_graph_opt(target_dir: &Path) -> Result<Option<RepoKnowledgeGraph>
     Ok(Some(graph))
 }
 
-fn provisioned_skill_to_json(skill: &ProvisionedSkill) -> JsonValue {
+pub(super) fn provisioned_skill_to_json(skill: &ProvisionedSkill) -> JsonValue {
     let mut obj = BTreeMap::new();
     obj.insert("id".to_string(), JsonValue::Str(skill.id.clone()));
     obj.insert("source".to_string(), JsonValue::Str(skill.source.clone()));

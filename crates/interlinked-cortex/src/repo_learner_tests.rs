@@ -594,3 +594,120 @@ fn ingest_commit_lesson_classifies_commits_redacts_secrets_and_caps_paths_at_fou
         Some(DistilledFactKind::HotFilePattern)
     );
 }
+
+#[test]
+fn ingest_git_log_batch_redacts_secrets_reinforces_and_tracks_monotonic_epochs() {
+    let mut graph = RepoKnowledgeGraph::new();
+    let aws = format!("AKIA{}", "1234567890ABCDEF");
+    let gh = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2");
+
+    let commits = vec![
+        GitCommitInput {
+            subject: "fix(crypto): enforce constant-time ML-KEM rejection".to_string(),
+            changed_paths: vec![
+                "crates/crypto/src/kem.rs".to_string(),
+                "crates/crypto/src/lib.rs".to_string(),
+            ],
+            summary: format!("Scrubbed leaked {aws} before returning decapsulation error"),
+        },
+        GitCommitInput {
+            subject: "fix(crypto): enforce constant-time ML-KEM rejection".to_string(),
+            changed_paths: vec!["crates/crypto/src/kem.rs".to_string()],
+            summary: format!("Scrubbed leaked {aws} before returning decapsulation error"),
+        },
+        GitCommitInput {
+            subject: "feat(auth): validate session rotation epoch".to_string(),
+            changed_paths: vec!["crates/auth/src/session.rs".to_string()],
+            summary: format!("Blocked token {gh} in diagnostic trace logs"),
+        },
+    ];
+
+    let total_recorded = graph.ingest_git_log_batch(500, &commits);
+    assert_eq!(total_recorded, 4);
+    assert_eq!(graph.active_count(), 3);
+
+    let kem_fact = graph
+        .facts()
+        .iter()
+        .find(|f| f.subject_path == "crates/crypto/src/kem.rs");
+    assert!(kem_fact.is_some());
+    if let Some(f) = kem_fact {
+        assert_eq!(f.created_epoch, 500);
+        assert_eq!(f.occurrences, 2);
+        assert_eq!(f.kind, DistilledFactKind::BugRootCause);
+    }
+
+    let auth_fact = graph
+        .facts()
+        .iter()
+        .find(|f| f.subject_path == "crates/auth/src/session.rs");
+    assert!(auth_fact.is_some());
+    if let Some(f) = auth_fact {
+        assert_eq!(f.created_epoch, 502);
+        assert_eq!(f.kind, DistilledFactKind::ArchitectureDecision);
+    }
+
+    for fact in graph.facts() {
+        assert!(
+            interlinked_core::secrets::scan_secrets(&fact.summary).is_empty(),
+            "secret leaked in batch commit fact: {}",
+            fact.summary
+        );
+        assert!(!fact.summary.contains(&aws));
+        assert!(!fact.summary.contains(&gh));
+        assert!(fact.summary.contains("[REDACTED_SECRET]"));
+    }
+}
+
+#[test]
+fn provision_with_skills_combines_embedded_distilled_skills_and_facts_within_budget() {
+    use crate::skill_provisioner::SkillProvisioner;
+
+    let mut graph = RepoKnowledgeGraph::new();
+    let commits = vec![
+        GitCommitInput {
+            subject: "fix(crypto): verify ML-KEM ciphertext rejection".to_string(),
+            changed_paths: vec!["crates/crypto/src/kem.rs".to_string()],
+            summary: "Always reject tampered ML-KEM ciphertexts in constant time".to_string(),
+        },
+        GitCommitInput {
+            subject: "fix(crypto): verify ML-KEM ciphertext rejection".to_string(),
+            changed_paths: vec!["crates/crypto/src/kem.rs".to_string()],
+            summary: "Always reject tampered ML-KEM ciphertexts in constant time".to_string(),
+        },
+    ];
+    let recorded = graph.ingest_git_log_batch(10, &commits);
+    assert_eq!(recorded, 2);
+
+    let base_provisioner = SkillProvisioner::from_embedded_catalog();
+    let base_count = base_provisioner.skill_count();
+    assert!(base_count > 50);
+
+    let budget = 1_200usize;
+    let ctx = graph.provision_with_skills(
+        "rust crypto pqc ML-KEM",
+        &["crates/crypto/src/kem.rs".to_string()],
+        &base_provisioner,
+        budget,
+        5,
+    );
+
+    assert_eq!(base_provisioner.skill_count(), base_count);
+    assert!(ctx.total_tokens <= budget);
+    assert_eq!(ctx.max_tokens, budget);
+    assert!(ctx.skills.len() <= 5);
+    assert!(
+        ctx.skills.iter().any(|s| s.source == "condensed"),
+        "expected distilled condensed skill in provisioned bundle"
+    );
+    assert!(
+        ctx.skills
+            .iter()
+            .any(|s| s.source.starts_with("templates/")),
+        "expected embedded catalog skill in provisioned bundle"
+    );
+    assert!(
+        ctx.facts.iter().any(|f| f.summary.contains("ML-KEM")),
+        "expected repo knowledge fact in provisioned bundle"
+    );
+}

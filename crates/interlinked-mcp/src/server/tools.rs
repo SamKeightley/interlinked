@@ -368,37 +368,8 @@ pub(super) fn build_deferred_tools() -> Vec<JsonValue> {
         ),
         deferred_tool_spec_annotated(
             "interlinked_knowledge",
-            "Read-only hybrid query and condensed SKILL.md distillation preview over RepoKnowledgeGraph (.agents/repo_knowledge.json or bounded in-memory scan).",
-            object_schema(
-                &[
-                    (
-                        "target",
-                        "string",
-                        "Optional confined repo-relative directory path (default '.').",
-                    ),
-                    (
-                        "query",
-                        "string",
-                        "Optional hybrid retrieval query over active repository facts.",
-                    ),
-                    (
-                        "max_tokens",
-                        "integer",
-                        "Maximum BPE token budget for hits and skill previews (default 600).",
-                    ),
-                    (
-                        "distill_preview",
-                        "boolean",
-                        "Include condensed SKILL.md artifacts when true (default false).",
-                    ),
-                    (
-                        "min_occurrences",
-                        "integer",
-                        "Minimum occurrence threshold for skill distillation (default 2).",
-                    ),
-                ],
-                &[],
-            ),
+            "Read-only hybrid query, condensed SKILL.md distillation preview, and optional dynamic skill provisioning over RepoKnowledgeGraph (.agents/repo_knowledge.json or bounded in-memory scan).",
+            knowledge_schema(),
             true,
             false,
         ),
@@ -1297,6 +1268,68 @@ fn fault_localize_schema() -> JsonValue {
         JsonValue::Array(vec![JsonValue::Str("runs".to_string())]),
     );
     JsonValue::Object(schema)
+}
+
+fn knowledge_schema() -> JsonValue {
+    let mut schema = object_schema(
+        &[
+            (
+                "target",
+                "string",
+                "Optional confined repo-relative directory path (default '.').",
+            ),
+            (
+                "query",
+                "string",
+                "Optional hybrid retrieval query over active repository facts.",
+            ),
+            (
+                "max_tokens",
+                "integer",
+                "Maximum BPE token budget for hits and skill previews (default 600).",
+            ),
+            (
+                "distill_preview",
+                "boolean",
+                "Include condensed SKILL.md artifacts when true (default false).",
+            ),
+            (
+                "min_occurrences",
+                "integer",
+                "Minimum occurrence threshold for skill distillation (default 2).",
+            ),
+            (
+                "include_provisioned_skills",
+                "boolean",
+                "Attach ranked embedded + condensed skills within max_tokens when true (default false).",
+            ),
+            (
+                "max_skills",
+                "integer",
+                "Maximum skills to provision when include_provisioned_skills is true (default 4).",
+            ),
+        ],
+        &[],
+    );
+
+    let mut path_item = BTreeMap::new();
+    path_item.insert("type".to_string(), JsonValue::Str("string".to_string()));
+    let mut paths_prop = BTreeMap::new();
+    paths_prop.insert("type".to_string(), JsonValue::Str("array".to_string()));
+    paths_prop.insert("items".to_string(), JsonValue::Object(path_item));
+    paths_prop.insert(
+        "description".to_string(),
+        JsonValue::Str(
+            "Optional touched repository-relative file paths for skill provisioning.".to_string(),
+        ),
+    );
+
+    if let JsonValue::Object(ref mut obj) = schema
+        && let Some(JsonValue::Object(props)) = obj.get_mut("properties")
+    {
+        props.insert("paths".to_string(), JsonValue::Object(paths_prop));
+    }
+    schema
 }
 
 fn provision_skills_schema() -> JsonValue {

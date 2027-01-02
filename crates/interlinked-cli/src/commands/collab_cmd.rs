@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
-//! `interlinked collab loopback-demo` — Live post-quantum P2P collaborative chat and
-//! capability-authorized, BLAKE3-verified chunked file transfer over real dual-stack
-//! loopback UDP (`XQF2` 4-flight PQ handshake -> `XQF3` encrypted session) with tamper
-//! rejection and hardware `Esc` `HostKillSwitch` verification.
+//! `interlinked collab` — Live post-quantum P2P collaborative chat and capability-authorized,
+//! BLAKE3-verified chunked file transfer over real dual-stack UDP (`XQF2` 4-flight PQ handshake
+//! -> `XQF3` encrypted session): `loopback-demo`, `host`, and `send`.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use drongo_mesh::{
@@ -24,7 +24,11 @@ use interlinked_surface_proto::{
     HostKillSwitch, SurfaceProtoError, build_file_chunks, open_collab_frame, seal_collab_frame,
 };
 
-use super::{fail_err, fail_usage};
+use super::collab_live::{
+    CollabSendOptions, DEFAULT_COLLAB_CHANNEL, collab_host_report_to_json,
+    collab_send_report_to_json, run_collab_host, run_collab_send,
+};
+use super::{fail_err, fail_usage, next_flag_val};
 
 const COOKIE_KEY: [u8; 32] = [0xC9; 32];
 const FRAG_COOKIES: FragmentCookies = FragmentCookies {
@@ -59,7 +63,24 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum CollabSubcmd {
+    LoopbackDemo,
+    Host {
+        bind: String,
+        out_dir: String,
+        max_events: Option<usize>,
+    },
+    Send {
+        host: String,
+        message: Option<String>,
+        file: Option<String>,
+        channel: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CollabCliArgs {
+    subcmd: CollabSubcmd,
     as_json: bool,
 }
 
@@ -86,9 +107,26 @@ pub(crate) fn cmd_collab(args: &[String]) -> i32 {
         Err(msg) => return fail_usage(&msg),
     };
 
+    match parsed.subcmd {
+        CollabSubcmd::LoopbackDemo => execute_loopback_demo_cmd(parsed.as_json),
+        CollabSubcmd::Host {
+            bind,
+            out_dir,
+            max_events,
+        } => execute_collab_host_cmd(&bind, &out_dir, max_events, parsed.as_json),
+        CollabSubcmd::Send {
+            host,
+            message,
+            file,
+            channel,
+        } => execute_collab_send_cmd(&host, message, file, channel, parsed.as_json),
+    }
+}
+
+fn execute_loopback_demo_cmd(as_json: bool) -> i32 {
     match run_collab_loopback_demo() {
         Ok(report) => {
-            if parsed.as_json {
+            if as_json {
                 println!(
                     "{}",
                     collab_report_to_json(&report).to_pretty_string().trim_end()
@@ -114,16 +152,107 @@ pub(crate) fn cmd_collab(args: &[String]) -> i32 {
     }
 }
 
+fn execute_collab_host_cmd(
+    bind: &str,
+    out_dir: &str,
+    max_events: Option<usize>,
+    as_json: bool,
+) -> i32 {
+    let bind_addr: SocketAddr = match bind.parse() {
+        Ok(addr) => addr,
+        Err(err) => return fail_usage(&format!("invalid --bind address '{bind}': {err}")),
+    };
+    match run_collab_host(bind_addr, &PathBuf::from(out_dir), max_events) {
+        Ok(report) => {
+            if as_json {
+                println!(
+                    "{}",
+                    collab_host_report_to_json(&report)
+                        .to_pretty_string()
+                        .trim_end()
+                );
+            } else {
+                println!(
+                    "collab host: ok={} | bind={} peer={} | chat_received={} | files_written={} | out_dir={}",
+                    report.ok,
+                    report.bind_addr,
+                    report.peer_addr,
+                    report.chat_messages_received,
+                    report.files_written.len(),
+                    report.out_dir
+                );
+                for f in &report.files_written {
+                    println!(
+                        "  wrote {} ({} bytes, blake3={})",
+                        f.filename, f.bytes, f.blake3
+                    );
+                }
+            }
+            if report.ok { 0 } else { 1 }
+        }
+        Err(msg) => fail_err(&msg),
+    }
+}
+
+fn execute_collab_send_cmd(
+    host: &str,
+    message: Option<String>,
+    file: Option<String>,
+    channel: String,
+    as_json: bool,
+) -> i32 {
+    let host_addr: SocketAddr = match host.parse() {
+        Ok(addr) => addr,
+        Err(err) => return fail_usage(&format!("invalid --host address '{host}': {err}")),
+    };
+    let opts = CollabSendOptions {
+        host_addr,
+        message,
+        file_path: file.map(PathBuf::from),
+        channel,
+    };
+    match run_collab_send(&opts) {
+        Ok(report) => {
+            if as_json {
+                println!(
+                    "{}",
+                    collab_send_report_to_json(&report)
+                        .to_pretty_string()
+                        .trim_end()
+                );
+            } else {
+                println!(
+                    "collab send: ok={} | host={} | chat_sent={} | file_sent={} ({} bytes, verified_root={}, blake3={})",
+                    report.ok,
+                    report.host_addr,
+                    report.chat_sent,
+                    report.file_sent,
+                    report.file_bytes,
+                    report.verified_root,
+                    report.file_blake3
+                );
+            }
+            if report.ok { 0 } else { 1 }
+        }
+        Err(msg) => fail_err(&msg),
+    }
+}
+
 fn parse_collab_args(args: &[String]) -> Result<CollabCliArgs, String> {
     let Some((subcmd, rest)) = args.split_first() else {
-        return Err("collab requires subcommand: loopback-demo".to_string());
+        return Err("collab requires subcommand: loopback-demo | host | send".to_string());
     };
-    if subcmd != "loopback-demo" {
-        return Err(format!(
-            "unknown collab subcommand '{subcmd}' (expected 'loopback-demo')"
-        ));
+    match subcmd.as_str() {
+        "loopback-demo" => parse_loopback_demo_flags(rest),
+        "host" => parse_collab_host_flags(rest),
+        "send" => parse_collab_send_flags(rest),
+        other => Err(format!(
+            "unknown collab subcommand '{other}' (expected loopback-demo | host | send)"
+        )),
     }
+}
 
+fn parse_loopback_demo_flags(rest: &[String]) -> Result<CollabCliArgs, String> {
     let mut as_json = false;
     for flag in rest {
         match flag.as_str() {
@@ -131,7 +260,99 @@ fn parse_collab_args(args: &[String]) -> Result<CollabCliArgs, String> {
             other => return Err(format!("unknown option '{other}' for collab loopback-demo")),
         }
     }
-    Ok(CollabCliArgs { as_json })
+    Ok(CollabCliArgs {
+        subcmd: CollabSubcmd::LoopbackDemo,
+        as_json,
+    })
+}
+
+fn parse_collab_host_flags(rest: &[String]) -> Result<CollabCliArgs, String> {
+    let mut bind: Option<String> = None;
+    let mut out_dir: Option<String> = None;
+    let mut max_events: Option<usize> = None;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--bind" => bind = Some(next_flag_val(rest, &mut i, "--bind")?.to_string()),
+            "--out-dir" => {
+                let raw = next_flag_val(rest, &mut i, "--out-dir")?.trim();
+                if raw.is_empty() {
+                    return Err("--out-dir requires a non-empty directory path".to_string());
+                }
+                out_dir = Some(raw.to_string());
+            }
+            "--max-events" => {
+                let raw = next_flag_val(rest, &mut i, "--max-events")?;
+                let parsed = raw
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&n| n >= 1)
+                    .ok_or_else(|| format!("invalid --max-events '{raw}' (expected >= 1)"))?;
+                max_events = Some(parsed);
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown option '{other}' for collab host")),
+        }
+        i += 1;
+    }
+    let bind = bind.ok_or_else(|| "collab host requires --bind <addr>".to_string())?;
+    let out_dir = out_dir.ok_or_else(|| "collab host requires --out-dir <dir>".to_string())?;
+    Ok(CollabCliArgs {
+        subcmd: CollabSubcmd::Host {
+            bind,
+            out_dir,
+            max_events,
+        },
+        as_json,
+    })
+}
+
+fn parse_collab_send_flags(rest: &[String]) -> Result<CollabCliArgs, String> {
+    let mut host: Option<String> = None;
+    let mut message: Option<String> = None;
+    let mut file: Option<String> = None;
+    let mut channel = DEFAULT_COLLAB_CHANNEL.to_string();
+    let mut as_json = false;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--host" => host = Some(next_flag_val(rest, &mut i, "--host")?.to_string()),
+            "--message" => message = Some(next_flag_val(rest, &mut i, "--message")?.to_string()),
+            "--file" => {
+                let raw = next_flag_val(rest, &mut i, "--file")?.trim();
+                if raw.is_empty() {
+                    return Err("--file requires a non-empty file path".to_string());
+                }
+                file = Some(raw.to_string());
+            }
+            "--channel" => {
+                let raw = next_flag_val(rest, &mut i, "--channel")?.trim();
+                if raw.is_empty() {
+                    return Err("--channel requires a non-empty channel name".to_string());
+                }
+                channel = raw.to_string();
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown option '{other}' for collab send")),
+        }
+        i += 1;
+    }
+    let host = host.ok_or_else(|| "collab send requires --host <addr>".to_string())?;
+    if message.is_none() && file.is_none() {
+        return Err(
+            "collab send requires at least one of --message <text> or --file <path>".into(),
+        );
+    }
+    Ok(CollabCliArgs {
+        subcmd: CollabSubcmd::Send {
+            host,
+            message,
+            file,
+            channel,
+        },
+        as_json,
+    })
 }
 
 struct Xqf3Rx {
@@ -823,6 +1044,56 @@ mod tests {
         assert_eq!(cmd_collab(&[]), 2);
         assert_eq!(cmd_collab(&s(&["unknown"])), 2);
         assert_eq!(cmd_collab(&s(&["loopback-demo", "--bogus"])), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn parse_collab_host_and_send_args_validate_flags() -> Result<(), String> {
+        assert_eq!(cmd_collab(&s(&["host"])), 2);
+        assert_eq!(cmd_collab(&s(&["send", "--host", "127.0.0.1:9999"])), 2);
+
+        let host_parsed = parse_collab_args(&s(&[
+            "host",
+            "--bind",
+            "127.0.0.1:0",
+            "--out-dir",
+            "out",
+            "--max-events",
+            "3",
+            "--json",
+        ]))?;
+        assert!(host_parsed.as_json);
+        assert_eq!(
+            host_parsed.subcmd,
+            CollabSubcmd::Host {
+                bind: "127.0.0.1:0".to_string(),
+                out_dir: "out".to_string(),
+                max_events: Some(3),
+            }
+        );
+
+        let send_parsed = parse_collab_args(&s(&[
+            "send",
+            "--host",
+            "127.0.0.1:4555",
+            "--message",
+            "hello pq",
+            "--file",
+            "demo.bin",
+            "--channel",
+            "review",
+            "--json",
+        ]))?;
+        assert!(send_parsed.as_json);
+        assert_eq!(
+            send_parsed.subcmd,
+            CollabSubcmd::Send {
+                host: "127.0.0.1:4555".to_string(),
+                message: Some("hello pq".to_string()),
+                file: Some("demo.bin".to_string()),
+                channel: "review".to_string(),
+            }
+        );
         Ok(())
     }
 }

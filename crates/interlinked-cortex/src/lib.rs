@@ -68,7 +68,7 @@ pub use replay::{
     replay_commit_stream,
 };
 pub use repo_learner::{
-    CondensedSkillArtifact, DistilledFact, DistilledFactKind, IncrementalSyncStats,
+    CondensedSkillArtifact, DistilledFact, DistilledFactKind, GitCommitInput, IncrementalSyncStats,
     RepoKnowledgeGraph, RetrievalHit, SkillDistillationCandidate, hamming_similarity_512,
     simhash_512,
 };

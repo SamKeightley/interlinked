@@ -363,7 +363,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "gui",
-        description: "Launch tabbed Mia workstation GUI shell (1: Code, 2: Drongo, 3: Agent, 4: Terminal, 5: Command, 6: Studio), export a 32-bit BGRA BMP screenshot, or render a deterministic Tier-C headless golden frame.",
+        description: "Launch tabbed Mia workstation GUI shell (1: Code, 2: Drongo, 3: Agent, 4: Terminal, 5: Command, 6: Studio) with --off-root live PM persistence, export BMP/TUI/HTML views, or render a deterministic Tier-C headless golden frame.",
         flags: &[
             "--target",
             "--tab",
@@ -372,6 +372,9 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
             "--max-frames",
             "--width",
             "--height",
+            "--off-root",
+            "--view-tui",
+            "--view-html",
             "--json",
         ],
     },
@@ -382,7 +385,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "learn",
-        description: "Build or incrementally persist RepoKnowledgeGraph (.agents/repo_knowledge.json or off-root store) with BLAKE3 drift quarantine, hybrid retrieval, and condensed SKILL.md distillation.",
+        description: "Build or incrementally persist RepoKnowledgeGraph (.agents/repo_knowledge.json or off-root store) with BLAKE3 drift quarantine, git-log/note distillation, hybrid retrieval, and condensed SKILL.md export.",
         flags: &[
             "--target",
             "--query",
@@ -391,6 +394,10 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
             "--distill-skills",
             "--out",
             "--max-skill-tokens",
+            "--from-git",
+            "--max-commits",
+            "--from-note",
+            "--note-path",
             "--write",
             "--off-root",
             "--json",
@@ -438,8 +445,17 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "collab",
-        description: "Run live post-quantum XQF3 UDP collaborative chat and BLAKE3 chunked file transfer with tamper rejection and Esc kill-switch (loopback-demo).",
-        flags: &["--json"],
+        description: "Run live post-quantum XQF3 UDP collaborative chat and BLAKE3 chunked file transfer with tamper rejection and Esc kill-switch (loopback-demo | host | send).",
+        flags: &[
+            "--bind",
+            "--out-dir",
+            "--max-events",
+            "--host",
+            "--message",
+            "--file",
+            "--channel",
+            "--json",
+        ],
     },
     CommandSpec {
         name: "schema",

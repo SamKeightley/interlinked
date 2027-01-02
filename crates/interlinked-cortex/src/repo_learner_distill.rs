@@ -9,6 +9,52 @@ use interlinked_crypto::blake3_hash;
 use crate::repo_learner::{
     DistilledFactKind, RepoKnowledgeGraph, clip_chars, normalize_subject_path, sanitize_single_line,
 };
+use crate::skill_provisioner::{ProvisionedContext, SkillProvisioner};
+
+/// Single git commit record supplied to [`RepoKnowledgeGraph::ingest_git_log_batch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCommitInput {
+    pub subject: String,
+    pub changed_paths: Vec<String>,
+    pub summary: String,
+}
+
+impl RepoKnowledgeGraph {
+    /// Ingests a batch of git commits using monotonic epochs `epoch_base + idx`,
+    /// redacting secrets and returning the total fact IDs recorded or reinforced.
+    pub fn ingest_git_log_batch(&mut self, epoch_base: u64, commits: &[GitCommitInput]) -> usize {
+        let mut total_recorded = 0usize;
+        for (idx, commit) in commits.iter().enumerate() {
+            let offset = u64::try_from(idx).unwrap_or(u64::MAX);
+            let epoch = epoch_base.saturating_add(offset);
+            let ids = self.ingest_commit_lesson(
+                epoch,
+                &commit.subject,
+                &commit.changed_paths,
+                &commit.summary,
+            );
+            total_recorded = total_recorded.saturating_add(ids.len());
+        }
+        total_recorded
+    }
+
+    /// Augments a cloned [`SkillProvisioner`] with condensed skills distilled from this graph
+    /// (`min_occurrences = 2`, `max_skill_tokens = 350`) and delegates to
+    /// [`SkillProvisioner::provision_for_task`].
+    #[must_use]
+    pub fn provision_with_skills(
+        &self,
+        query: &str,
+        touched_paths: &[String],
+        provisioner: &SkillProvisioner,
+        max_tokens: usize,
+        max_skills: usize,
+    ) -> ProvisionedContext {
+        let condensed = self.distill_condensed_skills(2, 350);
+        let augmented = provisioner.clone().with_condensed_skills(condensed);
+        augmented.provision_for_task(query, touched_paths, Some(self), max_tokens, max_skills)
+    }
+}
 
 const MAX_CONVERSATION_FACTS: usize = 6;
 const MAX_COMMIT_PATHS: usize = 4;

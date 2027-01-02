@@ -6,15 +6,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use interlinked_core::fs_walk::{list_repo_files, read_utf8_bounded_single_open};
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::off_root::{AgentStoreMode, resolve_agent_data_dir};
 use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
 use interlinked_cortex::{
-    CondensedSkillArtifact, IncrementalSyncStats, RepoKnowledgeGraph, RetrievalHit,
+    CondensedSkillArtifact, GitCommitInput, IncrementalSyncStats, RepoKnowledgeGraph, RetrievalHit,
     SkillDistillationCandidate,
 };
+use interlinked_crypto::blake3_hash;
 use interlinked_mcp::map::build_repo_map;
 
 use super::{fail_err, fail_usage, next_flag_val, resolve_target};
@@ -22,6 +24,9 @@ use super::{fail_err, fail_usage, next_flag_val, resolve_target};
 const DEFAULT_LEARN_MAX_TOKENS: usize = 1_200;
 const DEFAULT_LEARN_MIN_OCCURRENCES: u32 = 2;
 const DEFAULT_MAX_SKILL_TOKENS: usize = 350;
+const DEFAULT_MAX_GIT_COMMITS: usize = 15;
+const DEFAULT_NOTE_PATH: &str = "conversation/note.md";
+const GIT_COMMIT_MARKER: &str = "===COMMIT===";
 const MAX_LEARN_DOC_FILES: usize = 24;
 const MAX_LEARN_SYMBOL_FILES: usize = 24;
 const MAX_LEARN_MAP_REPO_FILES: usize = 512;
@@ -80,6 +85,10 @@ struct LearnCliArgs {
     distill_skills: bool,
     out_dir: Option<String>,
     max_skill_tokens: usize,
+    from_git: bool,
+    max_commits: usize,
+    from_note: Option<String>,
+    note_path: String,
     write: bool,
     off_root: bool,
     as_json: bool,
@@ -94,6 +103,8 @@ struct LearnReport {
     wrote_graph: bool,
     drifted_facts: usize,
     sync_stats: IncrementalSyncStats,
+    git_commits_ingested: usize,
+    note_facts_ingested: usize,
     scanned_files: usize,
     total_repo_files: usize,
     active_facts: usize,
@@ -149,6 +160,10 @@ fn parse_learn_args(args: &[String]) -> Result<LearnCliArgs, String> {
         distill_skills: false,
         out_dir: None,
         max_skill_tokens: DEFAULT_MAX_SKILL_TOKENS,
+        from_git: false,
+        max_commits: DEFAULT_MAX_GIT_COMMITS,
+        from_note: None,
+        note_path: DEFAULT_NOTE_PATH.to_string(),
         write: false,
         off_root: false,
         as_json: false,
@@ -179,6 +194,25 @@ fn parse_learn_args(args: &[String]) -> Result<LearnCliArgs, String> {
             "--max-skill-tokens" => {
                 let raw = next_flag_val(args, &mut i, "--max-skill-tokens")?;
                 out.max_skill_tokens = parse_positive_usize(raw, "--max-skill-tokens")?;
+            }
+            "--from-git" => out.from_git = true,
+            "--max-commits" => {
+                let raw = next_flag_val(args, &mut i, "--max-commits")?;
+                out.max_commits = parse_positive_usize(raw, "--max-commits")?;
+            }
+            "--from-note" => {
+                let raw = next_flag_val(args, &mut i, "--from-note")?;
+                if raw.trim().is_empty() {
+                    return Err("--from-note requires non-empty note text".to_string());
+                }
+                out.from_note = Some(raw.to_string());
+            }
+            "--note-path" => {
+                let raw = next_flag_val(args, &mut i, "--note-path")?.trim();
+                if raw.is_empty() {
+                    return Err("--note-path requires a non-empty relative path".to_string());
+                }
+                out.note_path = raw.to_string();
             }
             "--write" => out.write = true,
             "--off-root" => out.off_root = true,
@@ -233,6 +267,73 @@ fn store_mode_label(mode: AgentStoreMode) -> &'static str {
     }
 }
 
+fn parse_git_log_commits(stdout: &str) -> Vec<GitCommitInput> {
+    let mut commits = Vec::new();
+    for block in stdout.split(GIT_COMMIT_MARKER) {
+        let mut lines = block.lines().map(str::trim).filter(|line| !line.is_empty());
+        let Some(subject) = lines.next() else {
+            continue;
+        };
+        let changed_paths: Vec<String> = lines.map(|p| p.replace('\\', "/")).collect();
+        commits.push(GitCommitInput {
+            subject: subject.to_string(),
+            changed_paths,
+            summary: String::new(),
+        });
+    }
+    commits
+}
+
+fn collect_git_log_commits(root: &Path, max_commits: usize) -> Vec<GitCommitInput> {
+    let limit = max_commits.to_string();
+    let format_arg = format!("--pretty=format:{GIT_COMMIT_MARKER}%n%s");
+    let Ok(output) = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["log", "-n", &limit, "--name-only", &format_arg])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_git_log_commits(&text)
+}
+
+fn ingest_optional_git_and_note(
+    root: &Path,
+    args: &LearnCliArgs,
+    graph: &mut RepoKnowledgeGraph,
+) -> (usize, usize) {
+    let git_commits_ingested = if args.from_git {
+        let commits = collect_git_log_commits(root, args.max_commits);
+        let count = commits.len();
+        if count > 0 {
+            let epoch = next_graph_epoch(graph);
+            let _ = graph.ingest_git_log_batch(epoch, &commits);
+        }
+        count
+    } else {
+        0
+    };
+
+    let note_facts_ingested = if let Some(ref note_text) = args.from_note {
+        let epoch = next_graph_epoch(graph);
+        let content_hash = blake3_hash(note_text.as_bytes());
+        graph
+            .ingest_conversation_turn(epoch, &args.note_path, content_hash, note_text)
+            .len()
+    } else {
+        0
+    };
+
+    (git_commits_ingested, note_facts_ingested)
+}
+
 fn build_learn_report_with_home(
     root: &Path,
     args: &LearnCliArgs,
@@ -244,7 +345,7 @@ fn build_learn_report_with_home(
     let loaded = load_knowledge_graph(&store_path)?;
     let loaded_from_disk = loaded.is_some();
 
-    let (graph, scanned_count, drifted_facts, sync_stats, wrote_graph) = if args.write {
+    let (mut graph, scanned_count, drifted_facts, sync_stats) = if args.write {
         let mut graph = loaded.unwrap_or_default();
         let epoch = next_graph_epoch(&graph);
         let quarantined_before = graph.quarantined_count();
@@ -252,11 +353,7 @@ fn build_learn_report_with_home(
         let scanned_len = snapshots.len();
         let stats = graph.incremental_sync_files(epoch, &snapshots);
         let drifted = graph.quarantined_count().saturating_sub(quarantined_before);
-
-        let serialized = graph.to_json().to_pretty_string();
-        atomic_write_lf(&store_path, &serialized)
-            .map_err(|e| format!("failed writing '{}': {e}", store_path.display()))?;
-        (graph, scanned_len, drifted, stats, true)
+        (graph, scanned_len, drifted, stats)
     } else if let Some(graph) = loaded {
         let active_paths = active_subject_paths(&graph);
         (
@@ -264,14 +361,25 @@ fn build_learn_report_with_home(
             active_paths.len(),
             0,
             IncrementalSyncStats::default(),
-            false,
         )
     } else {
         let mut graph = RepoKnowledgeGraph::new();
         let snapshots = collect_learn_file_snapshots(root, &all_files);
         let scanned_len = snapshots.len();
         let stats = graph.incremental_sync_files(SNAPSHOT_EPOCH, &snapshots);
-        (graph, scanned_len, 0, stats, false)
+        (graph, scanned_len, 0, stats)
+    };
+
+    let (git_commits_ingested, note_facts_ingested) =
+        ingest_optional_git_and_note(root, args, &mut graph);
+
+    let wrote_graph = if args.write {
+        let serialized = graph.to_json().to_pretty_string();
+        atomic_write_lf(&store_path, &serialized)
+            .map_err(|e| format!("failed writing '{}': {e}", store_path.display()))?;
+        true
+    } else {
+        false
     };
 
     let hits = match args.query.as_deref() {
@@ -311,6 +419,8 @@ fn build_learn_report_with_home(
         wrote_graph,
         drifted_facts,
         sync_stats,
+        git_commits_ingested,
+        note_facts_ingested,
         scanned_files: scanned_count,
         total_repo_files: all_files.len(),
         active_facts: graph.active_count(),
@@ -529,6 +639,8 @@ fn learn_report_to_json(report: &LearnReport) -> JsonValue {
             "drifted_removed",
             j_usize(report.sync_stats.drifted_removed),
         ),
+        ("gitCommitsIngested", j_usize(report.git_commits_ingested)),
+        ("noteFactsIngested", j_usize(report.note_facts_ingested)),
         ("scannedFiles", j_usize(report.scanned_files)),
         ("totalRepoFiles", j_usize(report.total_repo_files)),
         ("activeFacts", j_usize(report.active_facts)),
@@ -558,7 +670,7 @@ fn learn_report_to_json(report: &LearnReport) -> JsonValue {
 
 fn print_learn_human(report: &LearnReport) {
     println!(
-        "learn: target={} | store={} | scanned={}/{} | unchanged={} updated={} drifted_removed={} | active_facts={} quarantined={} | wrote={} | hits={} ({}/{} tok) | distillations={} condensed={}",
+        "learn: target={} | store={} | scanned={}/{} | unchanged={} updated={} drifted_removed={} | git_commits={} note_facts={} | active_facts={} quarantined={} | wrote={} | hits={} ({}/{} tok) | distillations={} condensed={}",
         report.target,
         report.store_mode,
         report.scanned_files,
@@ -566,6 +678,8 @@ fn print_learn_human(report: &LearnReport) {
         report.sync_stats.unchanged,
         report.sync_stats.updated,
         report.sync_stats.drifted_removed,
+        report.git_commits_ingested,
+        report.note_facts_ingested,
         report.active_facts,
         report.quarantined_facts,
         report.wrote_graph,
@@ -825,6 +939,188 @@ mod tests {
             "../escaped-skills",
         ]))?;
         assert!(build_learn_report_with_home(&dir, &escape_parsed, None).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn learn_from_note_redacts_secrets_respects_readonly_write_and_off_root() -> Result<(), String>
+    {
+        let dir = temp_fixture_dir("learn-note")?;
+        let fake_home = env::temp_dir().join(format!(
+            "interlinked-cli-learn-home-{}-{}",
+            std::process::id(),
+            LEARN_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&fake_home);
+        fs::create_dir_all(&fake_home).map_err(|e| e.to_string())?;
+
+        let target = dir.to_string_lossy().to_string();
+        let fake_token = format!("{}{}", "ghp_", "AbCdEfGhIjKlMnOpQrStUvWxYz123456");
+        let note = format!(
+            "Decision: always validate bearer tokens; leaked token {fake_token} must be scrubbed"
+        );
+
+        // 1. Read-only preview with --from-note + --off-root: ingests in memory, writes nothing.
+        let preview_parsed = parse_learn_args(&s(&[
+            "--target",
+            &target,
+            "--from-note",
+            &note,
+            "--note-path",
+            "docs/security-note.md",
+            "--query",
+            "validate bearer tokens",
+            "--off-root",
+            "--json",
+        ]))?;
+        let preview = build_learn_report_with_home(&dir, &preview_parsed, Some(&fake_home))?;
+        assert!(!preview.wrote_graph);
+        assert_eq!(preview.store_mode, "off-root");
+        assert!(preview.note_facts_ingested >= 1);
+        assert!(!Path::new(&preview.store_path).exists());
+        assert!(!dir.join(".agents").exists());
+        assert!(
+            preview
+                .hits
+                .iter()
+                .all(|h| !h.summary.contains(&fake_token))
+        );
+        assert!(
+            preview
+                .hits
+                .iter()
+                .any(|h| h.summary.contains("[REDACTED_SECRET]"))
+        );
+
+        // 2. Write mode with --from-note + --off-root: persists under fake_home with secret redacted.
+        let write_parsed = parse_learn_args(&s(&[
+            "--target",
+            &target,
+            "--from-note",
+            &note,
+            "--note-path",
+            "docs/security-note.md",
+            "--off-root",
+            "--write",
+            "--json",
+        ]))?;
+        let written = build_learn_report_with_home(&dir, &write_parsed, Some(&fake_home))?;
+        assert!(written.wrote_graph);
+        assert!(written.note_facts_ingested >= 1);
+        assert!(!dir.join(".agents").exists());
+        let persisted_raw = fs::read_to_string(&written.store_path).map_err(|e| e.to_string())?;
+        assert!(!persisted_raw.contains(&fake_token));
+        assert!(persisted_raw.contains("[REDACTED_SECRET]"));
+        assert!(persisted_raw.contains("docs/security-note.md"));
+
+        let json = learn_report_to_json(&written);
+        assert_eq!(
+            json.get("noteFactsIngested").and_then(JsonValue::as_i64),
+            Some(i64::try_from(written.note_facts_ingested).unwrap_or(0))
+        );
+        assert_eq!(
+            json.get("gitCommitsIngested").and_then(JsonValue::as_i64),
+            Some(0)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&fake_home);
+        Ok(())
+    }
+
+    #[test]
+    fn learn_from_git_parses_commits_and_handles_non_git_and_git_repos() -> Result<(), String> {
+        let sample_log = "\
+===COMMIT===
+fix: prevent nonce reuse in session rekey
+crates/interlinked-mesh-auth/src/session.rs
+crates/interlinked-crypto/src/lib.rs
+
+===COMMIT===
+feat: add off-root knowledge store
+crates/interlinked-cli/src/commands/learn_cmd.rs
+";
+        let parsed_commits = parse_git_log_commits(sample_log);
+        assert_eq!(parsed_commits.len(), 2);
+        assert_eq!(
+            parsed_commits[0].subject,
+            "fix: prevent nonce reuse in session rekey"
+        );
+        assert_eq!(
+            parsed_commits[0].changed_paths,
+            vec![
+                "crates/interlinked-mesh-auth/src/session.rs".to_string(),
+                "crates/interlinked-crypto/src/lib.rs".to_string(),
+            ]
+        );
+
+        let mut graph = RepoKnowledgeGraph::new();
+        let recorded = graph.ingest_git_log_batch(1, &parsed_commits);
+        assert_eq!(recorded, 3);
+        let hits = graph.query_hybrid("nonce reuse session rekey", 4, 400);
+        assert!(!hits.is_empty());
+
+        // Non-git directory returns 0 commits cleanly without error.
+        let dir = temp_fixture_dir("learn-git")?;
+        let target = dir.to_string_lossy().to_string();
+        let non_git_parsed = parse_learn_args(&s(&[
+            "--target",
+            &target,
+            "--from-git",
+            "--max-commits",
+            "5",
+            "--json",
+        ]))?;
+        let non_git_report = build_learn_report_with_home(&dir, &non_git_parsed, None)?;
+        assert_eq!(non_git_report.git_commits_ingested, 0);
+        assert!(!non_git_report.wrote_graph);
+
+        // If git is available, seed a real commit and verify --from-git ingests it read-only.
+        let run_git = |g_args: &[&str]| -> bool {
+            Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(g_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|st| st.success())
+        };
+        if run_git(&["init", "-q"])
+            && run_git(&["config", "user.email", "learn@interlinked.local"])
+            && run_git(&["config", "user.name", "Learner"])
+            && run_git(&["add", "."])
+            && run_git(&["commit", "-q", "-m", "fix: harden budget parser overflow"])
+        {
+            let git_parsed = parse_learn_args(&s(&[
+                "--target",
+                &target,
+                "--from-git",
+                "--max-commits",
+                "10",
+                "--query",
+                "budget parser overflow",
+                "--json",
+            ]))?;
+            let report = build_learn_report_with_home(&dir, &git_parsed, None)?;
+            assert_eq!(report.git_commits_ingested, 1);
+            assert!(!report.wrote_graph);
+            assert!(!dir.join(".agents").join(REPO_KNOWLEDGE_FILE).exists());
+            assert!(
+                report
+                    .hits
+                    .iter()
+                    .any(|h| h.summary.contains("budget parser overflow"))
+            );
+            let json = learn_report_to_json(&report);
+            assert_eq!(
+                json.get("gitCommitsIngested").and_then(JsonValue::as_i64),
+                Some(1)
+            );
+        }
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

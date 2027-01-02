@@ -7,8 +7,10 @@ publish.workspace = true
 
 [dependencies]
 interlinked-brain = { path = "../interlinked-brain" }
+interlinked-compositor-core = { path = "../../../crates/interlinked-compositor-core" }
 interlinked-core = { path = "../../../crates/interlinked-core" }
 interlinked-cortex = { path = "../../../crates/interlinked-cortex" }
+interlinked-dispatch = { path = "../../../crates/interlinked-dispatch" }
 interlinked-platform-adapters = { path = "../interlinked-platform-adapters" }
 interlinked-surface-proto = { path = "../../../crates/interlinked-surface-proto" }
 mia-gpu = { path = "../../../crates/mia-gpu" }

@@ -253,6 +253,12 @@ impl CollabSessionState {
         &self.chat_history
     }
 
+    /// Returns the bounded ring of received collaborative chat messages as a contiguous slice.
+    #[must_use]
+    pub fn chat_history_slice(&self) -> &[CollabChatMessage] {
+        self.chat_history.as_slices().0
+    }
+
     /// Returns the owned [`TransferAuthority`].
     #[must_use]
     pub const fn transfer_authority(&self) -> &TransferAuthority {
@@ -281,6 +287,12 @@ impl CollabSessionState {
     #[must_use]
     pub fn completed_file(&self, transfer_id: u64) -> Option<&CompletedFile> {
         self.completed_files.get(&transfer_id)
+    }
+
+    /// Removes and returns a completed, root-verified file by `transfer_id`.
+    #[must_use]
+    pub fn take_completed_file(&mut self, transfer_id: u64) -> Option<CompletedFile> {
+        self.completed_files.remove(&transfer_id)
     }
 
     /// Ingests an authenticated remote [`CollabFrame`], enforcing the monotonic
@@ -314,6 +326,7 @@ impl CollabSessionState {
         let seq = msg.seq;
         let channel = msg.channel.clone();
         self.chat_history.push_back(msg);
+        let _ = self.chat_history.make_contiguous();
         Ok(CollabEvent::ChatRecorded { seq, channel })
     }
 
