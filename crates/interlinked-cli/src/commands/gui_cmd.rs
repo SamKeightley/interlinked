@@ -181,6 +181,7 @@ struct HydratedWorkstation {
     app: mia_gui::WorkstationApp,
     hydrated_files: usize,
     hydrated_commits: usize,
+    pm_hydrated: bool,
 }
 
 #[cfg(feature = "mia-gui")]
@@ -425,6 +426,7 @@ fn render_hydrated_frame(
         ("height", JsonValue::Int(i64::from(height))),
         ("hydratedFiles", j_usize(hydrated.hydrated_files)),
         ("hydratedCommits", j_usize(hydrated.hydrated_commits)),
+        ("pmHydrated", JsonValue::Bool(hydrated.pm_hydrated)),
         (
             "spaces",
             JsonValue::Array(vec![
@@ -560,26 +562,141 @@ fn hydrate_tabbed_workstation_app(
         contract: "Index workspace CST & commit DAG".to_string(),
     });
 
-    hydrate_command_centre(&mut app, root, &repo_label);
+    let pm_hydrated = hydrate_command_centre(&mut app, root, &repo_label);
     app.switch_tab(initial_tab.to_space_kind());
 
     HydratedWorkstation {
         app,
         hydrated_files,
         hydrated_commits,
+        pm_hydrated,
     }
 }
 
 #[cfg(feature = "mia-gui")]
-fn hydrate_command_centre(app: &mut mia_gui::WorkstationApp, root: &Path, repo_label: &str) {
+struct HydratedCommandCentrePlugin {
+    pm_view: mia_gui::CommandCentrePmView,
+}
+
+#[cfg(feature = "mia-gui")]
+impl mia_gui::SpacePlugin for HydratedCommandCentrePlugin {
+    fn kind(&self) -> mia_gui::SpaceKind {
+        mia_gui::SpaceKind::CommandCentre
+    }
+
+    fn subscribed_notifiers(&self) -> mia_gui::NotifierMask {
+        mia_gui::NotifierMask::ND_COMMAND_CENTRE | mia_gui::NotifierMask::ND_CORTEX
+    }
+
+    fn rna_schema(&self) -> &'static mia_gui::RnaStructDesc {
+        mia_gui::SpaceCommandCentrePlugin.rna_schema()
+    }
+
+    fn emit_region_primitives(
+        &self,
+        ctx: &mia_gui::PluginPaintCtx<'_>,
+        out_opaque: &mut Vec<mia_gpu::UberPrimitiveInstance>,
+        out_alpha: &mut Vec<mia_gpu::UberPrimitiveInstance>,
+    ) {
+        mia_gui::SpaceCommandCentrePlugin.emit_region_primitives(ctx, out_opaque, out_alpha);
+        if ctx.slot != mia_gui::RegionSlot::Main {
+            return;
+        }
+        let [rx, ry, rw, rh] = ctx.rect_px;
+        let summary_h = rh.min(96);
+        let summary_rect = [rx, ry + rh - summary_h, rw, summary_h];
+        mia_gui::emit_pm_summary_quads(&self.pm_view, summary_rect, ctx.z_base + 4, out_alpha);
+    }
+}
+
+#[cfg(feature = "mia-gui")]
+fn try_load_persisted_pm(root: &Path) -> Option<interlinked_pm::ProjectWorkspace> {
+    let pm_path = root.join(".agents/pm.json");
+    if !pm_path.is_file() {
+        return None;
+    }
+    let raw = fs::read_to_string(pm_path).ok()?;
+    let val = interlinked_core::json::parse_json(&raw).ok()?;
+    interlinked_pm::ProjectWorkspace::from_json(&val).ok()
+}
+
+#[cfg(feature = "mia-gui")]
+fn hydrate_command_centre(
+    app: &mut mia_gui::WorkstationApp,
+    root: &Path,
+    repo_label: &str,
+) -> bool {
     let drift = count_living_spec_drift(root);
+    let Some(ws) = try_load_persisted_pm(root) else {
+        let mut tx = mia_gui::DataCoreTx::begin(app.shell.history.current());
+        tx.mutate_command_centre(|cc| {
+            cc.mounted_projects = vec![repo_label.to_owned()];
+            cc.active_project_index = 0;
+            cc.contract_drift_count = drift;
+        });
+        app.shell.history.commit_tx(tx, &mut app.shell.bus);
+        return false;
+    };
+
+    let empty_hashes = BTreeMap::new();
+    let pm_view = mia_gui::CommandCentrePmView::from_workspace(&ws, &empty_hashes);
+    let pm_drift = u32::try_from(pm_view.contract_drift_count).unwrap_or(u32::MAX);
+    let mut mounted = vec![format!(
+        "{repo_label} [PM: {} ideas, {} items, WIP {}/{}, OKR {}%]",
+        ws.ideas.ideas().len(),
+        ws.items.len(),
+        pm_view.focus_wip_count,
+        pm_view.focus_wip_limit,
+        pm_view.okr_progress_permille / 10
+    )];
+    for focus_id in ws.focus.items() {
+        if let Some(item) = ws.items.get(focus_id) {
+            mounted.push(format!("focus: {}", item.title));
+        }
+    }
+
     let mut tx = mia_gui::DataCoreTx::begin(app.shell.history.current());
     tx.mutate_command_centre(|cc| {
-        cc.mounted_projects = vec![repo_label.to_owned()];
+        cc.mounted_projects = mounted;
         cc.active_project_index = 0;
-        cc.contract_drift_count = drift;
+        cc.contract_drift_count = drift.saturating_add(pm_drift);
     });
+    record_pm_rna_props(&mut tx, &ws, &pm_view);
     app.shell.history.commit_tx(tx, &mut app.shell.bus);
+    app.shell
+        .register_space_plugin(Box::new(HydratedCommandCentrePlugin { pm_view }));
+    true
+}
+
+#[cfg(feature = "mia-gui")]
+fn record_pm_rna_props(
+    tx: &mut mia_gui::DataCoreTx,
+    ws: &interlinked_pm::ProjectWorkspace,
+    pm_view: &mia_gui::CommandCentrePmView,
+) {
+    use mia_gui::{EntityUid, RnaDomain, RnaPointer, RnaValue};
+
+    let entity = EntityUid(0);
+    tx.set_rna_property(
+        RnaPointer::new(RnaDomain::CommandCentre, entity, "pm_hydrated"),
+        RnaValue::Bool(true),
+    );
+    tx.set_rna_property(
+        RnaPointer::new(RnaDomain::CommandCentre, entity, "pm_ideas"),
+        RnaValue::Int(i64::try_from(ws.ideas.ideas().len()).unwrap_or(i64::MAX)),
+    );
+    tx.set_rna_property(
+        RnaPointer::new(RnaDomain::CommandCentre, entity, "pm_items"),
+        RnaValue::Int(i64::try_from(pm_view.total_work_items).unwrap_or(i64::MAX)),
+    );
+    tx.set_rna_property(
+        RnaPointer::new(RnaDomain::CommandCentre, entity, "pm_focus_wip"),
+        RnaValue::Int(i64::try_from(pm_view.focus_wip_count).unwrap_or(i64::MAX)),
+    );
+    tx.set_rna_property(
+        RnaPointer::new(RnaDomain::CommandCentre, entity, "pm_okr_permille"),
+        RnaValue::Int(i64::from(pm_view.okr_progress_permille)),
+    );
 }
 
 #[cfg(feature = "mia-gui")]
@@ -1125,5 +1242,120 @@ mod tests {
         assert!(report.last_ime_rect.is_some());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hydrate_command_centre_loads_persisted_pm_json_and_falls_back_gracefully()
+    -> Result<(), String> {
+        let dir = temp_gui_dir("pm-hydrate");
+        fs::write(dir.join("src/main.rs"), "fn main() {}\n").map_err(|e| e.to_string())?;
+        let target_str = dir.to_string_lossy().to_string();
+
+        // Without .agents/pm.json -> graceful fallback, pm_hydrated == false.
+        let before = hydrate_tabbed_workstation_app(&dir, 480, 270, GuiTabChoice::Command);
+        assert!(!before.pm_hydrated);
+        assert_eq!(
+            before
+                .app
+                .shell
+                .history
+                .current()
+                .command_centre
+                .mounted_projects
+                .len(),
+            1
+        );
+
+        // Populate .agents/pm.json via CLI `pm idea` -> `pm promote` -> `pm focus`.
+        assert_eq!(
+            dispatch(&s(&[
+                "pm",
+                "idea",
+                "--title",
+                "Hydrate Command Centre",
+                "--summary",
+                "Surface persisted PM workspace",
+                "--tags",
+                "gui,pm",
+                "--target",
+                &target_str,
+            ])),
+            0
+        );
+        let raw_after_idea =
+            fs::read_to_string(dir.join(".agents/pm.json")).map_err(|e| e.to_string())?;
+        let val_after_idea =
+            interlinked_core::json::parse_json(&raw_after_idea).map_err(|e| e.to_string())?;
+        let ws_after_idea = interlinked_pm::ProjectWorkspace::from_json(&val_after_idea)
+            .map_err(|e| e.to_string())?;
+        let idea_id = ws_after_idea
+            .ideas
+            .ideas()
+            .keys()
+            .next()
+            .ok_or("expected captured idea")?
+            .to_string();
+
+        assert_eq!(
+            dispatch(&s(&[
+                "pm",
+                "promote",
+                "--id",
+                &idea_id,
+                "--target",
+                &target_str
+            ])),
+            0
+        );
+        let raw_after_promote =
+            fs::read_to_string(dir.join(".agents/pm.json")).map_err(|e| e.to_string())?;
+        let val_after_promote =
+            interlinked_core::json::parse_json(&raw_after_promote).map_err(|e| e.to_string())?;
+        let ws_after_promote = interlinked_pm::ProjectWorkspace::from_json(&val_after_promote)
+            .map_err(|e| e.to_string())?;
+        let wi_id = ws_after_promote
+            .items
+            .keys()
+            .next()
+            .ok_or("expected promoted work item")?
+            .to_string();
+
+        assert_eq!(
+            dispatch(&s(&[
+                "pm",
+                "focus",
+                "--id",
+                &wi_id,
+                "--target",
+                &target_str
+            ])),
+            0
+        );
+
+        // Now hydrate_command_centre reads .agents/pm.json and populates CommandCentre + RNA props.
+        let hydrated = hydrate_tabbed_workstation_app(&dir, 480, 270, GuiTabChoice::Command);
+        assert!(hydrated.pm_hydrated);
+        let snap = hydrated.app.shell.history.current();
+        assert!(
+            snap.command_centre
+                .mounted_projects
+                .iter()
+                .any(|entry| entry.contains("focus: Hydrate Command Centre"))
+        );
+        let rna_hydrated = snap.rna_props.get(&mia_gui::RnaPointer::new(
+            mia_gui::RnaDomain::CommandCentre,
+            mia_gui::EntityUid(0),
+            "pm_hydrated",
+        ));
+        assert_eq!(rna_hydrated, Some(&mia_gui::RnaValue::Bool(true)));
+        let rna_wip = snap.rna_props.get(&mia_gui::RnaPointer::new(
+            mia_gui::RnaDomain::CommandCentre,
+            mia_gui::EntityUid(0),
+            "pm_focus_wip",
+        ));
+        assert_eq!(rna_wip, Some(&mia_gui::RnaValue::Int(1)));
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

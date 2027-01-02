@@ -16,7 +16,7 @@ path = "src/bin/il.rs"
 
 [features]
 default = ["mia-gui"]
-mia-gui = ["dep:mia-gui", "dep:mia-ui", "dep:mia-gpu"]
+mia-gui = ["dep:mia-gui", "dep:mia-gpu"]
 
 [dependencies]
 drongo-cas.workspace = true
@@ -29,6 +29,7 @@ interlinked-broker.workspace = true
 interlinked-core.workspace = true
 interlinked-cortex.workspace = true
 interlinked-crypto.workspace = true
+interlinked-dispatch.workspace = true
 interlinked-gates.workspace = true
 interlinked-identity.workspace = true
 interlinked-jit.workspace = true
@@ -38,9 +39,10 @@ interlinked-model.workspace = true
 interlinked-pm.workspace = true
 interlinked-policy.workspace = true
 interlinked-sandbox.workspace = true
+interlinked-surface-proto.workspace = true
 mia-gpu = { workspace = true, optional = true }
 mia-gui = { workspace = true, optional = true }
-mia-ui = { workspace = true, optional = true }
+mia-ui.workspace = true
 
 [lints]
 workspace = true

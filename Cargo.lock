@@ -95,6 +95,7 @@ dependencies = [
  "interlinked-core",
  "interlinked-cortex",
  "interlinked-crypto",
+ "interlinked-dispatch",
  "interlinked-gates",
  "interlinked-identity",
  "interlinked-jit",
@@ -104,10 +105,15 @@ dependencies = [
  "interlinked-pm",
  "interlinked-policy",
  "interlinked-sandbox",
+ "interlinked-surface-proto",
  "mia-gpu",
  "mia-gui",
  "mia-ui",
 ]
+
+[[package]]
+name = "interlinked-codec-indd"
+version = "21.3.0"
 
 [[package]]
 name = "interlinked-compositor-core"
