@@ -72,6 +72,9 @@ split-debuginfo = "unpacked"
 incremental = true
 debug = "limited"
 
+[profile.dev.package.interlinked-crypto]
+opt-level = 2
+
 [profile.dbg]
 inherits = "dev"
 debug = "full"

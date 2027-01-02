@@ -176,7 +176,7 @@ fn scan_kyberslash_line(
     if is_compile_time_const_item(trimmed) {
         return;
     }
-    if !(trimmed.contains('/') || trimmed.contains('%')) {
+    if !(trimmed.contains('/') || trimmed.contains('%') || trimmed.contains(".rem_euclid(")) {
         return;
     }
     if has_kyberslash_divisor(trimmed) {
@@ -205,6 +205,10 @@ fn has_kyberslash_divisor(line: &str) -> bool {
     let has_secret_var = SECRET_POLY_VARS
         .iter()
         .any(|var| contains_word_token(&lower, var));
+
+    if has_rem_euclid_lattice_modulus(line, has_secret_var) {
+        return true;
+    }
 
     for (idx, &b) in bytes.iter().enumerate() {
         if !matches!(b, b'/' | b'%') {
@@ -241,6 +245,19 @@ fn next_operand_token(line: &str, mut idx: usize) -> &str {
         .unwrap_or("")
 }
 
+fn has_rem_euclid_lattice_modulus(line: &str, has_secret_var: bool) -> bool {
+    let mut rest = line;
+    while let Some(pos) = rest.find(".rem_euclid(") {
+        let after = &rest[pos + ".rem_euclid(".len()..];
+        let tok = next_operand_token(after, 0);
+        if is_explicit_kyber_modulus(tok) || (has_secret_var && is_generic_modulus_ident(tok)) {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 fn is_explicit_kyber_modulus(tok: &str) -> bool {
     if tok.is_empty() {
         return false;
@@ -248,18 +265,20 @@ fn is_explicit_kyber_modulus(tok: &str) -> bool {
     let upper = tok.to_ascii_uppercase();
     if matches!(
         upper.as_str(),
-        "KYBER_Q" | "MLKEM_Q" | "ML_KEM_Q" | "DILITHIUM_Q" | "MLDSA_Q"
+        "KYBER_Q" | "MLKEM_Q" | "ML_KEM_Q" | "DILITHIUM_Q" | "MLDSA_Q" | "Q64" | "TWO_GAMMA2"
     ) {
         return true;
     }
     tok == "3329"
+        || tok == "8380417"
+        || tok == "8_380_417"
         || tok.strip_prefix("3329").is_some_and(|rest| {
             rest.starts_with('_') || rest.starts_with('u') || rest.starts_with('i')
         })
 }
 
 fn is_generic_modulus_ident(tok: &str) -> bool {
-    matches!(tok, "q" | "Q" | "modulus" | "MODULUS")
+    matches!(tok, "q" | "Q" | "Q_U16" | "modulus" | "MODULUS")
 }
 
 fn contains_word_token(haystack: &str, needle: &str) -> bool {
@@ -482,6 +501,18 @@ pub fn compress_poly(secret_coeff: u32, poly_val: u32) -> (u32, u32) {
         assert_eq!(slash_hits[0].rule_id, "pqc-kyberslash-secret-division");
         assert_eq!(slash_hits[0].line, 4);
         assert_eq!(slash_hits[1].line, 5);
+
+        let rem_euclid_src = "\
+pub fn bad_ntt(poly: &mut [i32; 256], secret: i32) {
+    let a = secret.rem_euclid(Q);
+    let b = poly[0].rem_euclid(8380417);
+    let _ = (a, b);
+}
+";
+        let rem_hits = scan_pqc_hazards("src/dsa.rs", rem_euclid_src);
+        assert_eq!(rem_hits.len(), 2);
+        assert_eq!(rem_hits[0].rule_id, "pqc-kyberslash-secret-division");
+        assert_eq!(rem_hits[1].rule_id, "pqc-kyberslash-secret-division");
     }
 
     #[test]
@@ -536,5 +567,25 @@ pub fn derive_session(sk: &MlKem768DecapsKey, ct: &[u8]) -> [u8; 32] {
 }
 ";
         assert!(scan_pqc_hazards("src/kem.rs", compliant).is_empty());
+    }
+
+    #[test]
+    fn real_interlinked_crypto_pq_modules_have_zero_kyberslash_or_pqc_findings() {
+        for rel in [
+            "crates/interlinked-crypto/src/pq_hybrid/ml_kem768.rs",
+            "crates/interlinked-crypto/src/pq_hybrid/ml_dsa65.rs",
+            "crates/interlinked-crypto/src/pq_hybrid/slh_dsa/mod.rs",
+        ] {
+            let abs = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(rel);
+            let src = std::fs::read_to_string(&abs).expect("read pq_hybrid source");
+            let non_test = src.split("#[cfg(test)]").next().unwrap_or(&src);
+            let hits = scan_pqc_hazards(rel, non_test);
+            assert!(
+                hits.is_empty(),
+                "expected 0 Family 0x19 findings in {rel}, got: {hits:?}"
+            );
+        }
     }
 }
