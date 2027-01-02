@@ -14,11 +14,13 @@ members = [
     "crates/interlinked-core",
     "crates/interlinked-cortex",
     "crates/interlinked-crypto",
+    "crates/interlinked-dispatch",
     "crates/interlinked-gates",
     "crates/interlinked-identity",
     "crates/interlinked-jit",
     "crates/interlinked-mcp",
     "crates/interlinked-mesh-auth",
+    "crates/interlinked-model",
     "crates/interlinked-policy",
     "crates/interlinked-sandbox",
     "crates/mia-gpu",
@@ -49,6 +51,7 @@ interlinked-identity = { path = "crates/interlinked-identity" }
 interlinked-jit = { path = "crates/interlinked-jit" }
 interlinked-mcp = { path = "crates/interlinked-mcp" }
 interlinked-mesh-auth = { path = "crates/interlinked-mesh-auth" }
+interlinked-model = { path = "crates/interlinked-model" }
 interlinked-policy = { path = "crates/interlinked-policy" }
 interlinked-sandbox = { path = "crates/interlinked-sandbox" }
 mia-gpu = { path = "crates/mia-gpu" }

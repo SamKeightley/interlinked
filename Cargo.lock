@@ -47,6 +47,7 @@ dependencies = [
  "interlinked-crypto",
  "interlinked-identity",
  "interlinked-mesh-auth",
+ "interlinked-sandbox",
 ]
 
 [[package]]
@@ -121,6 +122,19 @@ dependencies = [
 [[package]]
 name = "interlinked-crypto"
 version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+]
+
+[[package]]
+name = "interlinked-dispatch"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-identity",
+ "interlinked-model",
+ "interlinked-policy",
+]
 
 [[package]]
 name = "interlinked-gates"
@@ -166,6 +180,13 @@ dependencies = [
  "interlinked-core",
  "interlinked-crypto",
  "interlinked-identity",
+]
+
+[[package]]
+name = "interlinked-model"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
 ]
 
 [[package]]

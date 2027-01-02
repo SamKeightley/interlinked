@@ -54,11 +54,13 @@ exceptions = [
     { allow = ["AGPL-3.0-only"], crate = "interlinked-core" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-cortex" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-crypto" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-dispatch" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-gates" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-identity" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-jit" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-mcp" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-mesh-auth" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-model" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-policy" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-sandbox" },
     # mia-* workspace crates
