@@ -75,16 +75,16 @@
       "reason": "drongo-syntax is a Ring-1 CST crate and must never import interlinked_cli, interlinked_mcp, or mia_*."
     },
     {
-      "fromGlob": "crates/{interlinked-model,interlinked-dispatch,interlinked-extensions,interlinked-surface-proto,interlinked-pm,interlinked-dsp,interlinked-compositor-core,interlinked-cad-solve}/src/**/*.rs",
+      "fromGlob": "crates/{interlinked-model,interlinked-dispatch,interlinked-extensions,interlinked-surface-proto,interlinked-pm,interlinked-dsp,interlinked-compositor-core,interlinked-cad-solve,interlinked-creative-core,interlinked-codec-indd}/src/**/*.rs",
       "forbidImportPatterns": [
         "\\bstd::(?:fs|net|process)\\b",
         "\\b(?:tokio|gpui|iroh|wasmtime|turso|tantivy|smithay|egui|winit|wgpu)\\b",
         "\\binterlinked_(?:cli|broker|sandbox)\\b"
       ],
-      "reason": "Ring-1 Sans-I/O purity: core model, dispatch, extensions, surface-proto, pm, dsp, compositor-core, and cad-solve src/ must remain free of std fs/net/process, runtime/UI frameworks, and cli/broker/sandbox imports."
+      "reason": "Ring-1 Sans-I/O purity: core model, dispatch, extensions, surface-proto, pm, dsp, compositor-core, cad-solve, creative-core, and codec-indd src/ must remain free of std fs/net/process, runtime/UI frameworks, and cli/broker/sandbox imports."
     },
     {
-      "fromGlob": "crates/{interlinked-core,interlinked-crypto,interlinked-policy,interlinked-gates,interlinked-jit,interlinked-cortex,interlinked-model,interlinked-dispatch,interlinked-extensions,interlinked-surface-proto,interlinked-pm,interlinked-dsp,interlinked-compositor-core,interlinked-cad-solve}/**/*.rs",
+      "fromGlob": "crates/{interlinked-core,interlinked-crypto,interlinked-policy,interlinked-gates,interlinked-jit,interlinked-cortex,interlinked-model,interlinked-dispatch,interlinked-extensions,interlinked-surface-proto,interlinked-pm,interlinked-dsp,interlinked-compositor-core,interlinked-cad-solve,interlinked-creative-core,interlinked-codec-indd}/**/*.rs",
       "forbidImportPatterns": [
         "\\b(?:gpui|flowy_|gitcomet|zed_|symphonia|smithay|wry|acadrust|imbl|tokencraft|artcraft_services)\\b"
       ],
@@ -100,9 +100,16 @@
     {
       "fromGlob": "crates/mia-gui/src/space_terminal.rs",
       "forbidImportPatterns": [
-        "\\bspace_(?:editor|vcs|agent|command_centre)\\b"
+        "\\bspace_(?:editor|vcs|agent|command_centre|creative)\\b"
       ],
-      "reason": "Zero cross-Space imports inside mia-gui: space_terminal.rs must not import space_editor, space_vcs, space_agent, or space_command_centre."
+      "reason": "Zero cross-Space imports inside mia-gui: space_terminal.rs must not import space_editor, space_vcs, space_agent, space_command_centre, or space_creative."
+    },
+    {
+      "fromGlob": "crates/mia-gui/src/space_creative.rs",
+      "forbidImportPatterns": [
+        "\\bspace_(?:editor|vcs|agent|terminal|command_centre)\\b"
+      ],
+      "reason": "Zero cross-Space imports inside mia-gui: space_creative.rs must not import space_editor, space_vcs, space_agent, space_terminal, or space_command_centre."
     }
   ],
   "bannedPatterns": [

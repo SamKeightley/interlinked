@@ -12,6 +12,7 @@ members = [
     "crates/interlinked-broker",
     "crates/interlinked-cad-solve",
     "crates/interlinked-cli",
+    "crates/interlinked-codec-indd",
     "crates/interlinked-compositor-core",
     "crates/interlinked-core",
     "crates/interlinked-cortex",

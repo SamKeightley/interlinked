@@ -52,6 +52,7 @@ exceptions = [
     { allow = ["AGPL-3.0-only"], crate = "interlinked-broker" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-cad-solve" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-cli" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-codec-indd" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-compositor-core" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-core" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-cortex" },
