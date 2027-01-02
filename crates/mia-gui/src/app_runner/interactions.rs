@@ -8,7 +8,7 @@ use interlinked_core::prefixed_id::MAX_TIMESTAMP_MS;
 use interlinked_pm::{MAX_FOCUS_WIP, PmError};
 use mia_gpu::{KeyCode, ModifiersState};
 
-use super::WorkstationApp;
+use super::{PendingVcsAction, WorkstationApp};
 use crate::planar_mesh::{AreaId, RegionSlot, SpaceKind};
 use crate::rna_notifier::{Notifier, NotifierAction, NotifierMask};
 
@@ -72,11 +72,47 @@ impl WorkstationApp {
         Ok((wi_id, focused))
     }
 
+    /// Drains and returns the most recently queued [`PendingVcsAction`] for host execution.
+    pub fn take_pending_vcs_action(&mut self) -> Option<PendingVcsAction> {
+        self.pending_vcs_action.take()
+    }
+
+    /// Queues a [`PendingVcsAction::CommitStaged`] when at least one file is staged in
+    /// [`Self::vcs_staged`] and `message` has non-empty trimmed content.
+    pub fn queue_vcs_commit(&mut self, message: &str) -> bool {
+        let trimmed = message.trim();
+        if self.vcs_staged.is_empty() {
+            self.status_banner = "VCS commit skipped (no staged files)".to_owned();
+            self.overlay_dirty = true;
+            return false;
+        }
+        if trimmed.is_empty() {
+            self.status_banner = "VCS commit skipped (empty commit message)".to_owned();
+            self.overlay_dirty = true;
+            return false;
+        }
+        let commit_msg = trimmed.to_owned();
+        self.pending_vcs_action = Some(PendingVcsAction::CommitStaged {
+            message: commit_msg.clone(),
+        });
+        self.status_banner = format!(
+            "Queued VCS commit ({} staged): {commit_msg}",
+            self.vcs_staged.len()
+        );
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_VCS,
+            action: NotifierAction::PropertyMutated,
+            target: None,
+        });
+        self.overlay_dirty = true;
+        true
+    }
+
     /// Moves the top entry from [`Self::vcs_unstaged`] into [`Self::vcs_staged`]
     /// (returning `Some((path, true))`), or when `vcs_unstaged` is empty moves
     /// the top entry from [`Self::vcs_staged`] back into [`Self::vcs_unstaged`]
-    /// (returning `Some((path, false))`), emits [`NotifierMask::ND_VCS`], and
-    /// marks the overlay dirty.
+    /// (returning `Some((path, false))`), queues the corresponding [`PendingVcsAction`],
+    /// emits [`NotifierMask::ND_VCS`], and marks the overlay dirty.
     pub fn toggle_top_vcs_stage(&mut self) -> Option<(String, bool)> {
         let toggled = if !self.vcs_unstaged.is_empty() {
             let path = self.vcs_unstaged.remove(0);
@@ -91,6 +127,11 @@ impl WorkstationApp {
         };
 
         if let Some((ref path, staged)) = toggled {
+            self.pending_vcs_action = Some(if staged {
+                PendingVcsAction::StagePath(path.clone())
+            } else {
+                PendingVcsAction::UnstagePath(path.clone())
+            });
             let verb = if staged { "Staged" } else { "Unstaged" };
             self.status_banner = format!(
                 "{verb} {path} (staged: {}, unstaged: {})",
@@ -123,6 +164,15 @@ impl WorkstationApp {
             SpaceKind::Vcs => {
                 if modifiers.shift && matches!(code, KeyCode::Char('s' | 'S')) {
                     let _ = self.toggle_top_vcs_stage();
+                    return true;
+                }
+                if !modifiers.shift && code == KeyCode::Enter {
+                    let msg = if self.vcs_commit_draft.trim().is_empty() {
+                        "wip: workstation snapshot".to_owned()
+                    } else {
+                        self.vcs_commit_draft.clone()
+                    };
+                    let _ = self.queue_vcs_commit(&msg);
                     return true;
                 }
                 false
@@ -445,11 +495,95 @@ mod tests {
         assert_eq!(app.vcs_unstaged, vec!["src/alpha.rs"]);
         assert_eq!(app.vcs_staged, vec!["src/beta.rs"]);
 
-        // Direct helper check returns exact (path, staged) tuple.
+        // Direct helper check returns exact (path, staged) tuple and queues PendingVcsAction.
+        assert_eq!(
+            app.take_pending_vcs_action(),
+            Some(PendingVcsAction::UnstagePath("src/alpha.rs".to_owned()))
+        );
+        assert_eq!(app.take_pending_vcs_action(), None);
         assert_eq!(
             app.toggle_top_vcs_stage(),
             Some(("src/alpha.rs".to_owned(), true))
         );
+        assert_eq!(
+            app.take_pending_vcs_action(),
+            Some(PendingVcsAction::StagePath("src/alpha.rs".to_owned()))
+        );
+    }
+
+    #[test]
+    fn vcs_ctrl_enter_queues_commit_staged_with_draft_or_default_message() {
+        let ctrl = ModifiersState {
+            ctrl: true,
+            ..ModifiersState::default()
+        };
+        let mut app = WorkstationApp::new_tabbed([1024, 600]);
+        app.switch_tab(SpaceKind::Vcs);
+        app.set_vcs_chrome(
+            "main",
+            vec!["main".to_owned()],
+            vec!["origin/main".to_owned()],
+            vec!["src/alpha.rs".to_owned()],
+            Vec::new(),
+        );
+
+        // No staged files -> Ctrl+Enter must NOT queue a commit.
+        run_step(
+            &mut app,
+            "vcs-commit-empty-staged",
+            &[vec![WindowEvent::Key {
+                code: KeyCode::Enter,
+                pressed: true,
+                modifiers: ctrl,
+            }]],
+        );
+        assert_eq!(app.take_pending_vcs_action(), None);
+        assert!(!app.queue_vcs_commit("feat: ignored without staged files"));
+
+        // Stage top file -> verify StagePath queued, then Ctrl+Enter with empty draft uses default.
+        assert_eq!(
+            app.toggle_top_vcs_stage(),
+            Some(("src/alpha.rs".to_owned(), true))
+        );
+        assert_eq!(
+            app.take_pending_vcs_action(),
+            Some(PendingVcsAction::StagePath("src/alpha.rs".to_owned()))
+        );
+        run_step(
+            &mut app,
+            "vcs-commit-default",
+            &[vec![WindowEvent::Key {
+                code: KeyCode::Enter,
+                pressed: true,
+                modifiers: ctrl,
+            }]],
+        );
+        assert_eq!(
+            app.take_pending_vcs_action(),
+            Some(PendingVcsAction::CommitStaged {
+                message: "wip: workstation snapshot".to_owned(),
+            })
+        );
+
+        // Non-empty vcs_commit_draft is used on Ctrl+Enter.
+        app.vcs_commit_draft = "  feat(vcs): queue staged commit  ".to_owned();
+        run_step(
+            &mut app,
+            "vcs-commit-draft",
+            &[vec![WindowEvent::Key {
+                code: KeyCode::Enter,
+                pressed: true,
+                modifiers: ctrl,
+            }]],
+        );
+        assert_eq!(
+            app.take_pending_vcs_action(),
+            Some(PendingVcsAction::CommitStaged {
+                message: "feat(vcs): queue staged commit".to_owned(),
+            })
+        );
+        assert!(!app.queue_vcs_commit("   "));
+        assert_eq!(app.take_pending_vcs_action(), None);
     }
 
     #[test]

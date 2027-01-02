@@ -17,7 +17,7 @@ pub mod space_editor;
 pub mod space_terminal;
 pub mod space_vcs;
 
-pub use app_runner::{SplitterDragState, WorkstationApp};
+pub use app_runner::{PendingVcsAction, SplitterDragState, WorkstationApp};
 pub use mv_bridge::WorkstationDispatchBridge;
 pub use operator::{
     DispatchTrace, EvalContext, InputEvent, KeyChord, KeyCode, KeyMods, LastOperationRecord,

@@ -36,6 +36,8 @@ pub const ROUTE_COMMAND_CAPTURE_IDEA: &str = "command/capture_idea";
 pub const ROUTE_COMMAND_PROMOTE_IDEA: &str = "command/promote_idea";
 /// Canonical declarative route path toggling the top VCS unstaged/staged file.
 pub const ROUTE_VCS_TOGGLE_STAGE: &str = "vcs/toggle_stage";
+/// Hardware-local-only route path queueing a VCS commit for currently staged files.
+pub const ROUTE_VCS_COMMIT_STAGED: &str = "vcs/commit_staged";
 /// Hardware-local-only route path toggling URSDP Live Share.
 pub const ROUTE_SHARE_TOGGLE: &str = "share/toggle";
 /// Hardware-local-only route path triggering the hardware `Esc` kill switch.
@@ -44,7 +46,7 @@ pub const ROUTE_SHARE_KILL_ESC: &str = "share/kill_esc";
 impl WorkstationApp {
     /// Projects the current [`WorkstationApp`] state into a deterministic, platform-agnostic
     /// [`ViewNode::Container`] capturing repo/tab/share chrome, VCS summary, Command Centre PM
-    /// summary, `SpaceCreative` viewport summary, framebuffer `CanvasViewport`, and all 11
+    /// summary, `SpaceCreative` viewport summary, framebuffer `CanvasViewport`, and all 12
     /// declarative [`ViewNode::ActionButton`] routes.
     #[must_use]
     pub fn project_view_node(&self) -> ViewNode {
@@ -118,13 +120,14 @@ impl WorkstationApp {
     }
 
     /// Builds a declarative [`DispatchRouter<WorkstationApp>`] wired with
-    /// [`WorkstationApp::project_view_node`] and all 11 workstation routes.
+    /// [`WorkstationApp::project_view_node`] and all 12 workstation routes.
     ///
     /// - Collaborative routes (`tab/*`, `command/capture_idea`, `command/promote_idea`,
     ///   `vcs/toggle_stage`) accept `HardwareLocal` or authorized `RemotePeer` principals
     ///   carrying [`AgentGrantFlags::WRITE_FS`] and `autonomy_level >= 1`, and are blocked
     ///   automatically when the router or hardware `Esc` kill switch is revoked.
-    /// - `share/toggle` and `share/kill_esc` require `HardwareLocal` authority.
+    /// - `vcs/commit_staged`, `share/toggle`, and `share/kill_esc` require `HardwareLocal`
+    ///   authority.
     #[must_use]
     pub fn build_live_dispatch_router() -> DispatchRouter<Self> {
         let mut router = DispatchRouter::new(Self::project_view_node);
@@ -151,6 +154,11 @@ impl WorkstationApp {
             ROUTE_VCS_TOGGLE_STAGE,
             collab_policy,
             handle_vcs_toggle_stage,
+        );
+        router.register(
+            ROUTE_VCS_COMMIT_STAGED,
+            hardware_only,
+            handle_vcs_commit_staged,
         );
         router.register(ROUTE_SHARE_TOGGLE, hardware_only, handle_share_toggle);
         router.register(ROUTE_SHARE_KILL_ESC, hardware_only, handle_share_kill_esc);
@@ -182,7 +190,7 @@ const fn share_badge_spec(app: &WorkstationApp) -> (&'static str, &'static str) 
 }
 
 fn build_action_buttons_container() -> ViewNode {
-    const ACTIONS: [(&str, &str); 11] = [
+    const ACTIONS: [(&str, &str); 12] = [
         ("1: Code", ROUTE_TAB_CODE),
         ("2: Drongo", ROUTE_TAB_DRONGO),
         ("3: Agent", ROUTE_TAB_AGENT),
@@ -192,6 +200,7 @@ fn build_action_buttons_container() -> ViewNode {
         ("Capture Idea", ROUTE_COMMAND_CAPTURE_IDEA),
         ("Promote Idea", ROUTE_COMMAND_PROMOTE_IDEA),
         ("Toggle VCS Stage", ROUTE_VCS_TOGGLE_STAGE),
+        ("Commit Staged", ROUTE_VCS_COMMIT_STAGED),
         ("Toggle Share", ROUTE_SHARE_TOGGLE),
         ("Kill Share (Esc)", ROUTE_SHARE_KILL_ESC),
     ];
@@ -333,6 +342,33 @@ fn handle_vcs_toggle_stage(app: &mut WorkstationApp, req: &RouteRequest) -> Resu
     }
 }
 
+fn handle_vcs_commit_staged(
+    app: &mut WorkstationApp,
+    req: &RouteRequest,
+) -> Result<String, String> {
+    let msg = req
+        .payload
+        .get("message")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || {
+                if app.vcs_commit_draft.trim().is_empty() {
+                    "wip: workstation snapshot".to_owned()
+                } else {
+                    app.vcs_commit_draft.trim().to_owned()
+                }
+            },
+            str::to_owned,
+        );
+    if app.queue_vcs_commit(&msg) {
+        Ok(format!("queued commit: {msg}"))
+    } else {
+        Err("no staged files to commit".to_owned())
+    }
+}
+
 fn handle_share_toggle(app: &mut WorkstationApp, _req: &RouteRequest) -> Result<String, String> {
     let active = app.toggle_live_share();
     if active {
@@ -433,7 +469,7 @@ mod tests {
         let mut router = WorkstationApp::build_live_dispatch_router();
         let epoch = router.advance_focus_epoch();
 
-        assert_eq!(router.route_paths().len(), 11);
+        assert_eq!(router.route_paths().len(), 12);
         assert!(!app.is_pm_dirty());
 
         let remote = remote_principal(2, AgentGrantFlags::WRITE_FS);
@@ -616,5 +652,61 @@ mod tests {
             }]],
         );
         assert_pm_dirty_cycle(&mut app);
+    }
+
+    #[test]
+    fn vcs_commit_staged_route_requires_hardware_local_and_queues_commit() {
+        use super::super::PendingVcsAction;
+
+        let mut app = WorkstationApp::new_tabbed([960, 540]);
+        app.set_vcs_chrome(
+            "main",
+            vec!["main".to_owned()],
+            vec!["origin/main".to_owned()],
+            Vec::new(),
+            vec!["src/lib.rs".to_owned()],
+        );
+        let mut router = WorkstationApp::build_live_dispatch_router();
+        let epoch = router.advance_focus_epoch();
+
+        let html = app.render_html_snapshot();
+        assert!(html.contains("Commit Staged"));
+        assert!(html.contains("data-il-route=\"vcs/commit_staged\""));
+
+        let remote = remote_principal(4, AgentGrantFlags::WRITE_FS);
+        let remote_out = router.dispatch(
+            &mut app,
+            RouteRequest {
+                path: ROUTE_VCS_COMMIT_STAGED.to_owned(),
+                principal: remote,
+                focus_epoch: epoch,
+                payload: JsonValue::Null,
+            },
+        );
+        assert!(matches!(remote_out.status, RouteStatus::DeniedPolicy(_)));
+        assert_eq!(app.take_pending_vcs_action(), None);
+
+        let local = local_principal(0, AgentGrantFlags::NONE);
+        let mut payload_map = BTreeMap::new();
+        payload_map.insert(
+            "message".to_owned(),
+            JsonValue::Str("feat(vcs): hardware local commit".to_owned()),
+        );
+        let local_out = router.dispatch(
+            &mut app,
+            RouteRequest {
+                path: ROUTE_VCS_COMMIT_STAGED.to_owned(),
+                principal: local,
+                focus_epoch: epoch,
+                payload: JsonValue::Object(payload_map),
+            },
+        );
+        assert_eq!(local_out.status, RouteStatus::Ok);
+        assert_eq!(
+            app.take_pending_vcs_action(),
+            Some(PendingVcsAction::CommitStaged {
+                message: "feat(vcs): hardware local commit".to_owned(),
+            })
+        );
     }
 }

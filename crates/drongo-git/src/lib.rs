@@ -12,6 +12,7 @@ pub mod ed25519_ssh;
 pub mod odb;
 pub mod pack;
 pub mod sigs;
+pub mod worktree_ops;
 
 use std::fmt;
 
@@ -44,6 +45,10 @@ pub use sigs::{
     encode_sshsig_pem, has_local_gpg_override, match_ssh_allowed_signer, parse_sshsig_pem,
     sanitize_global_gpg_program, sign_drongo_pq, sign_sshsig_ed25519, verify_drongo_pq,
     verify_drongo_pq_commit, verify_sshsig_commit, verify_sshsig_parsed, verify_sshsig_pem,
+};
+pub use worktree_ops::{
+    GitWorktreeOps, UnifiedDiffHunk, parse_unified_diff_hunks, validate_commit_message,
+    validate_repo_relative_path,
 };
 
 /// Returns the canonical crate identifier.
