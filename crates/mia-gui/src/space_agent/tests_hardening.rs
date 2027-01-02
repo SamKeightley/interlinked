@@ -521,7 +521,7 @@ fn sign_test_attestation(
         AgentGrantSpec {
             grant_id: [0x11; 16],
             issuer_device_key: dev_kp.identity().key_id,
-            agent_pk: worker_kp.identity().sign_pub,
+            agent_pk: worker_kp.identity().sign_pub.clone(),
             issued_at_ms: 1_000,
             expires_at_ms: 1_000 + MAX_AGENT_GRANT_TTL_MS,
             base_green,

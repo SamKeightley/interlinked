@@ -28,18 +28,20 @@ pub use hashes::{
 };
 pub use kdf::{argon2id_derive, hkdf_sha256, zeroize_slice};
 pub use pq_hybrid::{
-    AgilePeerIdentity, AgilePeerKeypair, HybridKemCiphertext, HybridKemPublicKey,
+    AgilePeerIdentity, AgilePeerKeypair, HYBRID_KEM_CT_BYTES, HYBRID_KEM_PK_BYTES,
+    HYBRID_SIG_BYTES, HYBRID_SIGN_PK_BYTES, HybridKemCiphertext, HybridKemPublicKey,
     HybridKemSecretKey, HybridSignPublicKey, HybridSignSecretKey, HybridSignature,
     ML_DSA65_MAX_CONTEXT_BYTES, ML_DSA65_PK_BYTES, ML_DSA65_SIG_BYTES, ML_DSA65_SK_BYTES,
     ML_KEM768_CT_BYTES, ML_KEM768_DK_BYTES, ML_KEM768_EK_BYTES, ML_KEM768_SS_BYTES,
     MlDsa65PublicKey, MlDsa65SecretKey, MlDsa65Signature, MlKem768Ciphertext, MlKem768PublicKey,
     MlKem768SecretKey, SLH_DSA_256S_PK_BYTES, SLH_DSA_256S_SEED_BYTES, SLH_DSA_256S_SK_BYTES,
     SLH_DSA_SHAKE_256S_SIG_BYTES, SlhDsa256sPublicKey, SlhDsa256sSecretKey, SlhDsaError,
-    SlhDsaParamSet, SlhDsaParams, SlhDsaPublicKey, hybrid_kem_decaps, hybrid_kem_encaps,
-    hybrid_kem_keygen, hybrid_sign, hybrid_sign_keygen, hybrid_verify, ml_dsa65_keygen,
-    ml_dsa65_sign, ml_dsa65_sign_ctx, ml_dsa65_verify, ml_dsa65_verify_ctx,
+    SlhDsaParamSet, SlhDsaParams, SlhDsaPublicKey, hybrid_kem_checked_encaps, hybrid_kem_decaps,
+    hybrid_kem_encaps, hybrid_kem_keygen, hybrid_sign, hybrid_sign_keygen, hybrid_verify,
+    ml_dsa65_keygen, ml_dsa65_sign, ml_dsa65_sign_ctx, ml_dsa65_verify, ml_dsa65_verify_ctx,
     ml_kem768_check_decapsulation_key, ml_kem768_check_encapsulation_key, ml_kem768_checked_encaps,
-    ml_kem768_decaps, ml_kem768_encaps, ml_kem768_keygen, verify_slh_dsa_256s,
+    ml_kem768_decaps, ml_kem768_encaps, ml_kem768_keygen, verify_ed25519_discovery,
+    verify_slh_dsa_256s,
 };
 pub use session_cipher::{
     MAX_SESSION_PACKET_BYTES, REKEY_INTERVAL, REPLAY_WINDOW_PACKETS, SessionCipher,

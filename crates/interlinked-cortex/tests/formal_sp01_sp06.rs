@@ -19,7 +19,9 @@ use interlinked_cortex::replay::{ReplayCommit, ReplayConfig, replay_commit_strea
 use interlinked_cortex::specializations::{EXPECTED_PILLAR_COUNT, SpecializationsCatalog};
 use interlinked_cortex::store as cortex_store;
 use interlinked_cortex::token_budget::check_jit_card_budget;
-use interlinked_crypto::{AgilePeerIdentity, AgilePeerKeypair, HybridKemCiphertext};
+use interlinked_crypto::{
+    AgilePeerIdentity, AgilePeerKeypair, HybridKemCiphertext, HybridSignature,
+};
 use interlinked_gates::MAX_PREDICATES;
 use interlinked_gates::ast_vm::{AstGateOutcome, AstGateRule, AstPredicate, evaluate_ast_gate};
 use interlinked_gates::typestate::{AntiVibeMatrix, SessionPhase, SessionTypestate};
@@ -1364,10 +1366,11 @@ fn verify_pqc_fips203_implicit_rejection() {
     assert_eq!(kp_alice.decapsulate(&valid_ct), shared_secret);
 
     let mut seen_fallbacks = BTreeSet::new();
-    for byte_idx in 0..64usize {
-        let mut raw = valid_ct.0;
+    let sample_positions: Vec<usize> = (0..32).chain((32..1120).step_by(34)).collect();
+    for &byte_idx in &sample_positions {
+        let mut raw = valid_ct.to_bytes();
         raw[byte_idx] ^= 0x5Au8;
-        let tampered = HybridKemCiphertext(raw);
+        let tampered = HybridKemCiphertext::from_bytes(raw);
 
         let fallback_1 = kp_alice.decapsulate(&tampered);
         let fallback_2 = kp_alice.decapsulate(&tampered);
@@ -1377,7 +1380,7 @@ fn verify_pqc_fips203_implicit_rejection() {
         assert_ne!(kp_bob.decapsulate(&tampered), fallback_1);
         seen_fallbacks.insert(fallback_1);
     }
-    assert_eq!(seen_fallbacks.len(), 64);
+    assert_eq!(seen_fallbacks.len(), sample_positions.len());
 
     let sig = kp_alice.sign(b"sp06.domain", b"commit-root");
     assert!(AgilePeerIdentity::verify_sig(
@@ -1386,9 +1389,10 @@ fn verify_pqc_fips203_implicit_rejection() {
         b"commit-root",
         &sig,
     ));
-    for tamper_pos in [10usize, 40, 72] {
-        let mut bad = sig;
-        bad.0[tamper_pos] ^= 0x01;
+    for tamper_pos in [10usize, 40, 72, 1600, 3372] {
+        let mut raw = sig.to_bytes();
+        raw[tamper_pos] ^= 0x01;
+        let bad = HybridSignature::from_bytes(raw);
         assert!(!AgilePeerIdentity::verify_sig(
             &kp_alice.identity().sign_pub,
             b"sp06.domain",

@@ -41,8 +41,8 @@ impl DeviceDelegation {
         buf.extend_from_slice(&self.delegation_id);
         buf.extend_from_slice(&self.root_key_id);
         buf.extend_from_slice(&self.device_key_id);
-        buf.extend_from_slice(&self.device_sign_pub.0);
-        buf.extend_from_slice(&self.device_kem_pub.0);
+        buf.extend_from_slice(self.device_sign_pub.as_bytes());
+        buf.extend_from_slice(self.device_kem_pub.as_bytes());
         buf.extend_from_slice(&(self.device_label.len() as u32).to_le_bytes());
         buf.extend_from_slice(self.device_label.as_bytes());
         buf.extend_from_slice(&self.issued_at_ms.to_le_bytes());
@@ -71,13 +71,13 @@ impl DeviceDelegation {
             delegation_id,
             root_key_id: root_kp.identity().key_id,
             device_key_id: device_identity.key_id,
-            device_sign_pub: device_identity.sign_pub,
-            device_kem_pub: device_identity.kem_pub,
+            device_sign_pub: device_identity.sign_pub.clone(),
+            device_kem_pub: device_identity.kem_pub.clone(),
             device_label: device_label.into(),
             issued_at_ms,
             expires_at_ms,
             epoch,
-            root_sig: HybridSignature([0u8; 96]),
+            root_sig: HybridSignature::zeroed(),
         };
         let payload = delegation.signing_bytes();
         delegation.root_sig = root_kp.sign(DEVICE_DELEGATION_DOMAIN, &payload);
@@ -224,9 +224,9 @@ impl IdentityNode {
         now_ms: u64,
     ) -> Option<HybridSignPublicKey> {
         if ct_eq(key_id, &self.root_identity.key_id) {
-            return Some(self.root_identity.sign_pub);
+            return Some(self.root_identity.sign_pub.clone());
         }
-        self.active_device_sign_key(key_id, now_ms).ok().copied()
+        self.active_device_sign_key(key_id, now_ms).ok().cloned()
     }
 }
 
@@ -267,7 +267,7 @@ impl AgentGrant {
         let mut buf = Vec::with_capacity(200 + self.write_set.len() * 16);
         buf.extend_from_slice(&self.grant_id);
         buf.extend_from_slice(&self.issuer_device_key);
-        buf.extend_from_slice(&self.agent_pk.0);
+        buf.extend_from_slice(self.agent_pk.as_bytes());
         buf.extend_from_slice(&self.issued_at_ms.to_le_bytes());
         buf.extend_from_slice(&self.expires_at_ms.to_le_bytes());
         buf.extend_from_slice(&self.base_green);
@@ -296,7 +296,7 @@ impl AgentGrant {
             allowed_layer: spec.allowed_layer,
             write_set: spec.write_set,
             forbid_frozen_wire: spec.forbid_frozen_wire,
-            device_sig: HybridSignature([0u8; 96]),
+            device_sig: HybridSignature::zeroed(),
         };
         let payload = grant.signing_bytes();
         grant.device_sig = device_kp.sign(AGENT_GRANT_DOMAIN, &payload);
@@ -372,7 +372,7 @@ impl PatchAttestation {
         let grant_bytes = self.grant.signing_bytes();
         let mut buf = Vec::with_capacity(grant_bytes.len() + 200 + self.mutated_symbols.len() * 17);
         buf.extend_from_slice(&grant_bytes);
-        buf.extend_from_slice(&self.grant.device_sig.0);
+        buf.extend_from_slice(self.grant.device_sig.as_bytes());
         buf.extend_from_slice(&(self.mutated_symbols.len() as u32).to_le_bytes());
         for &(sym_id, is_frozen) in &self.mutated_symbols {
             buf.extend_from_slice(&sym_id.to_le_bytes());
@@ -406,7 +406,7 @@ impl PatchAttestation {
             red_witness_hash,
             green_witness_hash,
             new_green,
-            agent_sig: HybridSignature([0u8; 96]),
+            agent_sig: HybridSignature::zeroed(),
         };
         let payload = att.signing_bytes();
         att.agent_sig = agent_kp.sign(PATCH_ATTESTATION_DOMAIN, &payload);
@@ -508,7 +508,7 @@ mod tests {
         let receipt = node
             .rotate_delegation(&dev1_kp.identity().key_id, del2, &root_kp, 6_000)
             .unwrap();
-        assert_ne!(receipt.0, [0u8; 96]);
+        assert_ne!(receipt, HybridSignature::zeroed());
 
         assert_eq!(
             node.active_device_sign_key(&dev1_kp.identity().key_id, 6_500),
@@ -531,7 +531,7 @@ mod tests {
         let over_ttl_spec = AgentGrantSpec {
             grant_id: [7u8; 16],
             issuer_device_key: device_kp.identity().key_id,
-            agent_pk: agent_kp.identity().sign_pub,
+            agent_pk: agent_kp.identity().sign_pub.clone(),
             issued_at_ms: 10_000,
             expires_at_ms: 10_000 + MAX_AGENT_GRANT_TTL_MS + 1,
             base_green: [0xaau8; 32],
@@ -551,7 +551,7 @@ mod tests {
         let valid_spec = AgentGrantSpec {
             grant_id: [8u8; 16],
             issuer_device_key: device_kp.identity().key_id,
-            agent_pk: agent_kp.identity().sign_pub,
+            agent_pk: agent_kp.identity().sign_pub.clone(),
             issued_at_ms: 10_000,
             expires_at_ms: 10_000 + MAX_AGENT_GRANT_TTL_MS,
             base_green: [0xaau8; 32],
@@ -643,7 +643,7 @@ mod tests {
             AgentGrantSpec {
                 grant_id: [9u8; 16],
                 issuer_device_key: device_kp.identity().key_id,
-                agent_pk: agent_kp.identity().sign_pub,
+                agent_pk: agent_kp.identity().sign_pub.clone(),
                 issued_at_ms: 1_000,
                 expires_at_ms: 61_000,
                 base_green: [0x11u8; 32],

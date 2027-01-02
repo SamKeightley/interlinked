@@ -391,7 +391,7 @@ fn daemon_collab_append(
     if authorize_author {
         state
             .collab_dag
-            .authorize_signer(kp.identity().key_id, kp.identity().sign_pub);
+            .authorize_signer(kp.identity().key_id, kp.identity().sign_pub.clone());
     }
 
     let now_ms = current_unix_ms();
@@ -405,7 +405,7 @@ fn daemon_collab_append(
         &kp,
     );
     let node_id_hex = hex_lower(&node.node_id);
-    let sig_hex = hex_lower(&node.signature.0);
+    let sig_hex = hex_lower(node.signature.as_bytes());
     let author_did = node.author_did.clone();
 
     let inserted = state

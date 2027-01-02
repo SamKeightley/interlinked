@@ -3,7 +3,8 @@
 
 use drongo_cas::{ObjectId, lz77_compress, lz77_decompress};
 use interlinked_crypto::{
-    AgilePeerIdentity, AgilePeerKeypair, HybridSignPublicKey, HybridSignature, blake3_hash, ct_eq,
+    AgilePeerIdentity, AgilePeerKeypair, HYBRID_SIG_BYTES, HYBRID_SIGN_PK_BYTES,
+    HybridSignPublicKey, HybridSignature, blake3_hash, ct_eq,
 };
 use interlinked_identity::IdentityNode;
 
@@ -127,11 +128,12 @@ impl DtnBundle {
     }
 
     fn compute_bundle_id(&self, inner_uncompressed: &[u8]) -> [u8; 32] {
-        let mut preimage = Vec::with_capacity(160 + inner_uncompressed.len());
+        let mut preimage =
+            Vec::with_capacity(128 + HYBRID_SIGN_PK_BYTES + inner_uncompressed.len());
         preimage.extend_from_slice(b"drongo.mesh.dtn.id.v1");
         preimage.extend_from_slice(&self.repo_id);
         preimage.extend_from_slice(&self.sender_key_id);
-        preimage.extend_from_slice(&self.sender_sign_pub.0);
+        preimage.extend_from_slice(self.sender_sign_pub.as_bytes());
         preimage.extend_from_slice(&self.created_at_ms.to_le_bytes());
         preimage.extend_from_slice(&self.expires_at_ms.to_le_bytes());
         preimage.extend_from_slice(inner_uncompressed);
@@ -164,13 +166,13 @@ impl DtnBundle {
             repo_id,
             bundle_id: [0u8; 32],
             sender_key_id: id.key_id,
-            sender_sign_pub: id.sign_pub,
+            sender_sign_pub: id.sign_pub.clone(),
             created_at_ms,
             expires_at_ms,
             base_checkpoints: checkpoints.0,
             tip_checkpoints: checkpoints.1,
             objects,
-            signature: HybridSignature([0u8; 96]),
+            signature: HybridSignature::zeroed(),
         };
         let inner = bundle.encode_inner_section();
         bundle.bundle_id = bundle.compute_bundle_id(&inner);
@@ -194,18 +196,20 @@ impl DtnBundle {
         let compressed = lz77_compress(&inner);
         let comp_len = u32::try_from(compressed.len()).unwrap_or(u32::MAX);
 
-        let mut wire = Vec::with_capacity(5 + 32 + 32 + 32 + 64 + 16 + 4 + compressed.len() + 96);
+        let mut wire = Vec::with_capacity(
+            5 + 32 + 32 + 32 + HYBRID_SIGN_PK_BYTES + 16 + 4 + compressed.len() + HYBRID_SIG_BYTES,
+        );
         wire.extend_from_slice(&DTN_BUNDLE_MAGIC);
         wire.push(DTN_BUNDLE_VERSION);
         wire.extend_from_slice(&self.repo_id);
         wire.extend_from_slice(&self.bundle_id);
         wire.extend_from_slice(&self.sender_key_id);
-        wire.extend_from_slice(&self.sender_sign_pub.0);
+        wire.extend_from_slice(self.sender_sign_pub.as_bytes());
         wire.extend_from_slice(&self.created_at_ms.to_le_bytes());
         wire.extend_from_slice(&self.expires_at_ms.to_le_bytes());
         wire.extend_from_slice(&comp_len.to_le_bytes());
         wire.extend_from_slice(&compressed[..comp_len as usize]);
-        wire.extend_from_slice(&self.signature.0);
+        wire.extend_from_slice(self.signature.as_bytes());
         wire
     }
 
@@ -219,8 +223,12 @@ impl DtnBundle {
         now_ms: u64,
         max_uncompressed_bytes: usize,
     ) -> Result<Self, MeshError> {
-        const FIXED_HDR: usize = 5 + 32 + 32 + 32 + 64 + 16 + 4; // 185 bytes
-        if wire.len() < FIXED_HDR + 96
+        const PK_OFF: usize = 101;
+        const CREATED_OFF: usize = PK_OFF + HYBRID_SIGN_PK_BYTES;
+        const EXPIRES_OFF: usize = CREATED_OFF + 8;
+        const COMP_LEN_OFF: usize = EXPIRES_OFF + 8;
+        const FIXED_HDR: usize = COMP_LEN_OFF + 4;
+        if wire.len() < FIXED_HDR + HYBRID_SIG_BYTES
             || wire[0..4] != DTN_BUNDLE_MAGIC
             || wire[4] != DTN_BUNDLE_VERSION
         {
@@ -230,12 +238,11 @@ impl DtnBundle {
         let repo_id = read_arr32(wire, 5);
         let bundle_id = read_arr32(wire, 37);
         let sender_key_id = read_arr32(wire, 69);
-        let mut sign_pub_b = [0u8; 64];
-        sign_pub_b.copy_from_slice(&wire[101..165]);
-        let sender_sign_pub = HybridSignPublicKey(sign_pub_b);
+        let sender_sign_pub = HybridSignPublicKey::from_slice(&wire[PK_OFF..CREATED_OFF])
+            .ok_or(MeshError::MalformedDtnBundle("invalid sender_sign_pub"))?;
 
-        let created_at_ms = read_u64_le(&wire[165..173]);
-        let expires_at_ms = read_u64_le(&wire[173..181]);
+        let created_at_ms = read_u64_le(&wire[CREATED_OFF..EXPIRES_OFF]);
+        let expires_at_ms = read_u64_le(&wire[EXPIRES_OFF..COMP_LEN_OFF]);
         if expires_at_ms < created_at_ms || now_ms > expires_at_ms {
             return Err(MeshError::DtnBundleExpired {
                 now_ms,
@@ -243,16 +250,20 @@ impl DtnBundle {
             });
         }
 
-        let comp_len = u32::from_le_bytes([wire[181], wire[182], wire[183], wire[184]]) as usize;
-        if FIXED_HDR + comp_len + 96 != wire.len() {
+        let comp_len = u32::from_le_bytes([
+            wire[COMP_LEN_OFF],
+            wire[COMP_LEN_OFF + 1],
+            wire[COMP_LEN_OFF + 2],
+            wire[COMP_LEN_OFF + 3],
+        ]) as usize;
+        if FIXED_HDR + comp_len + HYBRID_SIG_BYTES != wire.len() {
             return Err(MeshError::MalformedDtnBundle("compressed payload mismatch"));
         }
 
         let compressed = &wire[FIXED_HDR..FIXED_HDR + comp_len];
         let sig_off = FIXED_HDR + comp_len;
-        let mut sig_b = [0u8; 96];
-        sig_b.copy_from_slice(&wire[sig_off..sig_off + 96]);
-        let signature = HybridSignature(sig_b);
+        let signature = HybridSignature::from_slice(&wire[sig_off..sig_off + HYBRID_SIG_BYTES])
+            .ok_or(MeshError::MalformedDtnBundle("invalid DTN signature"))?;
 
         let inner = lz77_decompress(compressed, max_uncompressed_bytes)
             .map_err(|_| MeshError::MalformedDtnBundle("LZ77 decompression failed"))?;

@@ -318,7 +318,7 @@ impl BridgeDeltaStream {
             chacha20_poly1305_seal(&self.aead_key, &nonce, &aad, plaintext_delta);
         let frame = EncryptedDeltaFrame {
             cursor,
-            kem_ciphertext: self.kem_ciphertext,
+            kem_ciphertext: self.kem_ciphertext.clone(),
             nonce,
             ciphertext_and_tag,
         };
@@ -345,7 +345,10 @@ impl BridgeDeltaStream {
     /// Authenticates and decrypts `frame` against this stream's encapsulated session key,
     /// verifying KEM binding, deterministic cursor nonce, and Poly1305 tag in constant time.
     pub fn verify_encrypted_frame(&self, frame: &EncryptedDeltaFrame) -> Result<Vec<u8>, String> {
-        if !ct_eq(&frame.kem_ciphertext.0, &self.kem_ciphertext.0) {
+        if !ct_eq(
+            frame.kem_ciphertext.as_bytes(),
+            self.kem_ciphertext.as_bytes(),
+        ) {
             return Err("IDB-01: frame KEM ciphertext does not match active stream".to_string());
         }
         let expected_nonce = encode_cursor_nonce(frame.cursor);
@@ -412,13 +415,13 @@ fn build_frame_aad(
     peer_key_id: &[u8; 32],
     kem_ct: &HybridKemCiphertext,
     cursor: StreamCursor,
-) -> [u8; 139] {
-    let mut aad = [0u8; 139];
+) -> [u8; 107] {
+    let mut aad = [0u8; 107];
     aad[0..31].copy_from_slice(BRIDGE_AEAD_FRAME_DOMAIN);
     aad[31..63].copy_from_slice(peer_key_id);
-    aad[63..127].copy_from_slice(&kem_ct.0);
-    aad[127..135].copy_from_slice(&cursor.0.to_le_bytes());
-    aad[135..139].copy_from_slice(&cursor.1.to_le_bytes());
+    aad[63..95].copy_from_slice(&kem_ct.commitment());
+    aad[95..103].copy_from_slice(&cursor.0.to_le_bytes());
+    aad[103..107].copy_from_slice(&cursor.1.to_le_bytes());
     aad
 }
 
@@ -715,7 +718,9 @@ mod tests {
         assert!(stream.verify_encrypted_frame(&cursor_tampered).is_err());
 
         let mut kem_tampered = f3.clone();
-        kem_tampered.kem_ciphertext.0[10] ^= 0x01;
+        let mut raw_ct = kem_tampered.kem_ciphertext.to_bytes();
+        raw_ct[10] ^= 0x01;
+        kem_tampered.kem_ciphertext = HybridKemCiphertext::from_bytes(raw_ct);
         assert!(stream.verify_encrypted_frame(&kem_tampered).is_err());
         assert!(BridgeDeltaStream::open_frame_with_keypair(&kem_tampered, &recipient_kp).is_err());
 

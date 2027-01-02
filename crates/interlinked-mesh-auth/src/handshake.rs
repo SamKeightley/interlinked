@@ -4,7 +4,8 @@
 use std::fmt;
 
 use interlinked_crypto::{
-    AgilePeerIdentity, AgilePeerKeypair, HybridKemCiphertext, HybridKemPublicKey,
+    AgilePeerIdentity, AgilePeerKeypair, HYBRID_KEM_CT_BYTES, HYBRID_KEM_PK_BYTES,
+    HYBRID_SIG_BYTES, HYBRID_SIGN_PK_BYTES, HybridKemCiphertext, HybridKemPublicKey,
     HybridSignPublicKey, HybridSignature, blake3_hash, blake3_keyed, chacha20_poly1305_open,
     chacha20_poly1305_seal, ct_eq, hkdf_sha256, zeroize_slice,
 };
@@ -224,8 +225,8 @@ impl HandshakePacketV4 {
             } => {
                 out.push(TAG_CLIENT_HELLO);
                 out.extend_from_slice(client_nonce);
-                out.extend_from_slice(&client_sign_pub.0);
-                out.extend_from_slice(&client_kem_pub.0);
+                out.extend_from_slice(client_sign_pub.as_bytes());
+                out.extend_from_slice(client_kem_pub.as_bytes());
                 match retry_cookie {
                     Some(c) => {
                         out.push(1);
@@ -255,10 +256,10 @@ impl HandshakePacketV4 {
                 out.push(TAG_SERVER_RESPONSE);
                 out.extend_from_slice(client_nonce);
                 out.extend_from_slice(server_nonce);
-                out.extend_from_slice(&server_sign_pub.0);
-                out.extend_from_slice(&server_kem_pub.0);
-                out.extend_from_slice(&kem_ct_to_client.0);
-                out.extend_from_slice(&server_sig.0);
+                out.extend_from_slice(server_sign_pub.as_bytes());
+                out.extend_from_slice(server_kem_pub.as_bytes());
+                out.extend_from_slice(kem_ct_to_client.as_bytes());
+                out.extend_from_slice(server_sig.as_bytes());
             }
             Self::ClientAuth {
                 kem_ct_to_server,
@@ -266,11 +267,11 @@ impl HandshakePacketV4 {
                 client_sig,
             } => {
                 out.push(TAG_CLIENT_AUTH);
-                out.extend_from_slice(&kem_ct_to_server.0);
+                out.extend_from_slice(kem_ct_to_server.as_bytes());
                 let len = u16::try_from(sealed_confirm.len()).unwrap_or(0);
                 out.extend_from_slice(&len.to_le_bytes());
                 out.extend_from_slice(&sealed_confirm[..usize::from(len)]);
-                out.extend_from_slice(&client_sig.0);
+                out.extend_from_slice(client_sig.as_bytes());
             }
         }
         out
@@ -309,22 +310,28 @@ fn copy_fixed<const N: usize>(src: &[u8], offset: usize) -> Result<[u8; N], Mesh
 }
 
 fn decode_client_hello(body: &[u8]) -> Result<HandshakePacketV4, MeshAuthError> {
-    if body.len() < 163 {
+    const KEM_OFF: usize = 32 + HYBRID_SIGN_PK_BYTES;
+    const COOKIE_FLAG_OFF: usize = KEM_OFF + HYBRID_KEM_PK_BYTES;
+    if body.len() < COOKIE_FLAG_OFF + 3 {
         return Err(MeshAuthError::MalformedHandshakePacket(
             "truncated ClientHello",
         ));
     }
     let client_nonce = copy_fixed::<32>(body, 0)?;
-    let client_sign_pub = HybridSignPublicKey(copy_fixed::<64>(body, 32)?);
-    let client_kem_pub = HybridKemPublicKey(copy_fixed::<64>(body, 96)?);
-    let has_cookie = body[160];
+    let client_sign_pub = HybridSignPublicKey::from_slice(&body[32..KEM_OFF]).ok_or(
+        MeshAuthError::MalformedHandshakePacket("truncated sign_pub"),
+    )?;
+    let client_kem_pub = HybridKemPublicKey::from_slice(&body[KEM_OFF..COOKIE_FLAG_OFF])
+        .ok_or(MeshAuthError::MalformedHandshakePacket("truncated kem_pub"))?;
+    let has_cookie = body[COOKIE_FLAG_OFF];
     let (retry_cookie, pad_off) = match has_cookie {
-        0 => (None, 161usize),
+        0 => (None, COOKIE_FLAG_OFF + 1),
         1 => {
+            let cookie_end = COOKIE_FLAG_OFF + 1 + RetryCookie::WIRE_BYTES;
             let cookie_slice = body
-                .get(161..201)
+                .get(COOKIE_FLAG_OFF + 1..cookie_end)
                 .ok_or(MeshAuthError::MalformedHandshakePacket("truncated cookie"))?;
-            (Some(RetryCookie::from_bytes(cookie_slice)?), 201usize)
+            (Some(RetryCookie::from_bytes(cookie_slice)?), cookie_end)
         }
         _ => {
             return Err(MeshAuthError::MalformedHandshakePacket(
@@ -363,7 +370,12 @@ fn decode_server_retry(body: &[u8]) -> Result<HandshakePacketV4, MeshAuthError> 
 }
 
 fn decode_server_response(body: &[u8]) -> Result<HandshakePacketV4, MeshAuthError> {
-    if body.len() != 352 {
+    const SIGN_OFF: usize = 64;
+    const KEM_OFF: usize = SIGN_OFF + HYBRID_SIGN_PK_BYTES;
+    const CT_OFF: usize = KEM_OFF + HYBRID_KEM_PK_BYTES;
+    const SIG_OFF: usize = CT_OFF + HYBRID_KEM_CT_BYTES;
+    const TOTAL: usize = SIG_OFF + HYBRID_SIG_BYTES;
+    if body.len() != TOTAL {
         return Err(MeshAuthError::MalformedHandshakePacket(
             "invalid ServerResponse length",
         ));
@@ -371,28 +383,38 @@ fn decode_server_response(body: &[u8]) -> Result<HandshakePacketV4, MeshAuthErro
     Ok(HandshakePacketV4::ServerResponse {
         client_nonce: copy_fixed::<32>(body, 0)?,
         server_nonce: copy_fixed::<32>(body, 32)?,
-        server_sign_pub: HybridSignPublicKey(copy_fixed::<64>(body, 64)?),
-        server_kem_pub: HybridKemPublicKey(copy_fixed::<64>(body, 128)?),
-        kem_ct_to_client: HybridKemCiphertext(copy_fixed::<64>(body, 192)?),
-        server_sig: HybridSignature(copy_fixed::<96>(body, 256)?),
+        server_sign_pub: HybridSignPublicKey::from_slice(&body[SIGN_OFF..KEM_OFF])
+            .ok_or(MeshAuthError::MalformedHandshakePacket("invalid sign_pub"))?,
+        server_kem_pub: HybridKemPublicKey::from_slice(&body[KEM_OFF..CT_OFF])
+            .ok_or(MeshAuthError::MalformedHandshakePacket("invalid kem_pub"))?,
+        kem_ct_to_client: HybridKemCiphertext::from_slice(&body[CT_OFF..SIG_OFF])
+            .ok_or(MeshAuthError::MalformedHandshakePacket("invalid kem_ct"))?,
+        server_sig: HybridSignature::from_slice(&body[SIG_OFF..TOTAL]).ok_or(
+            MeshAuthError::MalformedHandshakePacket("invalid server_sig"),
+        )?,
     })
 }
 
 fn decode_client_auth(body: &[u8]) -> Result<HandshakePacketV4, MeshAuthError> {
-    if body.len() < 162 {
+    const LEN_OFF: usize = HYBRID_KEM_CT_BYTES;
+    const CONFIRM_OFF: usize = LEN_OFF + 2;
+    if body.len() < CONFIRM_OFF + HYBRID_SIG_BYTES {
         return Err(MeshAuthError::MalformedHandshakePacket(
             "truncated ClientAuth",
         ));
     }
-    let kem_ct_to_server = HybridKemCiphertext(copy_fixed::<64>(body, 0)?);
-    let confirm_len = usize::from(u16::from_le_bytes(copy_fixed::<2>(body, 64)?));
-    if body.len() != 66 + confirm_len + 96 {
+    let kem_ct_to_server = HybridKemCiphertext::from_slice(&body[0..LEN_OFF])
+        .ok_or(MeshAuthError::MalformedHandshakePacket("invalid kem_ct"))?;
+    let confirm_len = usize::from(u16::from_le_bytes(copy_fixed::<2>(body, LEN_OFF)?));
+    if body.len() != CONFIRM_OFF + confirm_len + HYBRID_SIG_BYTES {
         return Err(MeshAuthError::MalformedHandshakePacket(
             "ClientAuth payload mismatch",
         ));
     }
-    let sealed_confirm = body[66..66 + confirm_len].to_vec();
-    let client_sig = HybridSignature(copy_fixed::<96>(body, 66 + confirm_len)?);
+    let sealed_confirm = body[CONFIRM_OFF..CONFIRM_OFF + confirm_len].to_vec();
+    let client_sig = HybridSignature::from_slice(&body[CONFIRM_OFF + confirm_len..]).ok_or(
+        MeshAuthError::MalformedHandshakePacket("invalid client_sig"),
+    )?;
     Ok(HandshakePacketV4::ClientAuth {
         kem_ct_to_server,
         sealed_confirm,
@@ -456,15 +478,17 @@ fn compute_server_transcript(
     let (client_nonce, server_nonce) = nonces;
     let (client_sign_pub, client_kem_pub) = client_keys;
     let (server_sign_pub, server_kem_pub) = server_keys;
-    let mut buf = Vec::with_capacity(420);
+    let mut buf = Vec::with_capacity(
+        32 + 64 + 2 * HYBRID_SIGN_PK_BYTES + 2 * HYBRID_KEM_PK_BYTES + HYBRID_KEM_CT_BYTES,
+    );
     buf.extend_from_slice(b"interlinked.hv4.transcript.s1");
     buf.extend_from_slice(client_nonce);
     buf.extend_from_slice(server_nonce);
-    buf.extend_from_slice(&client_sign_pub.0);
-    buf.extend_from_slice(&client_kem_pub.0);
-    buf.extend_from_slice(&server_sign_pub.0);
-    buf.extend_from_slice(&server_kem_pub.0);
-    buf.extend_from_slice(&kem_ct_to_client.0);
+    buf.extend_from_slice(client_sign_pub.as_bytes());
+    buf.extend_from_slice(client_kem_pub.as_bytes());
+    buf.extend_from_slice(server_sign_pub.as_bytes());
+    buf.extend_from_slice(server_kem_pub.as_bytes());
+    buf.extend_from_slice(kem_ct_to_client.as_bytes());
     blake3_hash(&buf)
 }
 
@@ -474,10 +498,10 @@ fn derive_directional_keys(
     server_transcript: &[u8; 32],
     kem_ct_to_server: &HybridKemCiphertext,
 ) -> ([u8; 32], [u8; 32], [u8; 32]) {
-    let mut full_t = Vec::with_capacity(128);
+    let mut full_t = Vec::with_capacity(64 + HYBRID_KEM_CT_BYTES);
     full_t.extend_from_slice(b"interlinked.hv4.transcript.final");
     full_t.extend_from_slice(server_transcript);
-    full_t.extend_from_slice(&kem_ct_to_server.0);
+    full_t.extend_from_slice(kem_ct_to_server.as_bytes());
     let transcript_hash = blake3_hash(&full_t);
 
     let mut ikm = [0u8; 64];
@@ -527,8 +551,8 @@ impl InitiatorHandshake {
         let id = self.local_kp.identity();
         HandshakePacketV4::ClientHello {
             client_nonce: self.client_nonce,
-            client_sign_pub: id.sign_pub,
-            client_kem_pub: id.kem_pub,
+            client_sign_pub: id.sign_pub.clone(),
+            client_kem_pub: id.kem_pub.clone(),
             retry_cookie,
             zero_padding_len,
         }
@@ -696,8 +720,8 @@ pub fn responder_process_client_hello(
     let resp_wire = HandshakePacketV4::ServerResponse {
         client_nonce,
         server_nonce: *server_nonce,
-        server_sign_pub: server_id.sign_pub,
-        server_kem_pub: server_id.kem_pub,
+        server_sign_pub: server_id.sign_pub.clone(),
+        server_kem_pub: server_id.kem_pub.clone(),
         kem_ct_to_client,
         server_sig,
     }
@@ -759,7 +783,7 @@ impl PendingResponderState {
         }
 
         Ok(EstablishedSession {
-            peer_sign_pub: self.peer_sign_pub,
+            peer_sign_pub: self.peer_sign_pub.clone(),
             tx_key: s2c_key,
             rx_key: c2s_key,
             transcript_hash,
