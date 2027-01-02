@@ -362,7 +362,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "gui",
-        description: "Launch tabbed Mia workstation GUI shell (1: Code, 2: Drongo, 3: Agent, 4: Terminal, 5: Command), export a 32-bit BGRA BMP screenshot, or render a deterministic Tier-C headless golden frame.",
+        description: "Launch tabbed Mia workstation GUI shell (1: Code, 2: Drongo, 3: Agent, 4: Terminal, 5: Command, 6: Studio), export a 32-bit BGRA BMP screenshot, or render a deterministic Tier-C headless golden frame.",
         flags: &[
             "--target",
             "--tab",
@@ -381,12 +381,15 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "learn",
-        description: "Build or incrementally persist RepoKnowledgeGraph (.agents/repo_knowledge.json) with Merkle drift quarantine, hybrid retrieval, and skill distillation.",
+        description: "Build or incrementally persist RepoKnowledgeGraph (.agents/repo_knowledge.json) with BLAKE3 drift quarantine, hybrid retrieval, and condensed SKILL.md distillation.",
         flags: &[
             "--target",
             "--query",
             "--max-tokens",
             "--min-occurrences",
+            "--distill-skills",
+            "--out",
+            "--max-skill-tokens",
             "--write",
             "--json",
         ],
@@ -405,8 +408,17 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "share",
-        description: "Run live URSDP dual-place sharing over post-quantum XQF3 UDP (loopback-demo | host | join).",
-        flags: &["--bind", "--host", "--max-frames", "--json"],
+        description: "Run live URSDP dual-place sharing over post-quantum XQF3 UDP (loopback-demo [--relay-hop] | host | join | wan-ticket).",
+        flags: &[
+            "--bind",
+            "--host",
+            "--max-frames",
+            "--relay-hop",
+            "--node-id",
+            "--relay",
+            "--alpn",
+            "--json",
+        ],
     },
     CommandSpec {
         name: "schema",

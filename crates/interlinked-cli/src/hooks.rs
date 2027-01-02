@@ -952,10 +952,6 @@ fn handle_post_tool(
     cfg: &RepoConfig,
     payload: &JsonValue,
 ) -> (i32, String) {
-    if !cfg.jit_enabled {
-        return (0, "{}".to_string());
-    }
-
     let tool_name = extract_envelope_tool_name(payload);
     let is_ro = tool_name.is_some_and(is_readonly_tool);
 
@@ -964,6 +960,12 @@ fn handle_post_tool(
     } else {
         collect_edit_paths(payload)
     };
+    if !extracted_paths.is_empty() {
+        let _ = crate::hooks_v22::mark_repo_knowledge_drifted_if_present(target, &extracted_paths);
+    }
+    if !cfg.jit_enabled {
+        return (0, "{}".to_string());
+    }
     let file_path = extracted_paths.first().map(String::as_str);
     let content_or_diff = if is_ro {
         None

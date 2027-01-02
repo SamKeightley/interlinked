@@ -7,6 +7,7 @@ mod daemon_server;
 pub(crate) mod drongo_cmd;
 mod drongo_store;
 mod gui_cmd;
+mod learn_cmd;
 mod learn_pm;
 mod onboarding;
 mod ops;
@@ -191,11 +192,11 @@ COMMANDS:
   acp-proxy       Intercept Agent Client Protocol JSON-RPC 2.0 stdio frames inside OS sandbox (--target, --dry-run, --json -- <agent-cmd>)
   daemon          Manage workspace-multiplexed daemon state and TCP IPC router (status | ping | run-once | serve | call) (--target, --addr, --ipc, --max-requests, --json)
   bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
-  gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command), export BMP screenshot, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
+  gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command | studio), export BMP screenshot, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
   agent           Render DEC Mode 2026 synchronized output TUI status frame (--target, --render-frame, --json)
-  learn           Build or persist RepoKnowledgeGraph, run hybrid retrieval, and suggest skill distillations (--target, --query, --max-tokens, --min-occurrences, --write, --json)
+  learn           Build or persist RepoKnowledgeGraph, run hybrid retrieval, and distill condensed skills (--target, --query, --max-tokens, --min-occurrences, --distill-skills, --out, --max-skill-tokens, --write, --json)
   pm              Inspect or mutate persistent ProjectWorkspace (status | demo | idea | promote | focus | done) (--target, --title, --summary, --tags, --id, --json)
-  share           Run live URSDP dual-place sharing over post-quantum XQF3 UDP (loopback-demo | host | join) (--bind, --host, --max-frames, --json)
+  share           Run live URSDP dual-place sharing over post-quantum XQF3 UDP or mint WAN relay tickets (loopback-demo | host | join | wan-ticket) (--bind, --host, --max-frames, --relay-hop, --node-id, --relay, --alpn, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -873,6 +874,9 @@ mod tests {
             "--query",
             "--max-tokens",
             "--min-occurrences",
+            "--distill-skills",
+            "--out",
+            "--max-skill-tokens",
             "--write",
             "--json",
         ] {
@@ -892,7 +896,16 @@ mod tests {
         }
 
         let share_flags = schema::subcommand_flags("share").ok_or("missing share spec")?;
-        for flag in ["--bind", "--host", "--max-frames", "--json"] {
+        for flag in [
+            "--bind",
+            "--host",
+            "--max-frames",
+            "--relay-hop",
+            "--node-id",
+            "--relay",
+            "--alpn",
+            "--json",
+        ] {
             assert!(share_flags.contains(&flag), "missing {flag} on share");
         }
         assert_eq!(dispatch(&s(&["schema", "--command", "share"])), 0);

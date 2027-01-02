@@ -10,9 +10,12 @@ use interlinked_core::config::{AutonomyLevel, StopGateMode};
 use interlinked_core::fs_walk::read_utf8_bounded_single_open;
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::receipt::{RECEIPT_REL_PATH, Receipt};
+use interlinked_core::util::atomic_write_lf;
 use interlinked_cortex::{
-    check_multi_task_verification_gate, summarize_symbol_security, verify_call_cone_scrutiny,
+    RepoKnowledgeGraph, check_multi_task_verification_gate, summarize_symbol_security,
+    verify_call_cone_scrutiny,
 };
+use interlinked_crypto::blake3_hash;
 use interlinked_gates::{
     AstGateOutcome, AstGateRule, AstPredicate, GateSeverity, STATE_REL_PATH, SessionPhase,
     SessionTypestate, evaluate_ast_gate, scan_multisensory_hazards, scan_pqc_hazards,
@@ -22,6 +25,7 @@ use interlinked_mcp::tasks::{TaskItem, load_tasks};
 use interlinked_policy::Decision;
 
 const AST_GATES_REL_PATH: &str = ".agents/ast-gates.json";
+const REPO_KNOWLEDGE_REL_PATH: &str = ".agents/repo_knowledge.json";
 const MAX_SCRUTINY_FILE_BYTES: u64 = 1024 * 1024;
 
 /// Structured veto returned by Stage-3 `.ast`, PQC, or Audio/Haptic PreTool gates.
@@ -184,6 +188,89 @@ pub(crate) fn update_typestate_after_command(
         }
     }
     None
+}
+
+/// Non-blocking PostTool drift invalidation for `.agents/repo_knowledge.json`.
+///
+/// Immediately returns `0` without touching disk if `.agents/repo_knowledge.json` does not exist.
+/// When present, marks edited relative paths as drifted and atomically writes back only if one or
+/// more active facts were newly quarantined.
+pub(crate) fn mark_repo_knowledge_drifted_if_present(
+    target: &Path,
+    edited_paths: &[String],
+) -> usize {
+    if edited_paths.is_empty() {
+        return 0;
+    }
+    let store_path = target.join(REPO_KNOWLEDGE_REL_PATH);
+    if !store_path.is_file() {
+        return 0;
+    }
+    let Ok(raw) = fs::read_to_string(&store_path) else {
+        return 0;
+    };
+    let Ok(val) = parse_json(&raw) else {
+        return 0;
+    };
+    let Ok(mut graph) = RepoKnowledgeGraph::from_json(&val) else {
+        return 0;
+    };
+
+    let next_epoch = graph
+        .facts()
+        .iter()
+        .map(|f| f.created_epoch.max(f.valid_until_epoch.unwrap_or(0)))
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+        .max(1);
+
+    let mut total_drifted = 0usize;
+    for raw_path in edited_paths {
+        let Some(rel) = normalize_edited_rel_path(target, raw_path) else {
+            continue;
+        };
+        let full = target.join(&rel);
+        let new_merkle = match read_utf8_bounded_single_open(&full, MAX_SCRUTINY_FILE_BYTES) {
+            Some(text) => blake3_hash(text.as_bytes()),
+            None => blake3_hash(
+                format!("__interlinked_post_tool_drift__:{rel}:{next_epoch}").as_bytes(),
+            ),
+        };
+        let drifted = graph.mark_path_drifted(&rel, new_merkle, next_epoch);
+        total_drifted = total_drifted.saturating_add(drifted);
+    }
+
+    if total_drifted > 0 {
+        let _ = atomic_write_lf(&store_path, &graph.to_json().to_pretty_string());
+    }
+    total_drifted
+}
+
+fn normalize_edited_rel_path(target: &Path, raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let p = Path::new(trimmed);
+    let rel_str = if p.is_absolute() {
+        if let Ok(stripped) = p.strip_prefix(target) {
+            stripped.to_string_lossy().to_string()
+        } else if let Ok(canon_target) = target.canonicalize()
+            && let Ok(stripped) = p.strip_prefix(&canon_target)
+        {
+            stripped.to_string_lossy().to_string()
+        } else {
+            return None;
+        }
+    } else {
+        trimmed.to_string()
+    };
+    let normalized = rel_str
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .to_string();
+    (!normalized.is_empty()).then_some(normalized)
 }
 
 /// Evaluates Horizon-2 6-axis compositional `SectionScrutiny` across dirty source paths
@@ -570,5 +657,79 @@ mod tests {
         assert!(quarantined.is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_tool_drift_never_creates_store_when_absent_and_drifts_edited_paths_when_present()
+    -> Result<(), String> {
+        let dir = temp_repo("knowledge-drift");
+        let store_path = dir.join(REPO_KNOWLEDGE_REL_PATH);
+
+        // 1. Absent .agents/repo_knowledge.json -> returns 0 and never creates the file.
+        assert_eq!(
+            mark_repo_knowledge_drifted_if_present(&dir, &["src/auth.rs".to_string()]),
+            0
+        );
+        assert!(!store_path.exists());
+
+        // 2. Seed .agents/repo_knowledge.json with two tracked files.
+        fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
+        fs::write(
+            dir.join("src/auth.rs"),
+            "pub fn auth_v1() -> bool { true }\n",
+        )
+        .map_err(|e| e.to_string())?;
+        fs::write(
+            dir.join("src/keep.rs"),
+            "pub fn keep_v1() -> bool { true }\n",
+        )
+        .map_err(|e| e.to_string())?;
+
+        let mut graph = RepoKnowledgeGraph::new();
+        let _ = graph.incremental_sync_files(
+            1,
+            &[
+                (
+                    "src/auth.rs".to_string(),
+                    "pub fn auth_v1() -> bool { true }\n".to_string(),
+                ),
+                (
+                    "src/keep.rs".to_string(),
+                    "pub fn keep_v1() -> bool { true }\n".to_string(),
+                ),
+            ],
+        );
+        atomic_write_lf(&store_path, &graph.to_json().to_pretty_string())
+            .map_err(|e| e.to_string())?;
+
+        // Modify src/auth.rs on disk and run drift invalidation.
+        fs::write(
+            dir.join("src/auth.rs"),
+            "pub fn auth_v2() -> bool { false }\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let drifted = mark_repo_knowledge_drifted_if_present(&dir, &["src/auth.rs".to_string()]);
+        assert!(drifted >= 1);
+
+        let reloaded_raw = fs::read_to_string(&store_path).map_err(|e| e.to_string())?;
+        let reloaded_val = parse_json(&reloaded_raw).map_err(|e| e.to_string())?;
+        let reloaded = RepoKnowledgeGraph::from_json(&reloaded_val).map_err(|e| e.to_string())?;
+        assert_eq!(reloaded.quarantined_count(), drifted);
+        assert!(
+            reloaded
+                .facts()
+                .iter()
+                .any(|f| f.subject_path == "src/keep.rs" && f.valid_until_epoch.is_none())
+        );
+        assert!(
+            reloaded
+                .facts()
+                .iter()
+                .filter(|f| f.subject_path == "src/auth.rs")
+                .all(|f| f.valid_until_epoch.is_some())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

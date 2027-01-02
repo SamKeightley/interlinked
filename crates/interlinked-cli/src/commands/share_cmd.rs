@@ -7,6 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use drongo_mesh::{
@@ -22,8 +25,8 @@ use interlinked_mesh_auth::{
 };
 use interlinked_model::FocusEpoch;
 use interlinked_surface_proto::{
-    GuestShareAction, GuestShareController, HostShareAction, HostShareController, UrsdpFrame,
-    open_ursdp_frame, seal_ursdp_frame,
+    GuestShareAction, GuestShareController, HostShareAction, HostShareController, URSDP_MAGIC,
+    UrsdpFrame, open_ursdp_frame, seal_ursdp_frame,
 };
 use mia_ui::{
     FontAtlas, PersistentCpuSurface, SlugScene, Style, UiEngine, UiFrameOutput, golden_frame_fnv1a,
@@ -32,6 +35,8 @@ use mia_ui::{
 use super::{fail_err, fail_usage, next_flag_val};
 
 const DEFAULT_MAX_FRAMES: usize = 4;
+const DEFAULT_WAN_ALPN: &str = "interlinked-ursdp/1";
+const RELAY_WAKEUP_MAGIC: &[u8] = b"IL_RELAY_WAKEUP_STOP";
 const VIEWPORT_PX: [u32; 2] = [320, 200];
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -62,15 +67,37 @@ fn format_hash(hash: u64) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ShareSubcmd {
-    LoopbackDemo,
-    Host { bind: String, max_frames: usize },
-    Join { host: String, max_frames: usize },
+    LoopbackDemo {
+        relay_hop: bool,
+    },
+    Host {
+        bind: String,
+        max_frames: usize,
+    },
+    Join {
+        host: String,
+        max_frames: usize,
+    },
+    WanTicket {
+        node_id: String,
+        relay_url: String,
+        alpn: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ShareCliArgs {
     subcmd: ShareSubcmd,
     as_json: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WanTicketReport {
+    pub(crate) ok: bool,
+    pub(crate) ticket: String,
+    pub(crate) node_id: String,
+    pub(crate) relay_url: String,
+    pub(crate) alpn: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +114,9 @@ pub(crate) struct LoopbackDemoReport {
     pub(crate) host_addr: String,
     pub(crate) guest_addr: String,
     pub(crate) datagrams_sent: usize,
+    pub(crate) relay_hop: bool,
+    pub(crate) relayed_datagrams: usize,
+    pub(crate) unencrypted_ursdp_seen: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,18 +151,51 @@ pub(crate) fn cmd_share(args: &[String]) -> i32 {
     };
 
     match parsed.subcmd {
-        ShareSubcmd::LoopbackDemo => execute_loopback_demo_cmd(parsed.as_json),
+        ShareSubcmd::LoopbackDemo { relay_hop } => {
+            execute_loopback_demo_cmd(relay_hop, parsed.as_json)
+        }
         ShareSubcmd::Host { bind, max_frames } => {
             execute_host_cmd(&bind, max_frames, parsed.as_json)
         }
         ShareSubcmd::Join { host, max_frames } => {
             execute_join_cmd(&host, max_frames, parsed.as_json)
         }
+        ShareSubcmd::WanTicket {
+            node_id,
+            relay_url,
+            alpn,
+        } => execute_wan_ticket_cmd(&node_id, &relay_url, &alpn, parsed.as_json),
     }
 }
 
-fn execute_loopback_demo_cmd(as_json: bool) -> i32 {
-    match run_loopback_demo() {
+fn execute_wan_ticket_cmd(node_id: &str, relay_url: &str, alpn: &str, as_json: bool) -> i32 {
+    let report = match build_wan_relay_ticket(node_id, relay_url, alpn) {
+        Ok(r) => r,
+        Err(msg) => return fail_usage(&msg),
+    };
+    if as_json {
+        println!(
+            "{}",
+            wan_ticket_report_to_json(&report)
+                .to_pretty_string()
+                .trim_end()
+        );
+    } else {
+        println!(
+            "share wan-ticket: {} (node_id={} relay={} alpn={})",
+            report.ticket, report.node_id, report.relay_url, report.alpn
+        );
+    }
+    0
+}
+
+fn execute_loopback_demo_cmd(relay_hop: bool, as_json: bool) -> i32 {
+    let result = if relay_hop {
+        run_loopback_demo_with_options(true)
+    } else {
+        run_loopback_demo()
+    };
+    match result {
         Ok(report) => {
             if as_json {
                 println!(
@@ -143,8 +206,11 @@ fn execute_loopback_demo_cmd(as_json: bool) -> i32 {
                 );
             } else {
                 println!(
-                    "share loopback-demo: ok={} | pixel_parity={} (host={} guest={}) | model_twin={} | kill_switch={} | guest_disconnected={}",
+                    "share loopback-demo: ok={} | relay_hop={} (relayed={} unencrypted={}) | pixel_parity={} (host={} guest={}) | model_twin={} | kill_switch={} | guest_disconnected={}",
                     report.ok,
+                    report.relay_hop,
+                    report.relayed_datagrams,
+                    report.unencrypted_ursdp_seen,
                     report.pixel_parity,
                     format_hash(report.host_frame_hash),
                     format_hash(report.guest_frame_hash),
@@ -216,69 +282,169 @@ fn execute_join_cmd(host: &str, max_frames: usize, as_json: bool) -> i32 {
     }
 }
 
+#[derive(Default)]
+struct RawShareFlags {
+    subcmd_name: Option<String>,
+    bind: Option<String>,
+    host: Option<String>,
+    max_frames: usize,
+    relay_hop: bool,
+    node_id: Option<String>,
+    relay: Option<String>,
+    alpn: Option<String>,
+    as_json: bool,
+}
+
 fn parse_share_args(args: &[String]) -> Result<ShareCliArgs, String> {
-    let mut subcmd_name: Option<String> = None;
-    let mut bind: Option<String> = None;
-    let mut host: Option<String> = None;
-    let mut max_frames = DEFAULT_MAX_FRAMES;
-    let mut as_json = false;
+    let mut raw = RawShareFlags {
+        max_frames: DEFAULT_MAX_FRAMES,
+        ..RawShareFlags::default()
+    };
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "loopback-demo" | "host" | "join" if subcmd_name.is_none() => {
-                subcmd_name = Some(args[i].clone());
+            "loopback-demo" | "host" | "join" | "wan-ticket" if raw.subcmd_name.is_none() => {
+                raw.subcmd_name = Some(args[i].clone());
             }
-            "--bind" => bind = Some(next_flag_val(args, &mut i, "--bind")?.to_string()),
-            "--host" => host = Some(next_flag_val(args, &mut i, "--host")?.to_string()),
+            "--bind" => raw.bind = Some(next_flag_val(args, &mut i, "--bind")?.to_string()),
+            "--host" => raw.host = Some(next_flag_val(args, &mut i, "--host")?.to_string()),
             "--max-frames" => {
-                let raw = next_flag_val(args, &mut i, "--max-frames")?;
-                max_frames = raw
+                let val = next_flag_val(args, &mut i, "--max-frames")?;
+                raw.max_frames = val
                     .parse::<usize>()
                     .ok()
                     .filter(|&n| n >= 1)
-                    .ok_or_else(|| format!("invalid --max-frames '{raw}' (expected >= 1)"))?;
+                    .ok_or_else(|| format!("invalid --max-frames '{val}' (expected >= 1)"))?;
             }
-            "--json" => as_json = true,
+            "--relay-hop" => raw.relay_hop = true,
+            "--node-id" => {
+                raw.node_id = Some(next_flag_val(args, &mut i, "--node-id")?.to_string());
+            }
+            "--relay" => raw.relay = Some(next_flag_val(args, &mut i, "--relay")?.to_string()),
+            "--alpn" => raw.alpn = Some(next_flag_val(args, &mut i, "--alpn")?.to_string()),
+            "--json" => raw.as_json = true,
             other => return Err(format!("unknown argument '{other}' for share")),
         }
         i += 1;
     }
 
-    build_share_cli_args(subcmd_name.as_deref(), bind, host, max_frames, as_json)
+    build_share_cli_args(raw)
 }
 
-fn build_share_cli_args(
-    subcmd_name: Option<&str>,
-    bind: Option<String>,
-    host: Option<String>,
-    max_frames: usize,
-    as_json: bool,
-) -> Result<ShareCliArgs, String> {
-    let subcmd = match subcmd_name {
-        Some("loopback-demo") => ShareSubcmd::LoopbackDemo,
+fn build_share_cli_args(raw: RawShareFlags) -> Result<ShareCliArgs, String> {
+    let subcmd = match raw.subcmd_name.as_deref() {
+        Some("loopback-demo") => ShareSubcmd::LoopbackDemo {
+            relay_hop: raw.relay_hop,
+        },
         Some("host") => {
-            let bind_addr = bind.ok_or_else(|| "share host requires --bind <addr>".to_string())?;
+            let bind_addr = raw
+                .bind
+                .ok_or_else(|| "share host requires --bind <addr>".to_string())?;
             ShareSubcmd::Host {
                 bind: bind_addr,
-                max_frames,
+                max_frames: raw.max_frames,
             }
         }
         Some("join") => {
-            let host_addr = host.ok_or_else(|| "share join requires --host <addr>".to_string())?;
+            let host_addr = raw
+                .host
+                .ok_or_else(|| "share join requires --host <addr>".to_string())?;
             ShareSubcmd::Join {
                 host: host_addr,
-                max_frames,
+                max_frames: raw.max_frames,
+            }
+        }
+        Some("wan-ticket") => {
+            let node_id = raw
+                .node_id
+                .ok_or_else(|| "share wan-ticket requires --node-id <64-hex>".to_string())?;
+            let relay_url = raw
+                .relay
+                .ok_or_else(|| "share wan-ticket requires --relay <https://...>".to_string())?;
+            let alpn = raw.alpn.unwrap_or_else(|| DEFAULT_WAN_ALPN.to_string());
+            ShareSubcmd::WanTicket {
+                node_id,
+                relay_url,
+                alpn,
             }
         }
         None => {
             return Err(
-                "missing subcommand for share (expected loopback-demo | host | join)".into(),
+                "missing subcommand for share (expected loopback-demo | host | join | wan-ticket)"
+                    .into(),
             );
         }
         Some(other) => return Err(format!("unknown subcommand '{other}' for share")),
     };
-    Ok(ShareCliArgs { subcmd, as_json })
+    Ok(ShareCliArgs {
+        subcmd,
+        as_json: raw.as_json,
+    })
+}
+
+pub(crate) fn build_wan_relay_ticket(
+    raw_node_id: &str,
+    raw_relay: &str,
+    raw_alpn: &str,
+) -> Result<WanTicketReport, String> {
+    let node_id = validate_wan_node_id(raw_node_id)?;
+    let relay_url = validate_wan_relay_url(raw_relay)?;
+    let alpn = validate_wan_alpn(raw_alpn)?;
+    let ticket = format!("il-wan-v1:{alpn}@{node_id}@{relay_url}");
+    Ok(WanTicketReport {
+        ok: true,
+        ticket,
+        node_id,
+        relay_url,
+        alpn,
+    })
+}
+
+fn validate_wan_node_id(raw: &str) -> Result<String, String> {
+    if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid --node-id (expected strictly 64 hexadecimal characters)".to_string());
+    }
+    Ok(raw.to_ascii_lowercase())
+}
+
+fn validate_wan_relay_url(raw: &str) -> Result<String, String> {
+    if raw
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '@')
+    {
+        return Err(
+            "invalid --relay URL (must not contain whitespace, control chars, or '@')".into(),
+        );
+    }
+    let Some(rest) = raw.strip_prefix("https://") else {
+        return Err("invalid --relay URL (must start with 'https://')".to_string());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(after_open) = authority.strip_prefix('[') {
+        after_open.split_once(']').map(|(h, _)| h).unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() || authority.starts_with(':') {
+        return Err("invalid --relay URL (missing non-empty host after 'https://')".to_string());
+    }
+    Ok(raw.to_string())
+}
+
+fn validate_wan_alpn(raw: &str) -> Result<String, String> {
+    if raw.is_empty()
+        || !raw.is_ascii()
+        || raw
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '@')
+    {
+        return Err(
+            "invalid --alpn (expected non-empty ASCII token without whitespace, control chars, or '@')"
+                .to_string(),
+        );
+    }
+    Ok(raw.to_string())
 }
 
 struct Xqf3PeerChannel {
@@ -571,7 +737,131 @@ fn remote_edit_principal(peer_key_id: [u8; 32]) -> Principal {
     )
 }
 
-fn establish_loopback_channels() -> Result<(Xqf3PeerChannel, Xqf3PeerChannel, [u8; 32]), String> {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct BlindRelayStats {
+    relayed_datagrams: usize,
+    unencrypted_ursdp_seen: usize,
+}
+
+struct BlindRelayHandle {
+    relay_addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<BlindRelayStats>>,
+}
+
+impl BlindRelayHandle {
+    fn stop_and_join(mut self, wakeup_sock: &MeshUdpSocket) -> Result<BlindRelayStats, String> {
+        self.stop.store(true, Ordering::Release);
+        let _ = wakeup_sock.send_to(self.relay_addr, RELAY_WAKEUP_MAGIC);
+        match self.join.take() {
+            Some(handle) => handle
+                .join()
+                .map_err(|_| "blind loopback relay thread panicked".to_string()),
+            None => Ok(BlindRelayStats::default()),
+        }
+    }
+}
+
+impl Drop for BlindRelayHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Ok(wake) = MeshUdpSocket::bind_dual_stack(SocketAddr::from(([127, 0, 0, 1], 0))) {
+            let _ = wake.send_to(self.relay_addr, RELAY_WAKEUP_MAGIC);
+        }
+        if let Some(handle) = self.join.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn datagram_exposes_plaintext_ursdp(dgram: &[u8]) -> bool {
+    if dgram.starts_with(&URSDP_MAGIC) || UrsdpFrame::decode(dgram).is_ok() {
+        return true;
+    }
+    if dgram
+        .windows(b"LIVE_SHARE_OK".len())
+        .any(|w| w == b"LIVE_SHARE_OK")
+        || dgram
+            .windows(b"collab/scene.rs".len())
+            .any(|w| w == b"collab/scene.rs")
+    {
+        return true;
+    }
+    if let Some(parsed) = parse_fragment(dgram)
+        && (parsed.chunk.starts_with(&URSDP_MAGIC) || UrsdpFrame::decode(parsed.chunk).is_ok())
+    {
+        return true;
+    }
+    false
+}
+
+fn spawn_blind_loopback_relay(
+    host_addr: SocketAddr,
+    guest_addr: SocketAddr,
+    deadline: Instant,
+) -> Result<BlindRelayHandle, String> {
+    let relay_sock = MeshUdpSocket::bind_dual_stack(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .map_err(|e| e.to_string())?;
+    let relay_addr = relay_sock.local_addr().map_err(|e| e.to_string())?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop);
+
+    let join = std::thread::spawn(move || {
+        run_blind_relay_loop(&relay_sock, host_addr, guest_addr, &stop_worker, deadline)
+    });
+
+    Ok(BlindRelayHandle {
+        relay_addr,
+        stop,
+        join: Some(join),
+    })
+}
+
+fn run_blind_relay_loop(
+    relay_sock: &MeshUdpSocket,
+    host_addr: SocketAddr,
+    guest_addr: SocketAddr,
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> BlindRelayStats {
+    let mut stats = BlindRelayStats::default();
+    while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+        let (dgram, src) = match relay_sock.recv_from() {
+            Ok(pair) => pair,
+            Err(MeshError::Io(_)) => continue,
+            Err(_) => break,
+        };
+        if dgram.as_slice() == RELAY_WAKEUP_MAGIC {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            continue;
+        }
+        if datagram_exposes_plaintext_ursdp(&dgram) {
+            stats.unencrypted_ursdp_seen = stats.unencrypted_ursdp_seen.saturating_add(1);
+        }
+        let dest = if src == host_addr {
+            guest_addr
+        } else if src == guest_addr {
+            host_addr
+        } else {
+            continue;
+        };
+        if relay_sock.send_to(dest, &dgram).is_ok() {
+            stats.relayed_datagrams = stats.relayed_datagrams.saturating_add(1);
+        }
+    }
+    stats
+}
+
+type EstablishedLoopback = (
+    Xqf3PeerChannel,
+    Xqf3PeerChannel,
+    [u8; 32],
+    Option<BlindRelayHandle>,
+);
+
+fn establish_loopback_channels(relay_hop: bool) -> Result<EstablishedLoopback, String> {
     let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
     let host_sock = MeshUdpSocket::bind_dual_stack(bind_addr).map_err(|e| e.to_string())?;
     let guest_sock = MeshUdpSocket::bind_dual_stack(bind_addr).map_err(|e| e.to_string())?;
@@ -579,16 +869,28 @@ fn establish_loopback_channels() -> Result<(Xqf3PeerChannel, Xqf3PeerChannel, [u
     let guest_addr = guest_sock.local_addr().map_err(|e| e.to_string())?;
 
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let relay = if relay_hop {
+        Some(spawn_blind_loopback_relay(
+            host_addr,
+            guest_addr,
+            deadline + SESSION_IO_TIMEOUT,
+        )?)
+    } else {
+        None
+    };
+    let guest_target_addr = relay.as_ref().map_or(host_addr, |r| r.relay_addr);
+
     let host_handle = std::thread::spawn(move || {
         let res = host_complete_pq_handshake(&host_sock, deadline);
         (host_sock, res)
     });
 
-    let (guest_est, guest_key_id) = guest_complete_pq_handshake(&guest_sock, host_addr, deadline)?;
+    let (guest_est, guest_key_id) =
+        guest_complete_pq_handshake(&guest_sock, guest_target_addr, deadline)?;
     let (host_sock, host_res) = host_handle
         .join()
         .map_err(|_| "loopback host handshake thread panicked".to_string())?;
-    let (host_est, _, host_seen_key_id) = host_res?;
+    let (host_est, host_peer_addr, host_seen_key_id) = host_res?;
 
     if host_est.transcript_hash != guest_est.transcript_hash || host_seen_key_id != guest_key_id {
         return Err("PQ handshake transcript or peer key mismatch".to_string());
@@ -600,13 +902,19 @@ fn establish_loopback_channels() -> Result<(Xqf3PeerChannel, Xqf3PeerChannel, [u
     let guest_sess = guest_est.into_live_session(now);
     let (h2g, g2h) = derive_xqf3_directional_keys(&transcript, host_sess.session_id());
 
-    let host_ch = Xqf3PeerChannel::new(host_sock, guest_addr, host_sess, h2g, g2h, 100);
-    let guest_ch = Xqf3PeerChannel::new(guest_sock, host_addr, guest_sess, g2h, h2g, 200);
-    Ok((host_ch, guest_ch, guest_key_id))
+    let host_ch = Xqf3PeerChannel::new(host_sock, host_peer_addr, host_sess, h2g, g2h, 100);
+    let guest_ch = Xqf3PeerChannel::new(guest_sock, guest_target_addr, guest_sess, g2h, h2g, 200);
+    Ok((host_ch, guest_ch, guest_key_id, relay))
 }
 
 pub(crate) fn run_loopback_demo() -> Result<LoopbackDemoReport, String> {
-    let (mut host_ch, mut guest_ch, guest_key_id) = establish_loopback_channels()?;
+    run_loopback_demo_with_options(false)
+}
+
+pub(crate) fn run_loopback_demo_with_options(
+    relay_hop: bool,
+) -> Result<LoopbackDemoReport, String> {
+    let (mut host_ch, mut guest_ch, guest_key_id, relay) = establish_loopback_channels(relay_hop)?;
     let host_addr = host_ch
         .sock
         .local_addr()
@@ -640,12 +948,20 @@ pub(crate) fn run_loopback_demo() -> Result<LoopbackDemoReport, String> {
         )?;
     datagrams_sent += ks_dgrams;
 
+    let relay_stats = match relay {
+        Some(handle) => handle.stop_and_join(&guest_ch.sock)?,
+        None => BlindRelayStats::default(),
+    };
+
+    let relay_ok = !relay_hop
+        || (relay_stats.relayed_datagrams > 0 && relay_stats.unencrypted_ursdp_seen == 0);
     let ok = pixel_parity
         && presence_updated
         && model_twin_applied
         && kill_switch_revoked
         && guest_disconnected
-        && post_revoke_rejected;
+        && post_revoke_rejected
+        && relay_ok;
 
     Ok(LoopbackDemoReport {
         ok,
@@ -660,6 +976,9 @@ pub(crate) fn run_loopback_demo() -> Result<LoopbackDemoReport, String> {
         host_addr,
         guest_addr,
         datagrams_sent,
+        relay_hop,
+        relayed_datagrams: relay_stats.relayed_datagrams,
+        unencrypted_ursdp_seen: relay_stats.unencrypted_ursdp_seen,
     })
 }
 
@@ -934,10 +1253,26 @@ fn recv_host_scenes(
     Ok((frames_rendered, last_hash))
 }
 
+fn wan_ticket_report_to_json(report: &WanTicketReport) -> JsonValue {
+    j_obj([
+        ("ok", JsonValue::Bool(report.ok)),
+        ("ticket", JsonValue::Str(report.ticket.clone())),
+        ("node_id", JsonValue::Str(report.node_id.clone())),
+        ("relay_url", JsonValue::Str(report.relay_url.clone())),
+        ("alpn", JsonValue::Str(report.alpn.clone())),
+    ])
+}
+
 fn loopback_report_to_json(report: &LoopbackDemoReport) -> JsonValue {
     j_obj([
         ("ok", JsonValue::Bool(report.ok)),
         ("mode", JsonValue::Str("loopback-demo".to_string())),
+        ("relay_hop", JsonValue::Bool(report.relay_hop)),
+        ("relayed_datagrams", j_usize(report.relayed_datagrams)),
+        (
+            "unencrypted_ursdp_seen",
+            j_usize(report.unencrypted_ursdp_seen),
+        ),
         ("pixel_parity", JsonValue::Bool(report.pixel_parity)),
         (
             "host_frame_hash",
@@ -1089,6 +1424,139 @@ mod tests {
         assert!(join_report.presence_sent);
         assert!(join_report.model_twin_sent);
         assert!(join_report.guest_disconnected);
+        Ok(())
+    }
+
+    #[test]
+    fn share_wan_ticket_validates_and_formats_canonical_ticket() -> Result<(), String> {
+        let upper_id = "ABCDEF0123456789".repeat(4);
+        let lower_id = upper_id.to_ascii_lowercase();
+        let relay = "https://relay.interlinked.example/v1";
+
+        let report = build_wan_relay_ticket(&upper_id, relay, DEFAULT_WAN_ALPN)?;
+        assert!(report.ok);
+        assert_eq!(report.node_id, lower_id);
+        assert_eq!(report.relay_url, relay);
+        assert_eq!(report.alpn, DEFAULT_WAN_ALPN);
+        assert_eq!(
+            report.ticket,
+            format!("il-wan-v1:{DEFAULT_WAN_ALPN}@{lower_id}@{relay}")
+        );
+
+        let json = wan_ticket_report_to_json(&report);
+        assert_eq!(json.get("ok").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            json.get("ticket").and_then(JsonValue::as_str),
+            Some(report.ticket.as_str())
+        );
+
+        assert_eq!(
+            cmd_share(&s(&[
+                "wan-ticket",
+                "--node-id",
+                &upper_id,
+                "--relay",
+                relay,
+                "--alpn",
+                "interlinked-ursdp/2",
+                "--json",
+            ])),
+            0
+        );
+
+        // Malformed inputs strictly fail with exit code 2.
+        assert_eq!(
+            cmd_share(&s(&[
+                "wan-ticket",
+                "--node-id",
+                "shorthex",
+                "--relay",
+                relay,
+            ])),
+            2
+        );
+        assert_eq!(
+            cmd_share(&s(&[
+                "wan-ticket",
+                "--node-id",
+                &lower_id,
+                "--relay",
+                "http://insecure.example",
+            ])),
+            2
+        );
+        assert_eq!(
+            cmd_share(&s(&[
+                "wan-ticket",
+                "--node-id",
+                &lower_id,
+                "--relay",
+                "https://",
+            ])),
+            2
+        );
+        assert_eq!(
+            cmd_share(&s(&[
+                "wan-ticket",
+                "--node-id",
+                &lower_id,
+                "--relay",
+                "https://relay.example/bad url",
+            ])),
+            2
+        );
+        assert_eq!(
+            cmd_share(&s(&[
+                "wan-ticket",
+                "--node-id",
+                &lower_id,
+                "--relay",
+                relay,
+                "--alpn",
+                "bad alpn",
+            ])),
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn share_loopback_demo_relay_hop_routes_encrypted_traffic_through_blind_broker()
+    -> Result<(), String> {
+        let report = run_loopback_demo_with_options(true)?;
+        assert!(report.ok);
+        assert!(report.relay_hop);
+        assert!(report.relayed_datagrams >= 8);
+        assert_eq!(report.unencrypted_ursdp_seen, 0);
+        assert!(report.pixel_parity);
+        assert_eq!(report.host_frame_hash, report.guest_frame_hash);
+        assert!(report.model_twin_applied);
+        assert!(report.presence_updated);
+        assert!(report.kill_switch_revoked);
+        assert!(report.guest_disconnected);
+        assert!(report.post_revoke_rejected);
+
+        let json = loopback_report_to_json(&report);
+        assert_eq!(
+            json.get("relay_hop").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            json.get("unencrypted_ursdp_seen")
+                .and_then(JsonValue::as_i64),
+            Some(0)
+        );
+        assert!(
+            json.get("relayed_datagrams")
+                .and_then(JsonValue::as_i64)
+                .unwrap_or(0)
+                >= 8
+        );
+
+        assert_eq!(
+            cmd_share(&s(&["loopback-demo", "--relay-hop", "--json"])),
+            0
+        );
         Ok(())
     }
 }
