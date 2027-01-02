@@ -41,10 +41,24 @@ pub enum SurfaceProtoError {
     UnsupportedVersion(u8),
     /// Input buffer ended unexpectedly or did not match encoded length metadata.
     Truncated,
+    /// Unexpected trailing bytes remained after decoding a valid frame.
+    TrailingBytes,
     /// Unknown frame, origin, or boolean discriminant tag byte.
     InvalidTag(u8),
     /// Length-prefixed text field was not valid UTF-8.
     InvalidUtf8,
+    /// Offered filename was empty, oversized, contained path traversal, or control characters.
+    InvalidFilename,
+    /// Wire field violated protocol size or index bounds.
+    InvalidBounds(&'static str),
+    /// Per-chunk BLAKE3 digest did not match the received chunk payload.
+    ChunkHashMismatch { transfer_id: u64, chunk_index: u32 },
+    /// Reassembled file BLAKE3 digest did not match the offered root hash.
+    RootHashMismatch { transfer_id: u64 },
+    /// Chunk referenced an unknown or inactive file transfer identifier.
+    UnknownTransfer(u64),
+    /// File offer reused an already active or completed transfer identifier.
+    DuplicateTransfer(u64),
     /// Host kill-switch is active; remote peer input and transfers are revoked.
     KillSwitchActive,
     /// Capability or delta targeted a stale [`FocusEpoch`].
@@ -67,8 +81,28 @@ impl fmt::Display for SurfaceProtoError {
             Self::InvalidMagic => f.write_str("invalid URSDP magic header"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported URSDP wire version: {v}"),
             Self::Truncated => f.write_str("truncated or malformed URSDP frame payload"),
+            Self::TrailingBytes => f.write_str("unexpected trailing bytes after decoded frame"),
             Self::InvalidTag(tag) => write!(f, "invalid URSDP discriminant tag: 0x{tag:02x}"),
             Self::InvalidUtf8 => f.write_str("invalid UTF-8 string in URSDP frame"),
+            Self::InvalidFilename => {
+                f.write_str("invalid or unsafe filename in collaborative file offer")
+            }
+            Self::InvalidBounds(msg) => write!(f, "protocol bounds violation: {msg}"),
+            Self::ChunkHashMismatch {
+                transfer_id,
+                chunk_index,
+            } => write!(
+                f,
+                "chunk BLAKE3 hash mismatch for transfer {transfer_id} chunk {chunk_index}"
+            ),
+            Self::RootHashMismatch { transfer_id } => {
+                write!(
+                    f,
+                    "reassembled file root BLAKE3 hash mismatch for transfer {transfer_id}"
+                )
+            }
+            Self::UnknownTransfer(id) => write!(f, "unknown file transfer id: {id}"),
+            Self::DuplicateTransfer(id) => write!(f, "duplicate file transfer id: {id}"),
             Self::KillSwitchActive => {
                 f.write_str("host kill-switch is active; remote peer activity is revoked")
             }
