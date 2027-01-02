@@ -1,0 +1,12 @@
+[package]
+name = "interlinked-ring2-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+interlinked-core = { path = "../../../crates/interlinked-core" }
+
+[lints]
+workspace = true

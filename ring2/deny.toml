@@ -1,0 +1,47 @@
+# Ring-2 Cargo supply-chain, license, and source policy (`AGPL-3.0-only` outer workspace).
+# Run inside `ring2/`: cargo deny check (offline: cargo deny --offline check bans licenses sources)
+#
+# Explicitly DENIED licenses (rejected because they are not in `[licenses].allow`):
+#   - `FSL-1.1-MIT`            (Functional Source License; non-OSI delayed-open license)
+#   - `EPL-2.0`                (Eclipse Public License 2.0; incompatible with AGPL-3.0-only)
+#   - `GPL-3.0-only`           (e.g., `qtwayland`; incompatible with AGPL-3.0-only without `-or-later`)
+#   - `ArtCraft License (WIP)` (proprietary license, e.g., `artcraft-services`)
+#   - Unlicensed / ARR repos   (e.g., `artcraftx`)
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Only AGPL-3.0-only-compatible copyleft, weak-copyleft, and permissive OSI licenses are permitted.
+# All unlisted licenses — including `FSL-1.1-MIT`, `EPL-2.0`, `GPL-3.0-only`,
+# proprietary (`ArtCraft License (WIP)`), and unlicensed crates — are denied by default.
+allow = [
+    "AGPL-3.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-2.1-or-later",
+    "MPL-2.0",
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    { name = "qtwayland", reason = "GPL-3.0-only is incompatible with AGPL-3.0-only." },
+    { name = "artcraft-services", reason = "Proprietary 'ArtCraft License (WIP)' is forbidden." },
+    { name = "artcraftx", reason = "Unlicensed repository is forbidden." },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

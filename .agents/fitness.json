@@ -73,6 +73,36 @@
         "\\bmia_[a-z0-9_]+\\b"
       ],
       "reason": "drongo-syntax is a Ring-1 CST crate and must never import interlinked_cli, interlinked_mcp, or mia_*."
+    },
+    {
+      "fromGlob": "crates/{interlinked-model,interlinked-dispatch}/**/*.rs",
+      "forbidImportPatterns": [
+        "\\bstd::(?:fs|net|process)\\b",
+        "\\b(?:tokio|gpui|iroh|wasmtime|turso|tantivy|smithay|egui|winit|wgpu)\\b",
+        "\\binterlinked_(?:cli|broker|sandbox)\\b"
+      ],
+      "reason": "Ring-1 Sans-I/O purity: interlinked-model and interlinked-dispatch must remain free of std fs/net/process, runtime/UI frameworks, and cli/broker/sandbox imports."
+    },
+    {
+      "fromGlob": "crates/{interlinked-core,interlinked-crypto,interlinked-policy,interlinked-gates,interlinked-jit,interlinked-cortex,interlinked-model,interlinked-dispatch}/**/*.rs",
+      "forbidImportPatterns": [
+        "\\b(?:gpui|flowy_|gitcomet|zed_|symphonia|smithay|wry|acadrust|imbl|tokencraft|artcraft_services)\\b"
+      ],
+      "reason": "Ring-1 unilateral-relicensing firewall: core Apache-2.0 crates must never import Ring-2/Ring-C copyleft, weak-copyleft, or quarantined third-party crates."
+    },
+    {
+      "fromGlob": "crates/mia-gui/src/space_command_centre.rs",
+      "forbidImportPatterns": [
+        "\\bspace_(?:editor|vcs|agent|terminal)\\b"
+      ],
+      "reason": "Zero cross-Space imports inside mia-gui: space_command_centre.rs must not import space_editor, space_vcs, space_agent, or space_terminal."
+    },
+    {
+      "fromGlob": "crates/mia-gui/src/space_terminal.rs",
+      "forbidImportPatterns": [
+        "\\bspace_(?:editor|vcs|agent|command_centre)\\b"
+      ],
+      "reason": "Zero cross-Space imports inside mia-gui: space_terminal.rs must not import space_editor, space_vcs, space_agent, or space_command_centre."
     }
   ],
   "bannedPatterns": [
@@ -131,6 +161,24 @@
         "crates/interlinked-mcp/src/scan.rs"
       ],
       "pattern": "\\bAKIA[0-9A-Z]{16}\\b"
+    },
+    {
+      "name": "no-native-dlopen-plugins-outside-mia-gpu-hal",
+      "glob": "crates/**/*.rs",
+      "excludeGlobs": [
+        "crates/mia-gpu/src/hal/**",
+        "crates/interlinked-sandbox/**",
+        "**/tests/**"
+      ],
+      "pattern": "\\b(?:libloading|dlopen|LoadLibraryW)\\b"
+    },
+    {
+      "name": "no-clean-onion-pass-through-ceremony",
+      "glob": "crates/**/*.rs",
+      "excludeGlobs": [
+        "**/tests/**"
+      ],
+      "pattern": "\\b(?:InputBoundary|OutputBoundary|UseCaseInteractor)\\b"
     }
   ],
   "maxFileLines": [

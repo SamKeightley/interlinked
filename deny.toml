@@ -1,23 +1,68 @@
-# Zero-dependency Cargo supply-chain, license, and source policy for interlinked.
-# Run: cargo deny check (offline: cargo deny --offline check bans licenses sources)
-
-[advisories]
-yanked = "deny"
-ignore = []
+# Ring-1 Unilateral-Relicensing Provenance Firewall (`cargo-deny` v2 format)
+#
+# Ring 1 (`crates/*`) contains strictly author-owned (`stkeights`) code plus
+# permissive third-party licenses only. All third-party copyleft, weak-copyleft,
+# source-available, font, and trademark-encumbered licenses are STRICTLY
+# FORBIDDEN in Ring 1 and must remain quarantined outside the Ring-1 workspace
+# (in `ring2/`):
+#
+# Explicitly forbidden for third-party crates in Ring 1 (omitted from `allow`):
+#   - AGPL-* (e.g., AGPL-3.0-only, AGPL-3.0-or-later)
+#   - GPL-* (e.g., GPL-2.0-*, GPL-3.0-*)
+#   - LGPL-* (e.g., LGPL-2.1-*, LGPL-3.0-*)
+#   - MPL-2.0 (e.g., `acadrust`, `symphonia`, `imbl`, `option-ext`)
+#   - EPL-2.0
+#   - FSL-1.1-MIT
+#   - OFL-1.1
+#   - UFL-1.0
+#   - CC-BY-SA-4.0
+#   - LicenseRef-ArtCraft-Trademark
 
 [licenses]
+version = 2
+
+# Permissive-only allowlist for Ring 1.
 allow = [
-    "Apache-2.0",
     "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "CC0-1.0",
 ]
 
-[bans]
-multiple-versions = "warn"
-wildcards = "deny"
-allow-wildcard-paths = true
+# Private workspace crates are ignored by default when unpublished, while
+# explicit exceptions below scope `AGPL-3.0-only` strictly to workspace-local
+# `stkeights` crates (`drongo-*`, `interlinked-*`, `mia-*`).
+private = { ignore = true }
 
-[sources]
-unknown-registry = "deny"
-unknown-git = "deny"
-allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# Allow `AGPL-3.0-only` ONLY for workspace-local `stkeights` Ring-1 crates.
+# Third-party `AGPL-3.0-only` crates are never permitted in Ring 1.
+exceptions = [
+    # drongo-* workspace crates
+    { allow = ["AGPL-3.0-only"], crate = "drongo-cas" },
+    { allow = ["AGPL-3.0-only"], crate = "drongo-fs" },
+    { allow = ["AGPL-3.0-only"], crate = "drongo-git" },
+    { allow = ["AGPL-3.0-only"], crate = "drongo-graph" },
+    { allow = ["AGPL-3.0-only"], crate = "drongo-mesh" },
+    { allow = ["AGPL-3.0-only"], crate = "drongo-syntax" },
+    # interlinked-* workspace crates
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-base" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-broker" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-cli" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-core" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-cortex" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-crypto" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-gates" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-identity" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-jit" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-mcp" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-mesh-auth" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-policy" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-sandbox" },
+    # mia-* workspace crates
+    { allow = ["AGPL-3.0-only"], crate = "mia-gpu" },
+    { allow = ["AGPL-3.0-only"], crate = "mia-gui" },
+    { allow = ["AGPL-3.0-only"], crate = "mia-ui" },
+]

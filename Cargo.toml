@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["ring2"]
 members = [
     "crates/drongo-cas",
     "crates/drongo-fs",
@@ -28,7 +29,7 @@ members = [
 [workspace.package]
 version = "21.3.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
