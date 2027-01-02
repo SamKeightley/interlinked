@@ -19,6 +19,7 @@ pub enum PmError {
     FocusQueueFull { limit: usize },
     InvalidWorkItemState(String),
     DuplicateEntry(String),
+    InvalidJson(String),
 }
 
 impl fmt::Display for PmError {
@@ -32,6 +33,7 @@ impl fmt::Display for PmError {
             }
             Self::InvalidWorkItemState(msg) => write!(f, "Invalid work-item state: {msg}"),
             Self::DuplicateEntry(id) => write!(f, "Duplicate entry: {id}"),
+            Self::InvalidJson(msg) => write!(f, "Invalid JSON: {msg}"),
         }
     }
 }
@@ -171,6 +173,17 @@ impl IdeaBoard {
     #[must_use]
     pub const fn ideas(&self) -> &BTreeMap<PrefixedId, IdeaCard> {
         &self.ideas
+    }
+
+    /// Inserts a deserialized [`IdeaCard`] verbatim while rejecting duplicate IDs.
+    pub(crate) fn insert_restored_card(&mut self, card: IdeaCard) -> Result<(), PmError> {
+        match self.ideas.entry(card.id.clone()) {
+            Entry::Occupied(_) => Err(PmError::DuplicateEntry(card.id.to_string())),
+            Entry::Vacant(slot) => {
+                slot.insert(card);
+                Ok(())
+            }
+        }
     }
 }
 

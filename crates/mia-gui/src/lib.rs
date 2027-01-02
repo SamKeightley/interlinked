@@ -12,6 +12,7 @@ pub mod rna_notifier;
 pub mod shell;
 pub mod space_agent;
 pub mod space_command_centre;
+pub mod space_creative;
 pub mod space_editor;
 pub mod space_terminal;
 pub mod space_vcs;
@@ -46,8 +47,10 @@ pub use space_agent::{
     fold_tool_lifecycle, partition_tool_batches,
 };
 pub use space_command_centre::{
-    CommandCentrePmView, CommandCentreSeamPlugin, SpaceCommandCentrePlugin, emit_pm_summary_quads,
+    CommandCentreController, CommandCentrePmView, CommandCentreSeamPlugin,
+    SpaceCommandCentrePlugin, emit_pm_summary_quads,
 };
+pub use space_creative::{CreativeStrokeTx, CreativeViewportState};
 pub use space_editor::{
     CallConeSlotKey, ColumnarProjector, ConeExcerpt, DiagSeverity, DiagnosticSpan,
     EditRouteOutcome, EditorSelection, LspRequestAnchor, ScrollPin, SelectionSet, SkinProfile,

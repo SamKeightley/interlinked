@@ -4,13 +4,18 @@
 //! - [`security`]: Monotonic `HostKillSwitch` and keyed-BLAKE3 single-use `FocusEpoch`-bound
 //!   `TransferAuthority` / `TransferCapability`.
 //! - [`session_bridge`]: Priority-tagged `WireFrame` + live PQ `Session` AEAD sealing and opening.
+//! - [`controller`]: 100% Sans-I/O `HostShareController` and `GuestShareController` orchestration.
 
 #![forbid(unsafe_code)]
 
+pub mod controller;
 pub mod planes;
 pub mod security;
 pub mod session_bridge;
 
+pub use controller::{
+    GuestShareAction, GuestShareController, HostShareAction, HostShareController,
+};
 pub use planes::{
     ModelTwinDelta, PixelEscapeHatch, PresenceUpdate, RetainedSceneMirror, SurfaceProtoError,
     URSDP_MAGIC, URSDP_VERSION, UrsdpFrame,
