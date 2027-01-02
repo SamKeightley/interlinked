@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app_runner;
+pub mod mv_bridge;
 pub mod operator;
 pub mod planar_mesh;
 pub mod rna_notifier;
@@ -16,6 +17,7 @@ pub mod space_terminal;
 pub mod space_vcs;
 
 pub use app_runner::{SplitterDragState, WorkstationApp};
+pub use mv_bridge::WorkstationDispatchBridge;
 pub use operator::{
     DispatchTrace, EvalContext, InputEvent, KeyChord, KeyCode, KeyMods, LastOperationRecord,
     OpFlags, OpStatus, Operator, OperatorDescriptor, OperatorRegistry, PollResult, RedoError,
@@ -527,5 +529,149 @@ mod tests {
         assert_eq!(b3_1, blake3_hash(&rgba_2));
         assert_eq!(sha_1, sha256_bytes(&rgba_2));
         assert_eq!(fnv_1, mia_ui::raster_tier_c::golden_frame_fnv1a(&rgba_2));
+    }
+
+    #[test]
+    fn workstation_app_persistent_surface_bit_exact_and_idle_preserves_framebuffer() {
+        use mia_gpu::{WindowConfig, WindowEvent, run_headless_window};
+
+        let mut app_a = WorkstationApp::new_three_space([480, 270]);
+        let mut app_b = WorkstationApp::new_three_space([480, 270]);
+
+        let initial = vec![vec![WindowEvent::RedrawRequested]];
+        let report_a = run_headless_window(
+            WindowConfig {
+                title: "persistent-a".to_owned(),
+                width: 480,
+                height: 270,
+                max_frames: None,
+            },
+            &initial,
+            |events, presenter, _| app_a.handle_window_step(events, presenter),
+        );
+        let _ = run_headless_window(
+            WindowConfig {
+                title: "persistent-b".to_owned(),
+                width: 480,
+                height: 270,
+                max_frames: None,
+            },
+            &initial,
+            |events, presenter, _| app_b.handle_window_step(events, presenter),
+        );
+
+        assert_eq!(report_a.presents_submitted, 1);
+        assert!(!app_a.last_damage().is_empty());
+        assert_eq!(app_a.framebuffer_rgba8(), app_a.last_rgba8());
+        let first_hash = blake3_hash(app_a.framebuffer_rgba8());
+        assert_eq!(first_hash, blake3_hash(app_b.framebuffer_rgba8()));
+
+        // Idle frame: 0 presents, 0 dirty rects, bit-identical framebuffer bytes.
+        let idle_report = run_headless_window(
+            WindowConfig {
+                title: "persistent-idle".to_owned(),
+                width: 480,
+                height: 270,
+                max_frames: None,
+            },
+            &initial,
+            |events, presenter, _| app_a.handle_window_step(events, presenter),
+        );
+        assert_eq!(idle_report.presents_submitted, 0);
+        assert!(app_a.last_damage().is_empty());
+        assert_eq!(blake3_hash(app_a.framebuffer_rgba8()), first_hash);
+
+        // Incremental edit on persistent surface matches a fresh full-frame paint bit-for-bit.
+        let edit_batch = vec![vec![WindowEvent::TextInput("// persistent\n".to_owned())]];
+        let inc_report = run_headless_window(
+            WindowConfig {
+                title: "persistent-inc".to_owned(),
+                width: 480,
+                height: 270,
+                max_frames: None,
+            },
+            &edit_batch,
+            |events, presenter, _| app_a.handle_window_step(events, presenter),
+        );
+        assert_eq!(inc_report.presents_submitted, 1);
+        assert!(!app_a.last_damage().is_empty());
+        assert_ne!(blake3_hash(app_a.framebuffer_rgba8()), first_hash);
+
+        let mut app_ref = WorkstationApp::new_three_space([480, 270]);
+        let _ = run_headless_window(
+            WindowConfig {
+                title: "persistent-ref".to_owned(),
+                width: 480,
+                height: 270,
+                max_frames: None,
+            },
+            &edit_batch,
+            |events, presenter, _| app_ref.handle_window_step(events, presenter),
+        );
+        assert_eq!(
+            blake3_hash(app_a.framebuffer_rgba8()),
+            blake3_hash(app_ref.framebuffer_rgba8())
+        );
+    }
+
+    #[test]
+    fn workstation_app_focus_area_change_advances_epoch_and_rejects_stale_clipboard() {
+        use interlinked_dispatch::DispatchError;
+        use mia_gpu::{MouseButton, WindowConfig, WindowEvent, run_headless_window};
+
+        let mut app = WorkstationApp::new_three_space([720, 360]);
+        let initial_epoch = app.dispatch_bridge.focus_epoch();
+        assert_eq!(app.focused_area, app.editor_area);
+        assert!(
+            app.dispatch_bridge
+                .dispatch_clipboard_transfer(initial_epoch, 32)
+                .is_ok()
+        );
+
+        // Click inside the left SpaceVcs pane to change focused_area -> vcs_area.
+        let click_vcs = vec![
+            vec![WindowEvent::RedrawRequested],
+            vec![
+                WindowEvent::PointerButton {
+                    button: MouseButton::Left,
+                    pressed: true,
+                    x: 40.0,
+                    y: 180.0,
+                },
+                WindowEvent::PointerButton {
+                    button: MouseButton::Left,
+                    pressed: false,
+                    x: 40.0,
+                    y: 180.0,
+                },
+            ],
+        ];
+        let _ = run_headless_window(
+            WindowConfig {
+                title: "focus-epoch".to_owned(),
+                width: 720,
+                height: 360,
+                max_frames: None,
+            },
+            &click_vcs,
+            |events, presenter, _| app.handle_window_step(events, presenter),
+        );
+
+        assert_eq!(app.focused_area, app.vcs_area);
+        let new_epoch = app.dispatch_bridge.focus_epoch();
+        assert!(new_epoch.raw() > initial_epoch.raw());
+        assert_eq!(
+            app.dispatch_bridge
+                .dispatch_clipboard_transfer(initial_epoch, 32),
+            Err(DispatchError::StaleFocusEpoch {
+                expected: initial_epoch.raw(),
+                current: new_epoch.raw(),
+            })
+        );
+        assert!(
+            app.dispatch_bridge
+                .dispatch_clipboard_transfer(new_epoch, 32)
+                .is_ok()
+        );
     }
 }
