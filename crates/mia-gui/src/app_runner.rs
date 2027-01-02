@@ -4,6 +4,7 @@
 //! [`mia_gpu::run_headless_window`] with `0.0%` idle CPU sleep (`UIG-01`).
 
 mod creative_overlay;
+mod interactions;
 pub mod overlays;
 
 use std::collections::BTreeMap;
@@ -74,6 +75,7 @@ pub struct WorkstationApp {
     pub share_kill_switch_revoked: bool,
     pub focused_area: AreaId,
     pub splitter_drag: Option<SplitterDragState>,
+    creative_drag_anchor: Option<[f32; 2]>,
     pub show_quick_ask_hud: bool,
     pub prompt_draft: String,
     pub status_banner: String,
@@ -195,6 +197,7 @@ impl WorkstationApp {
             share_kill_switch_revoked: false,
             focused_area,
             splitter_drag: None,
+            creative_drag_anchor: None,
             show_quick_ask_hud: false,
             prompt_draft: String::new(),
             status_banner,
@@ -291,6 +294,7 @@ impl WorkstationApp {
             target: None,
         });
         self.status_banner = format!("Active Tab -> {}", tool_tab_title(target_space));
+        self.creative_drag_anchor = None;
         self.overlay_dirty = true;
         self.force_full_damage = true;
     }
@@ -558,6 +562,7 @@ impl WorkstationApp {
         self.ui.set_pointer([x, y], self.pointer_down);
         self.overlay_ui.set_pointer([x, y], self.pointer_down);
         let Some(drag) = self.splitter_drag else {
+            let _ = self.try_update_creative_drag(x, y);
             return;
         };
         if !self.pointer_down {
@@ -592,6 +597,7 @@ impl WorkstationApp {
         self.overlay_ui.set_pointer([x, y], pressed);
         if !pressed {
             self.splitter_drag = None;
+            self.creative_drag_anchor = None;
             return;
         }
 
@@ -600,6 +606,7 @@ impl WorkstationApp {
         let (top_h, _, _) = WorkstationShell::bar_layout_px(self.viewport_px, self.scale_factor);
 
         if let Some(tab_space) = hit_test_tool_tab(ix, iy, top_h, self.scale_factor) {
+            self.creative_drag_anchor = None;
             self.switch_tab(tab_space);
             return;
         }
@@ -608,6 +615,7 @@ impl WorkstationApp {
             && let Some(hit) =
                 hit_test_interior_splitter(&self.shell.mesh, ix, iy, SPLITTER_HIT_TOLERANCE_PX)
         {
+            self.creative_drag_anchor = None;
             self.splitter_drag = Some(hit);
             return;
         }
@@ -622,6 +630,9 @@ impl WorkstationApp {
                 self.overlay_dirty = true;
             }
             self.try_handle_sidebar_click(hit_area, ix, iy);
+            self.try_begin_creative_drag(hit_area, x, y);
+        } else {
+            self.creative_drag_anchor = None;
         }
     }
 
@@ -797,7 +808,14 @@ impl WorkstationApp {
             self.toggle_quick_ask_hud();
             return;
         }
-        if modifiers.ctrl && matches!(code, KeyCode::Char('s' | 'S')) && !modifiers.alt {
+        if modifiers.ctrl && !modifiers.alt && self.try_handle_space_ctrl_chord(code, modifiers) {
+            return;
+        }
+        if modifiers.ctrl
+            && !modifiers.shift
+            && matches!(code, KeyCode::Char('s' | 'S'))
+            && !modifiers.alt
+        {
             self.handle_save_chord();
             return;
         }
@@ -820,6 +838,9 @@ impl WorkstationApp {
             self.force_full_damage = true;
         } else if self.splitter_drag.take().is_some() {
             self.status_banner = "Cancelled splitter drag".to_owned();
+            self.overlay_dirty = true;
+        } else if self.creative_drag_anchor.take().is_some() {
+            self.status_banner = "Cancelled studio drag".to_owned();
             self.overlay_dirty = true;
         }
     }
@@ -1286,6 +1307,7 @@ impl WorkstationApp {
         }
         let mut ctx = OverlayBuildCtx {
             shell: &self.shell,
+            command_controller: &self.command_controller,
             repo_title: &self.repo_title,
             status_banner: &self.status_banner,
             commit_log_rows: &self.commit_log_rows,
