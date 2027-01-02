@@ -101,6 +101,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-compositor-core"
+version = "21.3.0"
+dependencies = [
+ "interlinked-model",
+ "interlinked-surface-proto",
+ "mia-gpu",
+]
+
+[[package]]
 name = "interlinked-core"
 version = "21.3.0"
 
@@ -134,6 +143,13 @@ dependencies = [
  "interlinked-identity",
  "interlinked-model",
  "interlinked-policy",
+]
+
+[[package]]
+name = "interlinked-dsp"
+version = "21.3.0"
+dependencies = [
+ "interlinked-model",
 ]
 
 [[package]]
@@ -194,6 +210,15 @@ name = "interlinked-model"
 version = "21.3.0"
 dependencies = [
  "drongo-cas",
+]
+
+[[package]]
+name = "interlinked-pm"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-cortex",
+ "interlinked-model",
 ]
 
 [[package]]
