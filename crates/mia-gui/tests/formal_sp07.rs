@@ -660,11 +660,12 @@ fn sp07_tabbed_workstation_per_tool_tabs_mouse_and_keyboard_switching() {
             SpaceKind::Agent,
             SpaceKind::Terminal,
             SpaceKind::CommandCentre,
+            SpaceKind::Creative,
         ]
     );
-    assert_eq!(report.presents_submitted, 5);
+    assert_eq!(report.presents_submitted, 6);
 
-    // Ctrl+Tab wraps from 5: Command back to 1: Code, and Ctrl+3 jumps straight to 3: Agent.
+    // Ctrl+Tab wraps from 6: Studio back to 1: Code, and Ctrl+3 jumps straight to 3: Agent.
     let ctrl = ModifiersState {
         ctrl: true,
         ..ModifiersState::default()

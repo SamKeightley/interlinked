@@ -1,16 +1,31 @@
-//! Clean-room `SpaceCreative` viewport state and primitive emitter:
+//! Clean-room `SpaceCreative` viewport state, ArtCraft creative studio pipelines, and primitive emitter:
 //! - Power-of-2 quantized `f64 -> f32` anti-jitter 3D/CAD camera origin shifting
 //!   ([`mia_gpu::CameraOrigin`], [`mia_gpu::DVec3`], [`mia_gpu::choose_origin_3d`]).
 //! - Drift-free `254.016 GHz` rational timeline playhead stepping
 //!   ([`interlinked_model::Tick`], [`interlinked_model::FrameRate`]).
 //! - Coalesced stroke/nudge undo history with `MergedToNoOp` self-cancellation and
 //!   `clean_epoch` save barrier ([`interlinked_model::CoalescedHistory`]).
+//! - Wired Ring-1 creative engines: `interlinked-creative-core` (OKLCH CMS, bounded Bézier
+//!   flattening, fail-closed PDF redaction), `interlinked-codec-indd` (INDD -> IDML),
+//!   `interlinked-cad-solve` (LM+QR parametric solver), and `interlinked-dsp` (wait-free audio).
 
+use interlinked_cad_solve::{
+    Constraint, ConstraintKind, PointId, SketchPoint, SolveConfig, solve_sketch,
+};
+use interlinked_codec_indd::{InddError, InddLimits, emit_idml_designmap, parse_indd_bytes};
+use interlinked_creative_core::CreativeError;
+use interlinked_creative_core::bezier_path::{CubicBez, QuadBez, cubic_to_quadratics_bounded};
+use interlinked_creative_core::color_cms::{OkLch, RgbF32, linear_to_srgb, oklch_to_linear_srgb};
+use interlinked_creative_core::pdf_cos::{
+    PdfGlyphSpan, RedactionBox, redact_and_verify_fail_closed,
+};
+use interlinked_dsp::AudioRing;
 use interlinked_model::{CoalescableTx, CoalescedHistory, FrameRate, MergeOutcome, Tick};
 use mia_gpu::{
     CameraOrigin, DVec3, PrimKind, UberPrimitiveInstance, ZOOM_QUANTIZE_RATIO, choose_origin_3d,
 };
 
+const GAMUT_EPS: f32 = 1e-4;
 const STROKE_NOOP_EPSILON: f64 = 1e-9;
 const DEFAULT_TIMELINE_FRAMES: i64 = 240;
 const TIMELINE_BAR_RESERVE_PX: i32 = 28;
@@ -72,8 +87,72 @@ impl CoalescableTx<(f64, f64)> for CreativeStrokeTx {
     }
 }
 
+/// Active ArtCraft studio tool mode hosted inside `SpaceCreative`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CreativeStudioTool {
+    #[default]
+    VectorBezier,
+    ColorCmsProof,
+    PdfRedaction,
+    InddLayout,
+    CadSketch,
+    AudioTimeline,
+}
+
+impl CreativeStudioTool {
+    /// Canonical cycling order across all six creative studios.
+    pub const ALL: [Self; 6] = [
+        Self::VectorBezier,
+        Self::ColorCmsProof,
+        Self::PdfRedaction,
+        Self::InddLayout,
+        Self::CadSketch,
+        Self::AudioTimeline,
+    ];
+
+    /// Advances to the next creative studio tool in cyclic order.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::VectorBezier => Self::ColorCmsProof,
+            Self::ColorCmsProof => Self::PdfRedaction,
+            Self::PdfRedaction => Self::InddLayout,
+            Self::InddLayout => Self::CadSketch,
+            Self::CadSketch => Self::AudioTimeline,
+            Self::AudioTimeline => Self::VectorBezier,
+        }
+    }
+
+    /// Returns a concise human-readable label for HUD and toolbar rendering.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::VectorBezier => "Vector Bezier",
+            Self::ColorCmsProof => "Color CMS Proof",
+            Self::PdfRedaction => "PDF Redaction",
+            Self::InddLayout => "INDD Layout",
+            Self::CadSketch => "CAD Sketch",
+            Self::AudioTimeline => "Audio Timeline",
+        }
+    }
+
+    /// Returns a distinct RGBA accent color for the active studio indicator.
+    #[must_use]
+    pub const fn accent_rgba(self) -> u32 {
+        match self {
+            Self::VectorBezier => 0x98C3_79FF,
+            Self::ColorCmsProof => 0xC678_DDFF,
+            Self::PdfRedaction => 0xE06C_75FF,
+            Self::InddLayout => 0x61AF_EFFF,
+            Self::CadSketch => 0x56B6_C2FF,
+            Self::AudioTimeline => 0xE5C0_7BFF,
+        }
+    }
+}
+
 /// Interactive state for a 3D/CAD and rational-timeline creative viewport.
 pub struct CreativeViewportState {
+    pub active_tool: CreativeStudioTool,
     bounds_center: DVec3,
     bounds_extent: f64,
     view_center: DVec3,
@@ -108,6 +187,7 @@ impl CreativeViewportState {
             .or_else(|| Tick::from_seconds(10))
             .unwrap_or(Tick::ZERO);
         Self {
+            active_tool: CreativeStudioTool::default(),
             bounds_center,
             bounds_extent,
             view_center: bounds_center,
@@ -119,6 +199,12 @@ impl CreativeViewportState {
             canvas_offset: (0.0, 0.0),
             history: CoalescedHistory::new(),
         }
+    }
+
+    /// Advances [`Self::active_tool`] to the next [`CreativeStudioTool`] and returns it.
+    pub fn cycle_tool(&mut self) -> CreativeStudioTool {
+        self.active_tool = self.active_tool.next();
+        self.active_tool
     }
 
     /// Updates the camera view center and span, preserving the active [`CameraOrigin`]
@@ -236,14 +322,134 @@ impl CreativeViewportState {
         );
     }
 
+    /// Applies an arrow-key nudge through the coalesced [`CreativeStrokeTx`] undo stack.
+    pub fn apply_nudge(&mut self, delta_x: f64, delta_y: f64) {
+        self.apply_stroke(delta_x, delta_y);
+    }
+
     /// Undoes the most recent stroke entry.
     pub fn undo_stroke(&mut self) -> bool {
         self.history.undo(&mut self.canvas_offset)
     }
 
+    /// Alias for [`Self::undo_stroke`].
+    pub fn undo(&mut self) -> bool {
+        self.undo_stroke()
+    }
+
     /// Redoes the next undone stroke entry.
     pub fn redo_stroke(&mut self) -> bool {
         self.history.redo(&mut self.canvas_offset)
+    }
+
+    /// Alias for [`Self::redo_stroke`].
+    pub fn redo(&mut self) -> bool {
+        self.redo_stroke()
+    }
+
+    /// Converts a perceptual OKLCH swatch through linear sRGB into display sRGB and reports
+    /// whether the source color lies within the sRGB gamut.
+    #[must_use]
+    pub fn proof_oklch_swatch(&self, oklch: OkLch) -> (RgbF32, bool) {
+        let lin = oklch_to_linear_srgb(oklch);
+        let in_gamut = lin.r.is_finite()
+            && lin.g.is_finite()
+            && lin.b.is_finite()
+            && (-GAMUT_EPS..=1.0 + GAMUT_EPS).contains(&lin.r)
+            && (-GAMUT_EPS..=1.0 + GAMUT_EPS).contains(&lin.g)
+            && (-GAMUT_EPS..=1.0 + GAMUT_EPS).contains(&lin.b);
+        let srgb = RgbF32::new(
+            linear_to_srgb(lin.r.clamp(0.0, 1.0)),
+            linear_to_srgb(lin.g.clamp(0.0, 1.0)),
+            linear_to_srgb(lin.b.clamp(0.0, 1.0)),
+        );
+        (srgb, in_gamut)
+    }
+
+    /// Flattens a cubic Bézier stroke into a bounded contiguous quadratic chain for Slug GPU rendering.
+    #[must_use]
+    pub fn flatten_cubic_stroke(&self, cubic: CubicBez, tolerance: f32) -> Vec<QuadBez> {
+        cubic_to_quadratics_bounded(cubic, f64::from(tolerance))
+    }
+
+    /// Applies fail-closed PDF glyph span redaction and returns the surviving spans with their
+    /// deterministic `BLAKE3` verification proof digest.
+    pub fn redact_pdf_spans_fail_closed(
+        &self,
+        spans: &[PdfGlyphSpan],
+        redactions: &[RedactionBox],
+    ) -> Result<(Vec<PdfGlyphSpan>, [u8; 32]), CreativeError> {
+        redact_and_verify_fail_closed(spans, redactions)
+    }
+
+    /// Parses a binary INDD container under bounded limits and emits an IDML `designmap.xml`
+    /// alongside the parsed object record count.
+    pub fn inspect_indd_and_emit_idml(&self, bytes: &[u8]) -> Result<(usize, String), InddError> {
+        let doc = parse_indd_bytes(bytes, &InddLimits::default())?;
+        let story_ids: Vec<String> = doc
+            .objects
+            .iter()
+            .map(|obj| format!("obj_{}", obj.object_id))
+            .collect();
+        let story_refs: Vec<&str> = story_ids.iter().map(String::as_str).collect();
+        let designmap = emit_idml_designmap(&doc, &story_refs);
+        Ok((doc.objects.len(), designmap))
+    }
+
+    /// Solves a 2D parametric distance constraint from the fixed origin `(0, 0)` to a free sketch
+    /// point starting at `initial_xy`, returning `(solved_x, solved_y, iterations)`.
+    pub fn solve_parametric_distance_sketch(
+        &self,
+        initial_xy: (f64, f64),
+        target_dist: f64,
+    ) -> Result<(f64, f64, usize), String> {
+        if !initial_xy.0.is_finite()
+            || !initial_xy.1.is_finite()
+            || !target_dist.is_finite()
+            || target_dist < 0.0
+        {
+            return Err("invalid non-finite or negative CAD sketch input".to_owned());
+        }
+        let mut points = vec![
+            SketchPoint::fixed(0.0, 0.0),
+            SketchPoint::new(initial_xy.0, initial_xy.1),
+        ];
+        let constraints = vec![Constraint::new(
+            1,
+            ConstraintKind::Distance {
+                a: PointId(0),
+                b: PointId(1),
+                dist: target_dist,
+            },
+        )];
+        let report = solve_sketch(&mut points, &constraints, &SolveConfig::default());
+        if !report.converged {
+            return Err(format!(
+                "CAD sketch failed to converge (residual={:.3e}, conflicts={})",
+                report.max_residual,
+                report.conflicting_ids.len()
+            ));
+        }
+        Ok((points[1].x, points[1].y, report.iterations))
+    }
+
+    /// Feeds `samples` through a wait-free SPSC [`AudioRing`] and meters the peak finite amplitude.
+    #[must_use]
+    pub fn meter_audio_frame_peak(&self, samples: &[f32]) -> f32 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        let ring = AudioRing::new(samples.len());
+        let pushed = ring.push_slice(samples);
+        let mut drained = vec![0.0_f32; pushed];
+        let popped = ring.pop_slice_or_silence(&mut drained);
+        let mut peak = 0.0_f32;
+        for &sample in drained.iter().take(popped) {
+            if sample.is_finite() {
+                peak = peak.max(sample.abs());
+            }
+        }
+        peak
     }
 
     /// Establishes a `clean_epoch` save barrier at the current history cursor, preventing
@@ -286,6 +492,12 @@ impl CreativeViewportState {
         }
         let clip = [rx as f32, ry as f32, rw as f32, rh as f32];
         out_alpha.push(creative_quad(clip, clip, COLOR_VIEWPORT_BG, z_base));
+        out_alpha.push(creative_quad(
+            [rx as f32, ry as f32, rw as f32, 3.0],
+            clip,
+            self.active_tool.accent_rgba(),
+            z_base + 1,
+        ));
 
         let reserve = if rh >= 48 { TIMELINE_BAR_RESERVE_PX } else { 0 };
         let canvas_rect = [rx, ry, rw, (rh - reserve).max(8)];
@@ -573,5 +785,131 @@ mod tests {
             .find(|q| q.color_fill == COLOR_PLAYHEAD)
             .map(|q| q.bounds_px[0]);
         assert!(playhead_mid > playhead_start);
+    }
+
+    #[test]
+    fn studio_tool_cycle_and_nudge_aliases_work() {
+        let mut vp = CreativeViewportState::default();
+        assert_eq!(vp.active_tool, CreativeStudioTool::VectorBezier);
+        let mut seen = vec![vp.active_tool];
+        for _ in 0..5 {
+            seen.push(vp.cycle_tool());
+        }
+        assert_eq!(seen, CreativeStudioTool::ALL);
+        assert_eq!(vp.cycle_tool(), CreativeStudioTool::VectorBezier);
+        for tool in CreativeStudioTool::ALL {
+            assert!(!tool.label().is_empty());
+        }
+
+        vp.apply_nudge(4.0, -3.0);
+        assert_eq!(vp.canvas_offset(), (4.0, -3.0));
+        assert!(!vp.is_clean());
+        assert!(vp.undo());
+        assert_eq!(vp.canvas_offset(), (0.0, 0.0));
+        assert!(vp.is_clean());
+        assert!(vp.redo());
+        assert_eq!(vp.canvas_offset(), (4.0, -3.0));
+    }
+
+    #[test]
+    fn creative_studio_pipelines_oklch_bezier_and_pdf_redaction() -> Result<(), CreativeError> {
+        use interlinked_creative_core::bezier_path::{MAX_SUBDIV_PER_CURVE, Point2};
+        use interlinked_creative_core::color_cms::linear_srgb_to_oklch;
+
+        let vp = CreativeViewportState::default();
+
+        // 1. ColorCmsProof: in-gamut sRGB swatch and out-of-gamut high-chroma swatch.
+        let src_lch = linear_srgb_to_oklch(RgbF32::new(0.25, 0.55, 0.85));
+        let (srgb, in_gamut) = vp.proof_oklch_swatch(src_lch);
+        assert!(in_gamut);
+        assert!((0.0..=1.0).contains(&srgb.r));
+        assert!((0.0..=1.0).contains(&srgb.g));
+        assert!((0.0..=1.0).contains(&srgb.b));
+
+        let (_clamped, out_gamut) = vp.proof_oklch_swatch(OkLch::new(0.75, 0.45, 0.6));
+        assert!(!out_gamut);
+
+        // 2. VectorBezier: bounded cubic-to-quadratic flattening.
+        let cubic = CubicBez::new(
+            Point2::new(0.0, 0.0),
+            Point2::new(0.0, 80.0),
+            Point2::new(80.0, -80.0),
+            Point2::new(80.0, 0.0),
+        );
+        let quads = vp.flatten_cubic_stroke(cubic, 0.25);
+        assert!(!quads.is_empty() && quads.len() <= MAX_SUBDIV_PER_CURVE);
+        assert_eq!(quads[0].p0, cubic.p0);
+        assert_eq!(quads[quads.len() - 1].p2, cubic.p3);
+
+        // 3. PdfRedaction: fail-closed redaction strips secret span & yields non-zero BLAKE3 proof.
+        let spans = vec![
+            PdfGlyphSpan {
+                page: 1,
+                bounds: [10.0, 10.0, 60.0, 22.0],
+                text: "PUBLIC_HEADER".to_owned(),
+            },
+            PdfGlyphSpan {
+                page: 1,
+                bounds: [100.0, 100.0, 200.0, 114.0],
+                text: "SECRET_TOKEN".to_owned(),
+            },
+        ];
+        let redactions = vec![RedactionBox {
+            page: 1,
+            x0: 95.0,
+            y0: 95.0,
+            x1: 205.0,
+            y1: 118.0,
+        }];
+        let (surviving, proof) = vp.redact_pdf_spans_fail_closed(&spans, &redactions)?;
+        assert_eq!(surviving.len(), 1);
+        assert_eq!(surviving[0].text, "PUBLIC_HEADER");
+        assert_ne!(proof, [0u8; 32]);
+        Ok(())
+    }
+
+    #[test]
+    fn creative_studio_pipelines_indd_cad_and_audio_dsp() -> Result<(), InddError> {
+        use interlinked_codec_indd::{InddEndian, InddObjectRecord, build_synthetic_indd};
+
+        let vp = CreativeViewportState::default();
+
+        // 4. InddLayout: parse synthetic INDD and emit IDML designmap XML.
+        let objects = vec![
+            InddObjectRecord {
+                object_id: 11,
+                class_id: 1,
+                payload: b"cover".to_vec(),
+            },
+            InddObjectRecord {
+                object_id: 22,
+                class_id: 2,
+                payload: b"spread".to_vec(),
+            },
+        ];
+        let indd_bytes = build_synthetic_indd(InddEndian::Little, 1, 2, &objects)?;
+        let (obj_count, idml) = vp.inspect_indd_and_emit_idml(&indd_bytes)?;
+        assert_eq!(obj_count, 2);
+        assert!(idml.contains("ObjectCount=\"2\""));
+        assert!(idml.contains("Story_obj_11.xml"));
+        assert!(idml.contains("Story_obj_22.xml"));
+
+        // 5. CadSketch: solve radial distance constraint from (3, 4) -> target distance 10 => (6, 8).
+        let solved = vp.solve_parametric_distance_sketch((3.0, 4.0), 10.0);
+        assert!(solved.is_ok());
+        if let Ok((sx, sy, _iters)) = solved {
+            assert!((sx - 6.0).abs() < 1e-7);
+            assert!((sy - 8.0).abs() < 1e-7);
+        }
+        assert!(
+            vp.solve_parametric_distance_sketch((f64::NAN, 1.0), 5.0)
+                .is_err()
+        );
+
+        // 6. AudioTimeline: wait-free AudioRing peak metering.
+        let peak = vp.meter_audio_frame_peak(&[0.15, -0.82, 0.44, f32::NAN, 0.31]);
+        assert!((peak - 0.82).abs() < 1e-6);
+        assert_eq!(vp.meter_audio_frame_peak(&[]), 0.0);
+        Ok(())
     }
 }

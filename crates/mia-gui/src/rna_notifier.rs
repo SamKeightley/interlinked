@@ -30,8 +30,10 @@ impl NotifierMask {
     pub const ND_COMMAND_CENTRE: Self = Self(1 << 5);
     /// Planar mesh split/join, `SpaceKind` MRU swap, maximize, or theme/keymap update.
     pub const ND_WORKSPACE: Self = Self(1 << 6);
+    /// `SpaceCreative` viewport camera, studio tool, rational timeline, or coalesced stroke change.
+    pub const ND_CREATIVE: Self = Self(1 << 7);
 
-    pub const ALL: Self = Self(0x7F);
+    pub const ALL: Self = Self(0xFF);
 
     #[inline]
     #[must_use]

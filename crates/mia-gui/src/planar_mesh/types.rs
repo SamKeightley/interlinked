@@ -91,7 +91,7 @@ pub enum SplitOrientation {
     Horizontal,
 }
 
-/// Polymorphic GUI Space selector (`Shift+F5`..`Shift+F9`), including the reserved Phase-7 seam.
+/// Polymorphic GUI Space selector (`Shift+F5`..`Shift+F10`), including Command Centre and Creative Studio.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum SpaceKind {
@@ -101,15 +101,17 @@ pub enum SpaceKind {
     Agent = 2,
     Terminal = 3,
     CommandCentre = 4,
+    Creative = 5,
 }
 
 impl SpaceKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Editor,
         Self::Vcs,
         Self::Agent,
         Self::Terminal,
         Self::CommandCentre,
+        Self::Creative,
     ];
 
     #[must_use]
@@ -120,6 +122,7 @@ impl SpaceKind {
             Self::Agent => "Agent",
             Self::Terminal => "Terminal",
             Self::CommandCentre => "CommandCentre",
+            Self::Creative => "Creative",
         }
     }
 }
