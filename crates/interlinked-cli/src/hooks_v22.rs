@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use drongo_syntax::parse_source;
+use drongo_syntax::{SymbolId, parse_source};
 use interlinked_core::config::{AutonomyLevel, StopGateMode};
 use interlinked_core::fs_walk::read_utf8_bounded_single_open;
 use interlinked_core::json::{JsonValue, parse_json};
@@ -48,12 +48,12 @@ pub(crate) fn evaluate_pre_tool_v22_gates(
     }
 
     let rules = load_repo_ast_gates(target);
-    let empty_contracts = BTreeMap::new();
 
     for path in edit_paths {
+        let live_contracts = collect_live_symbol_contracts(target, path, code);
         for rule in &rules {
             if let AstGateOutcome::Violated { diagnostic, line } =
-                evaluate_ast_gate(rule, path, code, &empty_contracts)
+                evaluate_ast_gate(rule, path, code, &live_contracts)
             {
                 let rid = rule.rule_id_str();
                 return Some(V22GateVeto {
@@ -352,14 +352,75 @@ fn parse_ast_gate_rule_json(item: &JsonValue) -> Option<AstGateRule> {
     if predicates.is_empty() {
         return None;
     }
+    let anchor_contracts = parse_anchor_contracts_json(item);
     Some(AstGateRule {
         rule_id: AstGateRule::encode_rule_id(id),
         primitive_code: prim,
         scope_path_glob: glob.to_string(),
-        anchor_contracts: Vec::new(),
+        anchor_contracts,
         predicates,
         diagnostic_template: diag.to_string(),
     })
+}
+
+fn collect_live_symbol_contracts(
+    target: &Path,
+    rel_path: &str,
+    candidate_code: &str,
+) -> BTreeMap<u128, [u8; 32]> {
+    let mut contracts = BTreeMap::new();
+    let disk_path = target.join(rel_path);
+    if let Some(existing) = read_utf8_bounded_single_open(&disk_path, MAX_SCRUTINY_FILE_BYTES) {
+        for sym in parse_source(rel_path, &existing).symbols {
+            contracts.insert(sym.id.0, sym.contract_hash);
+        }
+    }
+    for sym in parse_source(rel_path, candidate_code).symbols {
+        contracts.insert(sym.id.0, sym.contract_hash);
+    }
+    contracts
+}
+
+fn parse_anchor_contracts_json(item: &JsonValue) -> Vec<(u128, [u8; 32])> {
+    let Some(arr) = item.get("anchorContracts").and_then(JsonValue::as_array) else {
+        return Vec::new();
+    };
+    let mut anchors = Vec::new();
+    for entry in arr {
+        let Some(sym_hex) = entry.get("symbolId").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        let Some(hash_hex) = entry.get("contractHash").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        if let (Some(sym_id), Some(hash)) = (SymbolId::from_hex(sym_hex), decode_hex32(hash_hex)) {
+            anchors.push((sym_id.0, hash));
+        }
+    }
+    anchors
+}
+
+fn decode_hex32(raw: &str) -> Option<[u8; 32]> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (idx, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
+        let hi = hex_nibble(chunk[0])?;
+        let lo = hex_nibble(chunk[1])?;
+        out[idx] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn looks_like_test_command(cmd: &str) -> bool {
@@ -460,6 +521,54 @@ mod tests {
         receipt.save(&dir).unwrap();
 
         assert!(collect_horizon2_stop_violations(&dir, &[]).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage3_ast_gate_enforces_live_anchor_and_quarantines_drifted_signature() {
+        let dir = temp_repo("ast-anchor");
+        let path = "src/audio.rs";
+        let live_src = "pub fn render_block(frames: usize) {\n    let _ = Vec::new();\n}\n";
+        let parsed = parse_source(path, live_src);
+        let sym = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "render_block")
+            .unwrap();
+        let mut hash_hex = String::with_capacity(64);
+        for b in sym.contract_hash {
+            hash_hex.push_str(&format!("{b:02x}"));
+        }
+
+        let gates_json = format!(
+            "{{\"rules\":[{{\"id\":\"GATE-RT-01\",\"glob\":\"src/**\",\"forbidCallIdent\":\"Vec::new\",\"diagnostic\":\"forbid heap alloc in audio callback\",\"anchorContracts\":[{{\"symbolId\":\"{}\",\"contractHash\":\"{hash_hex}\"}}]}}]}}",
+            sym.id.to_hex()
+        );
+        fs::write(dir.join(".agents/ast-gates.json"), gates_json).unwrap();
+
+        // Matching live contract -> Stage-3 gate MUST fire Deny veto.
+        let veto = evaluate_pre_tool_v22_gates(
+            &dir,
+            AutonomyLevel::L2Standard,
+            StopGateMode::Advisory,
+            &[path.to_string()],
+            Some(live_src),
+        );
+        assert!(veto.is_some());
+        assert_eq!(veto.unwrap().matched_rule, "ast-gate:GATE-RT-01");
+
+        // Signature drift -> Stage-3 rule auto-quarantines (QuarantinedStaleAnchor -> None).
+        let drifted_src =
+            "pub fn render_block(frames: usize, rate: u32) {\n    let _ = Vec::new();\n}\n";
+        let quarantined = evaluate_pre_tool_v22_gates(
+            &dir,
+            AutonomyLevel::L2Standard,
+            StopGateMode::Advisory,
+            &[path.to_string()],
+            Some(drifted_src),
+        );
+        assert!(quarantined.is_none());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }
