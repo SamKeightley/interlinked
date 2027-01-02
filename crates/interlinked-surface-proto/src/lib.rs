@@ -6,10 +6,13 @@
 //! - [`session_bridge`]: Priority-tagged `WireFrame` + live PQ `Session` AEAD sealing and opening.
 //! - [`controller`]: 100% Sans-I/O `HostShareController` and `GuestShareController` orchestration.
 //! - [`collab`]: 100% Sans-I/O encrypted collaborative chat and chunked BLAKE3 file transfer.
+//! - [`collab_controller`]: 100% Sans-I/O `CollabHostController` and `CollabSenderController`
+//!   orchestration over [`collab`].
 
 #![forbid(unsafe_code)]
 
 pub mod collab;
+pub mod collab_controller;
 pub mod controller;
 pub mod planes;
 pub mod security;
@@ -22,6 +25,7 @@ pub use collab::{
     MAX_COMPLETED_FILES, MAX_FILENAME_BYTES, build_file_chunks, open_collab_frame,
     seal_collab_frame,
 };
+pub use collab_controller::{CollabHostController, CollabSenderController};
 pub use controller::{
     GuestShareAction, GuestShareController, HostShareAction, HostShareController,
 };
