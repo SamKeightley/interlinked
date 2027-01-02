@@ -92,6 +92,18 @@ impl BlockDoc {
         &self.blocks
     }
 
+    /// Returns the next monotonic block identifier to be assigned.
+    #[must_use]
+    pub(crate) const fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
+    /// Reconstructs a [`BlockDoc`] from validated persisted parts.
+    #[must_use]
+    pub(crate) const fn from_parts(blocks: Vec<Block>, next_id: u64) -> Self {
+        Self { blocks, next_id }
+    }
+
     /// Collects all [`SymbolLink`] references embedded via `BlockKind::SymbolRef`.
     #[must_use]
     pub fn referenced_symbols(&self) -> Vec<&SymbolLink> {

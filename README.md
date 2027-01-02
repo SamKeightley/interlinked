@@ -4,11 +4,11 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-**`interlinked` (`v21.3.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness and Sovereign Forge. The entire engine ships from a **30-crate Rust 2024 workspace** (`interlinked-*`, `drongo-*`, `mia-gpu`, `mia-ui`, and optional `--features mia-gui` workstation shell `mia-gui`) into a single unified binary (`interlinked` + CLI shorthand `il`—zero Python runtime, zero third-party `crates.io` crates, `#![forbid(unsafe_code)]` across **27/30 crates** with OS/GPU FFI strictly quarantined to 3 HAL crates: `interlinked-sandbox`, `drongo-fs`, and `mia-gpu`) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards + DFA semantic hazard scanning, a 26-family Latent Primitives DAG ([`templates/primitives.json`](./templates/primitives.json) `v1.4`) & 12 Specialization Pillars ([`templates/specializations.json`](./templates/specializations.json) `v1.2`), the `quotient` compiler, the `drongo` Concrete-Syntax/Git/Mesh VCS, headless `lsp` + `acp-proxy` + `bridge` protocol spines, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis, a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
+**`interlinked` (`v21.3.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness and Sovereign Forge. The entire engine ships from a **32-crate Ring-1 Rust 2024 workspace** (`interlinked-*`, `drongo-*`, `mia-gpu`, `mia-ui`, and optional `--features mia-gui` workstation shell `mia-gui`, plus 4 Ring-2 quarantine crates under `ring2/`) into a single unified binary (`interlinked` + CLI shorthand `il`—zero Python runtime, zero third-party `crates.io` crates, `#![forbid(unsafe_code)]` across **29/32 Ring-1 crates** with OS/GPU FFI strictly quarantined to 3 HAL crates: `interlinked-sandbox`, `drongo-fs`, and `mia-gpu`) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards + DFA semantic hazard scanning, a 26-family Latent Primitives DAG ([`templates/primitives.json`](./templates/primitives.json) `v1.4`) & 12 Specialization Pillars ([`templates/specializations.json`](./templates/specializations.json) `v1.2`), the `quotient` compiler, the `drongo` Concrete-Syntax/Git/Mesh VCS, headless `lsp` + `acp-proxy` + `bridge` protocol spines, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis, a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
 
 ---
 
-## Pure-Rust 30-Crate Engine & Zero-Dependency Install (`v21.3.0`)
+## Pure-Rust 32-Crate Engine & Zero-Dependency Install (`v21.3.0`)
 
 Install a SHA-256-verified prebuilt binary (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`) to `~/.interlinked/bin/interlinked` with automatic `cargo install` source fallback—or build locally with Cargo (headless or with `--features mia-gui`):
 
@@ -232,14 +232,15 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 ```text
 .
 ├── .github/pull_request_template.md# Reviewer-first 5-section Pull Request template
-├── Cargo.toml                      # Zero-dependency 22-crate Rust 2024 workspace (unsafe_code = "forbid" across 19/22 crates; 3 HAL crates)
+├── Cargo.toml                      # Zero-dependency 32-crate Ring-1 Rust 2024 workspace (unsafe_code = "forbid" across 29/32 crates; 3 HAL crates)
 ├── clippy.toml                     # Strict workspace Clippy configuration (cognitive-complexity-threshold = 20)
 ├── deny.toml                       # Zero-dependency Cargo supply-chain, license & source policy
 ├── rustfmt.toml                    # Workspace Rust formatting rules
-├── crates/                         # 22-crate pure-Rust engine: interlinked-* (13), drongo-* (6), mia-gpu, mia-ui, & optional mia-gui (--features mia-gui)
+├── crates/                         # 32-crate Ring-1 pure-Rust engine: interlinked-* (23), drongo-* (6), mia-gpu, mia-ui, & optional mia-gui (--features mia-gui)
+├── ring2/                          # 4-crate isolated Ring-2 workspace (shell, helper-host, local SLM brain, platform adapters)
 ├── scripts/install.sh              # SHA-256-verified Linux/macOS binary installer (with Cargo source fallback)
 ├── scripts/install.ps1             # SHA-256-verified Windows PowerShell binary installer (with Cargo source fallback)
-├── README.md                       # Quickstart, 22-crate pure-Rust engine guide, Gemini MCP connector setup, wiki map, & 3-Ring catalog
+├── README.md                       # Quickstart, 32-crate pure-Rust engine guide, Gemini MCP connector setup, wiki map, & 3-Ring catalog
 ├── RELEASE_NOTES.md                # Release history rolled up from conflict-free release_notes/ fragments
 ├── AGENTS.md                       # Dual-mode router for agents landing in this repo
 ├── BOOTSTRAP.md                    # Option 0 native binary + Mode 1 Bootstrap, Mode 2 Add Pack, Mode 3 Upgrade, & Mode 4 Stealth runbook
@@ -267,4 +268,4 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](./LICENSE).
+Licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0-only)](./LICENSE).

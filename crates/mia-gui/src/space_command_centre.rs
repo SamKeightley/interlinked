@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use interlinked_pm::{IdeaCluster, MAX_FOCUS_WIP, ProjectWorkspace};
+use interlinked_core::PrefixedId;
+use interlinked_pm::{IdeaCluster, MAX_FOCUS_WIP, PmError, ProjectWorkspace};
 use mia_gpu::{PrimKind, UberPrimitiveInstance};
 
 use crate::planar_mesh::{RegionSlot, SpaceKind};
@@ -88,6 +89,97 @@ impl CommandCentrePmView {
             contract_drift_count,
             total_work_items: ws.items.len(),
         }
+    }
+}
+
+/// Interactive controller wrapping a Ring-1 [`ProjectWorkspace`] with a monotonic
+/// sequence counter for deterministic [`PrefixedId`] minting and low-WIP focus toggling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandCentreController {
+    workspace: ProjectWorkspace,
+    next_seq: u64,
+}
+
+impl Default for CommandCentreController {
+    fn default() -> Self {
+        Self::new(ProjectWorkspace::new())
+    }
+}
+
+impl CommandCentreController {
+    /// Creates a new interactive Command Centre controller over `workspace`.
+    #[must_use]
+    pub const fn new(workspace: ProjectWorkspace) -> Self {
+        Self {
+            workspace,
+            next_seq: 1,
+        }
+    }
+
+    /// Captures a new idea with a deterministic sortable `idea_` [`PrefixedId`].
+    pub fn capture_idea(
+        &mut self,
+        title: &str,
+        summary: &str,
+        tags: Vec<String>,
+        timestamp_ms: u64,
+    ) -> Result<PrefixedId, PmError> {
+        let id = self.make_prefixed_id("idea", timestamp_ms)?;
+        self.workspace
+            .ideas
+            .capture_idea(id.clone(), title, summary, tags)?;
+        self.next_seq = self.next_seq.saturating_add(1);
+        Ok(id)
+    }
+
+    /// Increments the vote tally for an existing idea card and returns the new total.
+    pub fn upvote_idea(&mut self, id: &PrefixedId) -> Result<u32, PmError> {
+        self.workspace.ideas.upvote(id)
+    }
+
+    /// Promotes an existing idea into a tracked work item with a deterministic `wi_` [`PrefixedId`].
+    pub fn promote_idea(
+        &mut self,
+        idea_id: &PrefixedId,
+        timestamp_ms: u64,
+    ) -> Result<PrefixedId, PmError> {
+        let work_item_id = self.make_prefixed_id("wi", timestamp_ms)?;
+        self.workspace.promote_idea(idea_id, work_item_id.clone())?;
+        self.next_seq = self.next_seq.saturating_add(1);
+        Ok(work_item_id)
+    }
+
+    /// Toggles `id` in the neurodivergent `FocusQueue`:
+    /// - Removes (completes) `id` and returns `Ok(false)` when already focused.
+    /// - Adds `id` and returns `Ok(true)` when unfocused, enforcing [`MAX_FOCUS_WIP`].
+    pub fn toggle_focus_item(&mut self, id: &PrefixedId) -> Result<bool, PmError> {
+        if self.workspace.focus.complete(id) {
+            return Ok(false);
+        }
+        self.workspace.focus.push(id.clone())?;
+        Ok(true)
+    }
+
+    /// Projects the current workspace and live symbol digests into a [`CommandCentrePmView`].
+    #[must_use]
+    pub fn refresh_view(
+        &self,
+        current_symbol_hashes: &BTreeMap<(String, String), [u8; 32]>,
+    ) -> CommandCentrePmView {
+        CommandCentrePmView::from_workspace(&self.workspace, current_symbol_hashes)
+    }
+
+    /// Returns a read-only reference to the underlying Ring-1 [`ProjectWorkspace`].
+    #[must_use]
+    pub const fn workspace(&self) -> &ProjectWorkspace {
+        &self.workspace
+    }
+
+    fn make_prefixed_id(&self, prefix: &str, timestamp_ms: u64) -> Result<PrefixedId, PmError> {
+        let mut entropy = [0u8; 10];
+        entropy[2..10].copy_from_slice(&self.next_seq.to_be_bytes());
+        PrefixedId::from_parts(prefix, timestamp_ms, entropy)
+            .map_err(|err| PmError::InvalidId(err.to_string()))
     }
 }
 
@@ -704,6 +796,98 @@ mod tests {
                 .iter()
                 .any(|q| q.color_fill == COLOR_WIP_OK_GREEN)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn controller_captures_upvotes_promotes_and_refreshes_deterministically() -> Result<(), PmError>
+    {
+        let mut ctrl = CommandCentreController::new(ProjectWorkspace::new());
+        let idea_a = ctrl.capture_idea(
+            "Geospatial CAD Viewport",
+            "Anti-jitter camera origin shifting",
+            vec!["cad".to_string(), "gpu".to_string()],
+            1_700_000_000_000,
+        )?;
+        let idea_b = ctrl.capture_idea(
+            "Rational Timeline",
+            "254.016 GHz drift-free playhead",
+            vec!["gpu".to_string(), "timeline".to_string()],
+            1_700_000_000_000,
+        )?;
+
+        // Same timestamp yields distinct, strictly ordered deterministic IDs via monotonic seq.
+        assert_ne!(idea_a, idea_b);
+        assert!(idea_a < idea_b);
+        assert_eq!(idea_a.prefix(), "idea");
+        assert_eq!(idea_b.prefix(), "idea");
+
+        // Replaying the same sequence on a fresh controller reproduces bit-identical IDs.
+        let mut replay = CommandCentreController::default();
+        let replay_a = replay.capture_idea(
+            "Geospatial CAD Viewport",
+            "Anti-jitter camera origin shifting",
+            vec!["cad".to_string(), "gpu".to_string()],
+            1_700_000_000_000,
+        )?;
+        assert_eq!(idea_a, replay_a);
+
+        assert_eq!(ctrl.upvote_idea(&idea_a)?, 1);
+        assert_eq!(ctrl.upvote_idea(&idea_a)?, 2);
+        assert_eq!(ctrl.upvote_idea(&idea_b)?, 1);
+
+        let wi_a = ctrl.promote_idea(&idea_a, 1_700_000_001_000)?;
+        assert_eq!(wi_a.prefix(), "wi");
+        assert!(ctrl.workspace().items.contains_key(&wi_a));
+        assert!(matches!(
+            ctrl.promote_idea(&idea_a, 1_700_000_002_000),
+            Err(PmError::DuplicateEntry(_))
+        ));
+
+        let view = ctrl.refresh_view(&BTreeMap::new());
+        assert_eq!(view.total_work_items, 1);
+        assert_eq!(view.focus_wip_count, 0);
+        assert_eq!(view.focus_wip_limit, MAX_FOCUS_WIP);
+        assert_eq!(view.idea_clusters[0].tag, "gpu");
+        assert_eq!(view.idea_clusters[0].total_votes, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn controller_toggle_focus_item_enforces_max_wip_and_toggles_off() -> Result<(), PmError> {
+        let mut ctrl = CommandCentreController::new(ProjectWorkspace::new());
+        let mut work_ids = Vec::new();
+        for idx in 0..4u64 {
+            let idea_id = ctrl.capture_idea(
+                &format!("Idea {idx}"),
+                "Summary",
+                vec!["focus".to_string()],
+                10_000 + idx,
+            )?;
+            let wi_id = ctrl.promote_idea(&idea_id, 20_000 + idx)?;
+            work_ids.push(wi_id);
+        }
+
+        assert!(ctrl.toggle_focus_item(&work_ids[0])?);
+        assert!(ctrl.toggle_focus_item(&work_ids[1])?);
+        assert!(ctrl.toggle_focus_item(&work_ids[2])?);
+        assert_eq!(ctrl.workspace().focus.len(), MAX_FOCUS_WIP);
+        assert_eq!(
+            ctrl.toggle_focus_item(&work_ids[3]),
+            Err(PmError::FocusQueueFull {
+                limit: MAX_FOCUS_WIP,
+            })
+        );
+
+        // Toggling an already-focused item completes/removes it and frees a WIP slot.
+        assert!(!ctrl.toggle_focus_item(&work_ids[1])?);
+        assert_eq!(ctrl.workspace().focus.len(), MAX_FOCUS_WIP - 1);
+        assert!(ctrl.toggle_focus_item(&work_ids[3])?);
+        assert_eq!(ctrl.workspace().focus.len(), MAX_FOCUS_WIP);
+
+        let view = ctrl.refresh_view(&BTreeMap::new());
+        assert_eq!(view.focus_wip_count, MAX_FOCUS_WIP);
+        assert_eq!(view.total_work_items, 4);
         Ok(())
     }
 }

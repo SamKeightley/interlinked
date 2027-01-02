@@ -13,6 +13,7 @@ mod ops;
 mod protocol_ops;
 pub(crate) mod protocol_spine;
 pub(crate) mod schema;
+mod share_cmd;
 mod sync_self;
 pub(crate) mod v22_cmds;
 
@@ -107,6 +108,7 @@ fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
         "agent" => crate::agent_tui::cmd_agent(rest),
         "learn" => learn_pm::cmd_learn(rest),
         "pm" => learn_pm::cmd_pm(rest),
+        "share" => share_cmd::cmd_share(rest),
         other => {
             eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
             2
@@ -191,8 +193,9 @@ COMMANDS:
   bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
   gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command), export BMP screenshot, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
   agent           Render DEC Mode 2026 synchronized output TUI status frame (--target, --render-frame, --json)
-  learn           Build read-only RepoKnowledgeGraph, run hybrid retrieval, and suggest skill distillations (--target, --query, --max-tokens, --min-occurrences, --json)
-  pm              Inspect deterministic ProjectWorkspace (Ideon, Plane, Leantime OKR/FocusQueue, AppFlowy FilterProxy) (status | demo) (--target, --json)
+  learn           Build or persist RepoKnowledgeGraph, run hybrid retrieval, and suggest skill distillations (--target, --query, --max-tokens, --min-occurrences, --write, --json)
+  pm              Inspect or mutate persistent ProjectWorkspace (status | demo | idea | promote | focus | done) (--target, --title, --summary, --tags, --id, --json)
+  share           Run live URSDP dual-place sharing over post-quantum XQF3 UDP (loopback-demo | host | join) (--bind, --host, --max-frames, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -870,14 +873,29 @@ mod tests {
             "--query",
             "--max-tokens",
             "--min-occurrences",
+            "--write",
             "--json",
         ] {
             assert!(learn_flags.contains(&flag), "missing {flag} on learn");
         }
 
         let pm_flags = schema::subcommand_flags("pm").ok_or("missing pm spec")?;
-        assert!(pm_flags.contains(&"--target"));
-        assert!(pm_flags.contains(&"--json"));
+        for flag in [
+            "--target",
+            "--title",
+            "--summary",
+            "--tags",
+            "--id",
+            "--json",
+        ] {
+            assert!(pm_flags.contains(&flag), "missing {flag} on pm");
+        }
+
+        let share_flags = schema::subcommand_flags("share").ok_or("missing share spec")?;
+        for flag in ["--bind", "--host", "--max-frames", "--json"] {
+            assert!(share_flags.contains(&flag), "missing {flag} on share");
+        }
+        assert_eq!(dispatch(&s(&["schema", "--command", "share"])), 0);
         Ok(())
     }
 }

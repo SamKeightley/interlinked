@@ -5,11 +5,13 @@
 //!   detection, paired with Leantime OKRs and a low-WIP neurodivergent [`FocusQueue`].
 //! - [`blocks`]: AppFlowy-inspired block documents and a zero-copy [`WorkItemModel`]
 //!   adapter for `interlinked-model` `FilterProxy` and `SortProxy` Kanban/Table boards.
+//! - [`persist`]: Sans-I/O lossless JSON persistence for [`ProjectWorkspace`] and [`BlockDoc`].
 
 #![forbid(unsafe_code)]
 
 pub mod blocks;
 pub mod ideas;
+pub mod persist;
 pub mod work;
 
 pub use blocks::{

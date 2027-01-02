@@ -381,19 +381,32 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "learn",
-        description: "Build a read-only RepoKnowledgeGraph snapshot with Merkle hashes, hybrid token-budgeted retrieval, and skill distillation candidates.",
+        description: "Build or incrementally persist RepoKnowledgeGraph (.agents/repo_knowledge.json) with Merkle drift quarantine, hybrid retrieval, and skill distillation.",
         flags: &[
             "--target",
             "--query",
             "--max-tokens",
             "--min-occurrences",
+            "--write",
             "--json",
         ],
     },
     CommandSpec {
         name: "pm",
-        description: "Inspect a deterministic Ring-1 ProjectWorkspace snapshot (Ideon ideas, Plane cycles/modules, Leantime OKRs & <=3 WIP FocusQueue, AppFlowy FilterProxy board).",
-        flags: &["--target", "--json"],
+        description: "Inspect or mutate persistent Ring-1 ProjectWorkspace (.agents/pm.json): status, demo, idea, promote, focus, and done.",
+        flags: &[
+            "--target",
+            "--title",
+            "--summary",
+            "--tags",
+            "--id",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "share",
+        description: "Run live URSDP dual-place sharing over post-quantum XQF3 UDP (loopback-demo | host | join).",
+        flags: &["--bind", "--host", "--max-frames", "--json"],
     },
     CommandSpec {
         name: "schema",
