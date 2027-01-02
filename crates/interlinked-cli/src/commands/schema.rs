@@ -18,7 +18,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "init",
-        description: "Bootstrap AGENTS.md, .agents catalog, shims, and interlinked.toml.",
+        description: "Bootstrap AGENTS.md, .agents catalog (or off-root workspace via --off-root), shims, and interlinked.toml.",
         flags: &[
             "--target",
             "--packs",
@@ -31,6 +31,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
             "--posture",
             "--emit-agents",
             "--emit-commands",
+            "--off-root",
             "--force",
             "--json",
         ],
@@ -381,7 +382,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "learn",
-        description: "Build or incrementally persist RepoKnowledgeGraph (.agents/repo_knowledge.json) with BLAKE3 drift quarantine, hybrid retrieval, and condensed SKILL.md distillation.",
+        description: "Build or incrementally persist RepoKnowledgeGraph (.agents/repo_knowledge.json or off-root store) with BLAKE3 drift quarantine, hybrid retrieval, and condensed SKILL.md distillation.",
         flags: &[
             "--target",
             "--query",
@@ -391,18 +392,20 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
             "--out",
             "--max-skill-tokens",
             "--write",
+            "--off-root",
             "--json",
         ],
     },
     CommandSpec {
         name: "pm",
-        description: "Inspect or mutate persistent Ring-1 ProjectWorkspace (.agents/pm.json): status, demo, idea, promote, focus, and done.",
+        description: "Inspect or mutate persistent Ring-1 ProjectWorkspace (.agents/pm.json or off-root store): status, demo, idea, promote, focus, and done.",
         flags: &[
             "--target",
             "--title",
             "--summary",
             "--tags",
             "--id",
+            "--off-root",
             "--json",
         ],
     },
@@ -419,6 +422,24 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
             "--alpn",
             "--json",
         ],
+    },
+    CommandSpec {
+        name: "skills",
+        description: "Provision on-demand ranked catalog and condensed repository skills plus active facts within a BPE token budget (provision).",
+        flags: &[
+            "--query",
+            "--paths",
+            "--target",
+            "--off-root",
+            "--max-tokens",
+            "--max-skills",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "collab",
+        description: "Run live post-quantum XQF3 UDP collaborative chat and BLAKE3 chunked file transfer with tamper rejection and Esc kill-switch (loopback-demo).",
+        flags: &["--json"],
     },
     CommandSpec {
         name: "schema",

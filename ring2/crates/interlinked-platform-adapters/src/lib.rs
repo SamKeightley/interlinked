@@ -14,6 +14,7 @@ pub mod live_worker_exec;
 pub mod vsock_display_bridge;
 pub mod wan_crdt_relay;
 pub mod wan_share_session;
+pub mod web_dual_place_bridge;
 
 pub use codec_helper_worker::{CodecHelperKind, CodecJobReceipt, dispatch_codec_helper_job};
 pub use gpu_fallback_shell::{
@@ -26,6 +27,9 @@ pub use vsock_display_bridge::{
 };
 pub use wan_crdt_relay::{CrdtModelTwinReplica, LwwStamp, WanRelayTicket};
 pub use wan_share_session::{WanRelayBroker, WanShareReceipt, run_wan_relayed_dual_place_session};
+pub use web_dual_place_bridge::{
+    DualPlaceWebBridge, MAX_WEB_BRIDGE_REQ_BYTES, WebBridgeConfig, is_allowed_loopback_origin,
+};
 
 /// Unified error type returned by Ring-2 platform adapters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +62,7 @@ pub enum AdapterError {
     },
     RelayIo(String),
     MeshProtocol(String),
+    WebBridge(String),
 }
 
 impl fmt::Display for AdapterError {
@@ -99,6 +104,7 @@ impl fmt::Display for AdapterError {
             }
             Self::RelayIo(msg) => write!(f, "WAN relay I/O error: {msg}"),
             Self::MeshProtocol(msg) => write!(f, "mesh/URSDP session error: {msg}"),
+            Self::WebBridge(msg) => write!(f, "web dual-place bridge error: {msg}"),
         }
     }
 }

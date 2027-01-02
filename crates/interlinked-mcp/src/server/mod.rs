@@ -1,7 +1,7 @@
 //! Read-only MCP JSON-RPC 2.0 server supporting stdio (`Content-Length` + NDJSON)
 //! and stateless cloud-agent queries (`2025-06-18` / `2025-03-26` / `2024-11-05`).
 //!
-//! Exposes 19 ambient + 5 deferred deterministic tools, curated `interlinked://` resources, and
+//! Exposes 19 ambient + 6 deferred deterministic tools, curated `interlinked://` resources, and
 //! 4 high-signal workflow prompts backed by the compiled-in/live `Registry`.
 
 mod diff_oracle;
@@ -9,6 +9,7 @@ mod framing;
 mod knowledge;
 mod progressive;
 mod prompts;
+mod provision;
 mod resources;
 mod tools;
 

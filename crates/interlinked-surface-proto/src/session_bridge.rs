@@ -23,7 +23,7 @@ fn channel_and_sequence(frame: &UrsdpFrame) -> (ChannelTag, u64) {
     }
 }
 
-fn map_mesh_error(err: MeshError) -> SurfaceProtoError {
+pub(crate) fn map_mesh_error(err: MeshError) -> SurfaceProtoError {
     match err {
         MeshError::SessionGuard(msg) => SurfaceProtoError::Session(msg),
         MeshError::SessionDecryptionFailed => SurfaceProtoError::Session(err.to_string()),

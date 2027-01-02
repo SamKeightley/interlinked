@@ -15,6 +15,7 @@ pub mod fs_walk;
 pub mod hotspot_scanner;
 pub mod json;
 pub mod markdown;
+pub mod off_root;
 pub mod pattern;
 pub mod prefixed_id;
 pub mod receipt;
@@ -25,6 +26,10 @@ pub mod source_scan;
 pub mod telemetry_safe;
 pub mod util;
 
+pub use off_root::{
+    AgentStoreMode, OffRootLayout, compute_workspace_slug, off_root_layout, resolve_agent_data_dir,
+    resolve_interlinked_home,
+};
 pub use prefixed_id::PrefixedId;
 
 use std::fmt;

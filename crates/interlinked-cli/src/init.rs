@@ -17,7 +17,7 @@ use interlinked_core::util::{
 use interlinked_gates::{GateWriteStatus, GeneratedGate, compile_gates};
 
 const DEFAULT_SHIMS: &[&str] = &[];
-const DEFAULT_POSTURE: &str = "standard";
+pub(crate) const DEFAULT_POSTURE: &str = "standard";
 const TBD_CMD: &str = "TBD — populate after first module/test is added";
 
 #[derive(Debug, Clone, Default)]
@@ -43,6 +43,8 @@ pub(crate) struct InitOptions {
     pub(crate) posture: Option<String>,
     pub(crate) emit_agents: Option<bool>,
     pub(crate) emit_commands: Option<bool>,
+    pub(crate) off_root: bool,
+    pub(crate) home_override: Option<PathBuf>,
 }
 
 pub(crate) fn parse_posture_flag(raw: &str) -> Result<String, String> {
@@ -67,6 +69,8 @@ pub(crate) struct InitReport {
     pub(crate) stealth: bool,
     pub(crate) emit_agents: bool,
     pub(crate) emit_commands: bool,
+    pub(crate) store_mode: &'static str,
+    pub(crate) store_path: String,
 }
 
 impl InitReport {
@@ -110,6 +114,14 @@ impl InitReport {
         root.insert(
             "emitCommands".to_string(),
             JsonValue::Bool(self.emit_commands),
+        );
+        root.insert(
+            "storeMode".to_string(),
+            JsonValue::Str(self.store_mode.to_string()),
+        );
+        root.insert(
+            "storePath".to_string(),
+            JsonValue::Str(self.store_path.clone()),
         );
         let gates_json: Vec<JsonValue> = self
             .gates
@@ -345,7 +357,7 @@ fn validate_domain_ids(domains: &[String], manifest: &JsonValue) -> Result<(), C
     Ok(())
 }
 
-fn resolve_init_domains(
+pub(crate) fn resolve_init_domains(
     opts: &InitOptions,
     defaults: &UserDefaults,
     manifest: &JsonValue,
@@ -375,6 +387,12 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
     let registry = Registry::open_default();
     let manifest = registry.manifest_json()?;
     let defaults = load_user_defaults(&manifest)?;
+
+    if opts.off_root {
+        return crate::init_off_root::run_init_off_root(
+            repo_root, opts, &registry, &manifest, &defaults,
+        );
+    }
 
     let active_shims = match &opts.shims {
         Some(cli_shims) => validate_shim_selection(cli_shims, &manifest)?,
@@ -506,10 +524,15 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
         stealth: effective_stealth,
         emit_agents,
         emit_commands,
+        store_mode: "in-repo",
+        store_path: repo_root
+            .join(".agents")
+            .to_string_lossy()
+            .replace('\\', "/"),
     })
 }
 
-fn write_root_agents_md(
+pub(crate) fn write_root_agents_md(
     registry: &Registry,
     repo_root: &Path,
     project_name: &str,
@@ -554,10 +577,17 @@ fn resolve_github_pr_template_name(repo_root: &Path) -> Option<String> {
 
 fn update_fitness_max_agent_lines(repo_root: &Path, max_lines: usize) -> Result<(), CoreError> {
     let fitness_path = canonicalize_confined(repo_root, Path::new(".agents/fitness.json"))?;
+    update_fitness_max_agent_lines_at(&fitness_path, max_lines)
+}
+
+pub(crate) fn update_fitness_max_agent_lines_at(
+    fitness_path: &Path,
+    max_lines: usize,
+) -> Result<(), CoreError> {
     if !fitness_path.is_file() {
         return Ok(());
     }
-    let raw = fs::read_to_string(&fitness_path)?;
+    let raw = fs::read_to_string(fitness_path)?;
     let parsed = parse_json(&raw)?;
     let Some(mut obj) = parsed.as_object().cloned() else {
         return Ok(());
@@ -565,7 +595,7 @@ fn update_fitness_max_agent_lines(repo_root: &Path, max_lines: usize) -> Result<
     let target_val = i64::try_from(max_lines).unwrap_or(i64::MAX);
     if obj.get("maxAgentLines").and_then(JsonValue::as_i64) != Some(target_val) {
         obj.insert("maxAgentLines".to_string(), JsonValue::Int(target_val));
-        atomic_write_lf(&fitness_path, &JsonValue::Object(obj).to_pretty_string())?;
+        atomic_write_lf(fitness_path, &JsonValue::Object(obj).to_pretty_string())?;
     }
     Ok(())
 }
@@ -851,9 +881,14 @@ fn apply_stealth_git_exclude(
 }
 
 fn emit_agent_roles(repo_root: &Path, force: bool) -> Result<(), CoreError> {
+    let agents_root = canonicalize_confined(repo_root, Path::new(".agents"))?;
+    emit_agent_roles_under(&agents_root, force)
+}
+
+pub(crate) fn emit_agent_roles_under(base_dir: &Path, force: bool) -> Result<(), CoreError> {
     let roles: &[(&str, &str)] = &[
         (
-            ".agents/agents/interlinked-explorer.md",
+            "agents/interlinked-explorer.md",
             "---\n\
              name: interlinked-explorer\n\
              description: Read-only blast-radius and codebase scout mapping structure and impact before edits.\n\
@@ -865,7 +900,7 @@ fn emit_agent_roles(repo_root: &Path, force: bool) -> Result<(), CoreError> {
              Return affected files, public contracts, and targeted tests concisely.\n",
         ),
         (
-            ".agents/agents/interlinked-worker.md",
+            "agents/interlinked-worker.md",
             "---\n\
              name: interlinked-worker\n\
              description: Disjoint file-lease implementation worker executing scoped slices under backpressure.\n\
@@ -877,7 +912,7 @@ fn emit_agent_roles(repo_root: &Path, force: bool) -> Result<(), CoreError> {
              Record completion via `interlinked tasks done --id <id> --target .` and report modified files and evidence.\n",
         ),
         (
-            ".agents/agents/interlinked-verifier.md",
+            "agents/interlinked-verifier.md",
             "---\n\
              name: interlinked-verifier\n\
              description: Fresh-context Two-Stage Gatekeeper verifier auditing spec compliance and quality read-only.\n\
@@ -890,8 +925,9 @@ fn emit_agent_roles(repo_root: &Path, force: bool) -> Result<(), CoreError> {
         ),
     ];
 
+    fs::create_dir_all(base_dir)?;
     for &(rel, body) in roles {
-        let dest = canonicalize_confined(repo_root, Path::new(rel))?;
+        let dest = canonicalize_confined(base_dir, Path::new(rel))?;
         if !dest.is_file() || force {
             atomic_write_lf(&dest, body)?;
         }
@@ -900,6 +936,11 @@ fn emit_agent_roles(repo_root: &Path, force: bool) -> Result<(), CoreError> {
 }
 
 fn emit_agent_commands(repo_root: &Path, force: bool) -> Result<(), CoreError> {
+    let agents_root = canonicalize_confined(repo_root, Path::new(".agents"))?;
+    emit_agent_commands_under(&agents_root, force)
+}
+
+pub(crate) fn emit_agent_commands_under(base_dir: &Path, force: bool) -> Result<(), CoreError> {
     let specs: &[(&str, &str, &str, &str)] = &[
         (
             "orchestrate",
@@ -945,9 +986,10 @@ fn emit_agent_commands(repo_root: &Path, force: bool) -> Result<(), CoreError> {
         ),
     ];
 
+    fs::create_dir_all(base_dir)?;
     for &(cmd_name, skill_name, cli_args, desc) in specs {
-        let rel = format!(".agents/commands/{cmd_name}.md");
-        let dest = canonicalize_confined(repo_root, Path::new(&rel))?;
+        let rel = format!("commands/{cmd_name}.md");
+        let dest = canonicalize_confined(base_dir, Path::new(&rel))?;
         if !dest.is_file() || force {
             let body = format!(
                 "---\ndescription: {desc}\n---\n\n\
@@ -1068,7 +1110,7 @@ pub(crate) fn render_core_template(template: &str, project_name: &str, cfg: &Rep
     out
 }
 
-fn write_template_file(
+pub(crate) fn write_template_file(
     repo_root: &Path,
     target_rel: &str,
     content: &str,
@@ -1166,7 +1208,7 @@ fn install_pack_assets(
     Ok(installed_targets)
 }
 
-fn find_pack_manifest_path<'a>(entries: &'a [JsonValue], id: &str) -> Option<&'a str> {
+pub(crate) fn find_pack_manifest_path<'a>(entries: &'a [JsonValue], id: &str) -> Option<&'a str> {
     entries
         .iter()
         .find(|e| e.get("id").and_then(JsonValue::as_str) == Some(id))
@@ -1216,7 +1258,7 @@ pub(crate) fn resolve_pack_source_path(
     }
 }
 
-fn append_pack_index_entries(pack: &JsonValue, index_extra: &mut String) {
+pub(crate) fn append_pack_index_entries(pack: &JsonValue, index_extra: &mut String) {
     if let Some(lines) = pack.get("indexEntries").and_then(JsonValue::as_array) {
         for line in lines {
             if let Some(text) = line.as_str() {
@@ -1232,7 +1274,17 @@ fn merge_index_entries(repo_root: &Path, index_extra: &str) -> Result<(), CoreEr
         return Ok(());
     }
     let index_path = canonicalize_confined(repo_root, Path::new(".agents/INDEX.md"))?;
-    let Ok(current) = fs::read_to_string(&index_path) else {
+    merge_index_entries_at(&index_path, index_extra)
+}
+
+pub(crate) fn merge_index_entries_at(
+    index_path: &Path,
+    index_extra: &str,
+) -> Result<(), CoreError> {
+    if index_extra.is_empty() {
+        return Ok(());
+    }
+    let Ok(current) = fs::read_to_string(index_path) else {
         return Ok(());
     };
     let mut updated = normalize_lf(&current);
@@ -1251,7 +1303,7 @@ fn merge_index_entries(repo_root: &Path, index_extra: &str) -> Result<(), CoreEr
         }
     }
     if changed {
-        atomic_write_lf(&index_path, &updated)?;
+        atomic_write_lf(index_path, &updated)?;
     }
     Ok(())
 }
@@ -1261,10 +1313,17 @@ fn merge_fitness_defaults(repo_root: &Path, defaults_list: &[JsonValue]) -> Resu
         return Ok(());
     }
     let fitness_path = canonicalize_confined(repo_root, Path::new(".agents/fitness.json"))?;
-    if !fitness_path.is_file() {
+    merge_fitness_defaults_at(&fitness_path, defaults_list)
+}
+
+pub(crate) fn merge_fitness_defaults_at(
+    fitness_path: &Path,
+    defaults_list: &[JsonValue],
+) -> Result<(), CoreError> {
+    if defaults_list.is_empty() || !fitness_path.is_file() {
         return Ok(());
     }
-    let raw = fs::read_to_string(&fitness_path)?;
+    let raw = fs::read_to_string(fitness_path)?;
     let parsed = parse_json(&raw)?;
     let Some(mut fitness_obj) = parsed.as_object().cloned() else {
         return Ok(());
@@ -1287,7 +1346,7 @@ fn merge_fitness_defaults(repo_root: &Path, defaults_list: &[JsonValue]) -> Resu
 
     if changed {
         atomic_write_lf(
-            &fitness_path,
+            fitness_path,
             &JsonValue::Object(fitness_obj).to_pretty_string(),
         )?;
     }

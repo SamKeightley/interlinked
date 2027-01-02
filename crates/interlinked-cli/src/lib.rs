@@ -9,6 +9,7 @@ mod eval;
 mod hooks;
 mod hooks_v22;
 mod init;
+mod init_off_root;
 mod setup_global;
 mod validate_kit;
 mod workflow;

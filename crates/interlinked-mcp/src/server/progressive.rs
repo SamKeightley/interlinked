@@ -79,9 +79,10 @@ impl ToolsetId {
             | "interlinked_fault_localize"
             | "interlinked_query_symbol_contract"
             | "interlinked_submit_ast_patch" => Self::Drongo,
-            "interlinked_get_shard" | "interlinked_transition" | "interlinked_knowledge" => {
-                Self::Cortex
-            }
+            "interlinked_get_shard"
+            | "interlinked_transition"
+            | "interlinked_knowledge"
+            | "interlinked_provision_skills" => Self::Cortex,
             "interlinked_get_rule" | "interlinked_list_packs" | "interlinked_catalog" => {
                 Self::Catalog
             }
@@ -1030,6 +1031,10 @@ mod tests {
             ToolsetId::Cortex
         );
         assert_eq!(
+            ToolsetId::classify_tool_name("interlinked_provision_skills"),
+            ToolsetId::Cortex
+        );
+        assert_eq!(
             ToolsetId::classify_tool_name("interlinked_list_packs"),
             ToolsetId::Catalog
         );
@@ -1056,7 +1061,7 @@ mod tests {
         .unwrap();
         let list_sc = structured_result(&list_resp);
         assert_eq!(list_sc.get("enabledCount"), Some(&JsonValue::Int(1)));
-        assert_eq!(list_sc.get("totalTools"), Some(&JsonValue::Int(24)));
+        assert_eq!(list_sc.get("totalTools"), Some(&JsonValue::Int(25)));
 
         let en1 = handle_rpc_request_with_gateway(
             &rpc_tool_call(2, "interlinked_enable_toolset", r#"{"toolset":"drongo"}"#),

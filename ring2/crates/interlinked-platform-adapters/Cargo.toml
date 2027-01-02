@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 drongo-mesh = { path = "../../../crates/drongo-mesh" }
 interlinked-compositor-core = { path = "../../../crates/interlinked-compositor-core" }
+interlinked-core = { path = "../../../crates/interlinked-core" }
 interlinked-crypto = { path = "../../../crates/interlinked-crypto" }
 interlinked-dispatch = { path = "../../../crates/interlinked-dispatch" }
 interlinked-helper-host = { path = "../interlinked-helper-host" }

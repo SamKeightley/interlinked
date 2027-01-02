@@ -10,6 +10,7 @@ use super::{STARTER_EDITOR_PATH, STARTER_EDITOR_SOURCE};
 use crate::planar_mesh::{AreaId, RegionSlot, ScreenOverrideMode, SpaceKind};
 use crate::shell::WorkstationShell;
 use crate::space_agent::{AgentMode, QuickAskEphemeralReceipt, SpacePart, WorkerTypestate};
+use crate::space_command_centre::CommandCentreController;
 use crate::space_vcs::{VCS_BRANCH_COL_PX, VCS_GRAPH_COL_PX, VCS_GRAPH_HEADER_PX, VCS_WIP_ROW_PX};
 
 const TAB_START_LOGICAL_X: f32 = 8.0;
@@ -150,6 +151,7 @@ pub fn hit_test_vcs_nav_layer_index(
 
 pub(super) struct OverlayBuildCtx<'a> {
     pub(super) shell: &'a WorkstationShell,
+    pub(super) command_controller: &'a CommandCentreController,
     pub(super) repo_title: &'a str,
     pub(super) status_banner: &'a str,
     pub(super) commit_log_rows: &'a [String],
@@ -855,6 +857,7 @@ fn render_area_main(
         }
         SpaceKind::CommandCentre => {
             let shell = ctx.shell;
+            let command_controller = ctx.command_controller;
             let repo_title = ctx.repo_title;
             place_at_px_rect(
                 ui,
@@ -863,7 +866,14 @@ fn render_area_main(
                 scale,
                 VisualStyle::solid(0x1A21_2BFF),
                 |ui| {
-                    emit_command_centre_main(ui, shell, repo_title, rect_px, scale);
+                    emit_command_centre_main(
+                        ui,
+                        shell,
+                        command_controller,
+                        repo_title,
+                        rect_px,
+                        scale,
+                    );
                 },
             );
         }
@@ -1469,6 +1479,7 @@ fn emit_terminal_main_rows(
 fn emit_command_centre_main(
     ui: &mut UiBuilder<'_>,
     shell: &WorkstationShell,
+    command_controller: &CommandCentreController,
     repo_title: &str,
     rect_px: [i32; 4],
     scale: f32,
@@ -1477,6 +1488,10 @@ fn emit_command_centre_main(
     let commits = shell.vcs.state().visible_lanes.len().max(1);
     let layers = shell.vcs.state().layers.len();
     let wal_len = shell.agent.wal_len();
+    let ws = command_controller.workspace();
+    let idea_count = ws.ideas.ideas().len();
+    let work_count = ws.items.len();
+    let focus_count = ws.focus.len();
     let logical_w = (rect_px[2] as f32) / scale;
     let max_chars = max_chars_for_width(logical_w, 13.5, 36.0).max(24);
 
@@ -1492,11 +1507,24 @@ fn emit_command_centre_main(
             ui,
             19.0,
             &sanitize_ascii_line(
-                "Workspace rail, living-spec CONTRACT_DRIFT badges, and CollabNode review capsules.",
+                "Shortcuts: Ctrl+N Capture Idea  |  Ctrl+P Promote Latest  |  Ctrl+F Toggle Focus",
                 max_chars,
             ),
             13.0,
             0xA5AD_CBFF,
+        );
+        single_line_row(
+            ui,
+            20.0,
+            &sanitize_ascii_line(
+                &format!(
+                    "PM Board  --  Ideas: {idea_count}  |  Work Items: {work_count}  |  Focus WIP: {focus_count}/{}",
+                    interlinked_pm::MAX_FOCUS_WIP
+                ),
+                max_chars,
+            ),
+            13.5,
+            0xE5C0_7BFF,
         );
         single_line_row(
             ui,
@@ -1556,7 +1584,7 @@ fn render_area_footer(
             )
         }
         SpaceKind::Vcs => format!(
-            "{}  |  {} commits  |  WIP {}  |  Scroll graph",
+            "{}  |  {} commits  |  WIP {}  |  Ctrl+Shift+S Stage  |  Scroll graph",
             ctx.vcs_branch,
             ctx.shell.vcs.state().visible_lanes.len(),
             ctx.vcs_unstaged.len() + ctx.vcs_staged.len()
@@ -1569,7 +1597,7 @@ fn render_area_footer(
             "VT500 Subprocess Pipe  |  FairMutex <0.2ms Snapshot  |  0.0% Idle Waker".to_owned()
         }
         SpaceKind::CommandCentre => {
-            "SpaceCommandCentre Plugin Slot  |  NotifierMask::ND_COMMAND_CENTRE".to_owned()
+            "SpaceCommandCentre  |  Ctrl+N Idea  |  Ctrl+P Promote  |  Ctrl+F Focus".to_owned()
         }
         SpaceKind::Creative => {
             let frame = ctx.shell.creative.playhead_frame().unwrap_or(0);

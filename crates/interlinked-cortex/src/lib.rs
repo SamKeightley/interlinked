@@ -15,6 +15,7 @@ pub mod primitives_dag;
 pub mod quotient;
 pub mod replay;
 pub mod repo_learner;
+pub mod skill_provisioner;
 pub mod specializations;
 pub mod store;
 pub mod token_budget;
@@ -70,6 +71,9 @@ pub use repo_learner::{
     CondensedSkillArtifact, DistilledFact, DistilledFactKind, IncrementalSyncStats,
     RepoKnowledgeGraph, RetrievalHit, SkillDistillationCandidate, hamming_similarity_512,
     simhash_512,
+};
+pub use skill_provisioner::{
+    CatalogSkillEntry, ProvisionedContext, ProvisionedSkill, SkillProvisioner,
 };
 pub use specializations::{
     EXPECTED_PILLAR_COUNT, SpecializationPillar, SpecializationRecord, SpecializationsCatalog,

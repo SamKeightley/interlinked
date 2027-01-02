@@ -3,18 +3,20 @@
 mod acp_proxy;
 mod analysis;
 mod bridge_cmd;
+mod collab_cmd;
 mod daemon_server;
 pub(crate) mod drongo_cmd;
 mod drongo_store;
 mod gui_cmd;
-mod learn_cmd;
-mod learn_pm;
-mod onboarding;
+pub(crate) mod learn_cmd;
+pub(crate) mod learn_pm;
+pub(crate) mod onboarding;
 mod ops;
 mod protocol_ops;
 pub(crate) mod protocol_spine;
 pub(crate) mod schema;
 mod share_cmd;
+mod skills_cmd;
 mod sync_self;
 pub(crate) mod v22_cmds;
 
@@ -110,6 +112,8 @@ fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
         "learn" => learn_pm::cmd_learn(rest),
         "pm" => learn_pm::cmd_pm(rest),
         "share" => share_cmd::cmd_share(rest),
+        "skills" => skills_cmd::cmd_skills(rest),
+        "collab" => collab_cmd::cmd_collab(rest),
         other => {
             eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
             2
@@ -152,7 +156,7 @@ USAGE:
 
 COMMANDS:
   version         Show binary version and OS sandbox backend (--json)
-  init            Bootstrap .agents/interlinked.toml and AGENTS.md (--target, --packs, --domains, --shims, --level, --sandbox, --compile-gates, --stealth, --posture, --emit-agents, --emit-commands, --force, --json)
+  init            Bootstrap .agents/interlinked.toml and AGENTS.md (--target, --packs, --domains, --shims, --level, --sandbox, --compile-gates, --stealth, --posture, --emit-agents, --emit-commands, --off-root, --force, --json)
   inspect         Detect stacks, domains, and preset for a repository (--target, --json)
   apply           Install or refresh the hub + catalog from detected or explicit packs (--target, --packs, --domains, --preset, --shims, --stealth, --posture, --emit-agents, --emit-commands, --force, --json)
   upgrade         Refresh unmodified catalog files from the lockfile (--target, --dry-run, --json)
@@ -194,9 +198,11 @@ COMMANDS:
   bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
   gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command | studio), export BMP screenshot, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
   agent           Render DEC Mode 2026 synchronized output TUI status frame (--target, --render-frame, --json)
-  learn           Build or persist RepoKnowledgeGraph, run hybrid retrieval, and distill condensed skills (--target, --query, --max-tokens, --min-occurrences, --distill-skills, --out, --max-skill-tokens, --write, --json)
-  pm              Inspect or mutate persistent ProjectWorkspace (status | demo | idea | promote | focus | done) (--target, --title, --summary, --tags, --id, --json)
+  learn           Build or persist RepoKnowledgeGraph, run hybrid retrieval, and distill condensed skills (--target, --query, --max-tokens, --min-occurrences, --distill-skills, --out, --max-skill-tokens, --write, --off-root, --json)
+  pm              Inspect or mutate persistent ProjectWorkspace (status | demo | idea | promote | focus | done) (--target, --title, --summary, --tags, --id, --off-root, --json)
   share           Run live URSDP dual-place sharing over post-quantum XQF3 UDP or mint WAN relay tickets (loopback-demo | host | join | wan-ticket) (--bind, --host, --max-frames, --relay-hop, --node-id, --relay, --alpn, --json)
+  skills          Provision on-demand ranked skills and active repo facts within a BPE token budget (provision --query <q> [--paths <a,b>] [--target <dir>] [--off-root] [--max-tokens <n>] [--max-skills <n>] [--json])
+  collab          Run live PQ XQF3 UDP collaborative chat and BLAKE3 chunked file transfer with Esc kill-switch (loopback-demo [--json])
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -909,6 +915,32 @@ mod tests {
             assert!(share_flags.contains(&flag), "missing {flag} on share");
         }
         assert_eq!(dispatch(&s(&["schema", "--command", "share"])), 0);
+
+        assert!(
+            schema::subcommand_flags("init")
+                .ok_or("missing init spec")?
+                .contains(&"--off-root")
+        );
+        assert!(learn_flags.contains(&"--off-root"));
+        assert!(pm_flags.contains(&"--off-root"));
+
+        let skills_flags = schema::subcommand_flags("skills").ok_or("missing skills spec")?;
+        for flag in [
+            "--query",
+            "--paths",
+            "--target",
+            "--off-root",
+            "--max-tokens",
+            "--max-skills",
+            "--json",
+        ] {
+            assert!(skills_flags.contains(&flag), "missing {flag} on skills");
+        }
+        assert_eq!(dispatch(&s(&["schema", "--command", "skills"])), 0);
+
+        let collab_flags = schema::subcommand_flags("collab").ok_or("missing collab spec")?;
+        assert!(collab_flags.contains(&"--json"));
+        assert_eq!(dispatch(&s(&["schema", "--command", "collab"])), 0);
         Ok(())
     }
 }

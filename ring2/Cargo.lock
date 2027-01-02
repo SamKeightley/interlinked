@@ -176,6 +176,7 @@ version = "21.3.0"
 dependencies = [
  "drongo-mesh",
  "interlinked-compositor-core",
+ "interlinked-core",
  "interlinked-crypto",
  "interlinked-dispatch",
  "interlinked-helper-host",
