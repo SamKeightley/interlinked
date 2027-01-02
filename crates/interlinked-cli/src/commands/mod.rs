@@ -4,10 +4,12 @@ mod acp_proxy;
 mod analysis;
 mod bridge_cmd;
 mod collab_cmd;
+mod collab_live;
 mod daemon_server;
 pub(crate) mod drongo_cmd;
 mod drongo_store;
 mod gui_cmd;
+mod gui_view;
 pub(crate) mod learn_cmd;
 pub(crate) mod learn_pm;
 pub(crate) mod onboarding;
@@ -196,13 +198,13 @@ COMMANDS:
   acp-proxy       Intercept Agent Client Protocol JSON-RPC 2.0 stdio frames inside OS sandbox (--target, --dry-run, --json -- <agent-cmd>)
   daemon          Manage workspace-multiplexed daemon state and TCP IPC router (status | ping | run-once | serve | call) (--target, --addr, --ipc, --max-requests, --json)
   bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
-  gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command | studio), export BMP screenshot, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
+  gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command | studio), export BMP/TUI/HTML view, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --off-root, --view-tui, --view-html, --json)
   agent           Render DEC Mode 2026 synchronized output TUI status frame (--target, --render-frame, --json)
-  learn           Build or persist RepoKnowledgeGraph, run hybrid retrieval, and distill condensed skills (--target, --query, --max-tokens, --min-occurrences, --distill-skills, --out, --max-skill-tokens, --write, --off-root, --json)
+  learn           Build or persist RepoKnowledgeGraph, ingest git/notes, run hybrid retrieval, and distill condensed skills (--target, --query, --max-tokens, --min-occurrences, --distill-skills, --out, --max-skill-tokens, --from-git, --max-commits, --from-note, --note-path, --write, --off-root, --json)
   pm              Inspect or mutate persistent ProjectWorkspace (status | demo | idea | promote | focus | done) (--target, --title, --summary, --tags, --id, --off-root, --json)
   share           Run live URSDP dual-place sharing over post-quantum XQF3 UDP or mint WAN relay tickets (loopback-demo | host | join | wan-ticket) (--bind, --host, --max-frames, --relay-hop, --node-id, --relay, --alpn, --json)
   skills          Provision on-demand ranked skills and active repo facts within a BPE token budget (provision --query <q> [--paths <a,b>] [--target <dir>] [--off-root] [--max-tokens <n>] [--max-skills <n>] [--json])
-  collab          Run live PQ XQF3 UDP collaborative chat and BLAKE3 chunked file transfer with Esc kill-switch (loopback-demo [--json])
+  collab          Run live PQ XQF3 UDP collaborative chat and BLAKE3 chunked file transfer with Esc kill-switch (loopback-demo | host | send) (--bind, --out-dir, --max-events, --host, --message, --file, --channel, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -701,6 +703,34 @@ mod tests {
                     "--max-frames",
                     "--width",
                     "--height",
+                    "--off-root",
+                    "--view-tui",
+                    "--view-html",
+                    "--json",
+                ],
+            ),
+            (
+                "learn",
+                &[
+                    "--from-git",
+                    "--max-commits",
+                    "--from-note",
+                    "--note-path",
+                    "--off-root",
+                    "--write",
+                    "--json",
+                ],
+            ),
+            (
+                "collab",
+                &[
+                    "--bind",
+                    "--out-dir",
+                    "--max-events",
+                    "--host",
+                    "--message",
+                    "--file",
+                    "--channel",
                     "--json",
                 ],
             ),

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::{
     collections::BTreeMap,
     fs,
+    path::PathBuf,
     process::{Command, Stdio},
 };
 
@@ -16,6 +17,11 @@ use interlinked_core::json::JsonValue;
 
 #[cfg(feature = "mia-gui")]
 use super::fail_err;
+#[cfg(feature = "mia-gui")]
+use super::gui_view::{
+    GuiViewFormat, persist_pm_if_dirty, render_view_export, resolve_gui_pm_store_path,
+    try_load_persisted_pm_at,
+};
 use super::protocol_spine::j_obj;
 #[cfg(feature = "mia-gui")]
 use super::protocol_spine::j_usize;
@@ -69,7 +75,7 @@ impl GuiTabChoice {
         }
     }
 
-    const fn label(self) -> &'static str {
+    pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Code => "1: Code",
             Self::Drongo => "2: Drongo",
@@ -90,16 +96,23 @@ pub(crate) struct GuiCliArgs {
     pub(crate) max_frames: Option<u64>,
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
+    pub(crate) off_root: bool,
+    pub(crate) view_tui: bool,
+    pub(crate) view_html: bool,
     pub(crate) as_json: bool,
 }
 
 pub(crate) fn cmd_gui(args: &[String]) -> i32 {
+    run_gui_with_home(args, None)
+}
+
+pub(super) fn run_gui_with_home(args: &[String], home_override: Option<&Path>) -> i32 {
     let parsed = match parse_gui_args(args) {
         Ok(p) => p,
         Err(msg) => return fail_usage(&msg),
     };
     let root = resolve_target(parsed.target.as_deref());
-    run_gui_for_build_cfg(&root, &parsed)
+    run_gui_for_build_cfg(&root, &parsed, home_override)
 }
 
 fn parse_gui_args(args: &[String]) -> Result<GuiCliArgs, String> {
@@ -138,10 +151,16 @@ fn parse_gui_args(args: &[String]) -> Result<GuiCliArgs, String> {
                     "--height",
                 )?);
             }
+            "--off-root" => out.off_root = true,
+            "--view-tui" => out.view_tui = true,
+            "--view-html" => out.view_html = true,
             "--json" => out.as_json = true,
             other => return Err(format!("unknown option '{other}' for gui")),
         }
         i += 1;
+    }
+    if out.view_tui && out.view_html {
+        return Err("--view-tui and --view-html cannot be combined".to_string());
     }
     Ok(out)
 }
@@ -182,25 +201,69 @@ fn resolve_dimensions(args: &GuiCliArgs) -> (u32, u32) {
 }
 
 #[cfg(feature = "mia-gui")]
-struct HydratedWorkstation {
-    app: mia_gui::WorkstationApp,
-    hydrated_files: usize,
-    hydrated_commits: usize,
-    pm_hydrated: bool,
+pub(super) struct HydratedWorkstation {
+    pub(super) app: mia_gui::WorkstationApp,
+    pub(super) hydrated_files: usize,
+    pub(super) hydrated_commits: usize,
+    pub(super) pm_hydrated: bool,
+    pub(super) pm_store_path: PathBuf,
 }
 
 #[cfg(feature = "mia-gui")]
-fn run_gui_for_build_cfg(root: &Path, args: &GuiCliArgs) -> i32 {
+fn run_gui_for_build_cfg(root: &Path, args: &GuiCliArgs, home_override: Option<&Path>) -> i32 {
     let (width, height) = resolve_dimensions(args);
+    if args.view_tui || args.view_html {
+        let format = if args.view_tui {
+            GuiViewFormat::Tui
+        } else {
+            GuiViewFormat::Html
+        };
+        let hydrated = hydrate_tabbed_workstation_app_with_options(
+            root,
+            width,
+            height,
+            args.tab,
+            args.off_root,
+            home_override,
+        );
+        let (raw_view, json_view) = render_view_export(
+            &hydrated.app,
+            format,
+            args.tab,
+            args.off_root,
+            hydrated.pm_hydrated,
+        );
+        if args.as_json {
+            println!("{}", json_view.to_pretty_string().trim_end());
+        } else {
+            println!("{raw_view}");
+        }
+        return 0;
+    }
     if let Some(ref bmp_path) = args.screenshot {
-        return execute_gui_screenshot(root, Path::new(bmp_path), width, height, args);
+        return execute_gui_screenshot(
+            root,
+            Path::new(bmp_path),
+            width,
+            height,
+            args,
+            home_override,
+        );
     }
     if args.headless_frame {
-        let (report, _) = render_hydrated_frame(root, width, height, args.tab, true);
+        let (report, _) = render_hydrated_frame_with_options(
+            root,
+            width,
+            height,
+            args.tab,
+            true,
+            args.off_root,
+            home_override,
+        );
         print_headless_report(&report, width, height, args.as_json);
         return 0;
     }
-    execute_gui_desktop_window(root, width, height, args)
+    execute_gui_desktop_window(root, width, height, args, home_override)
 }
 
 #[cfg(feature = "mia-gui")]
@@ -237,9 +300,17 @@ fn execute_gui_screenshot(
     width: u32,
     height: u32,
     args: &GuiCliArgs,
+    home_override: Option<&Path>,
 ) -> i32 {
-    let (mut report, rgba) =
-        render_hydrated_frame(root, width, height, args.tab, args.headless_frame);
+    let (mut report, rgba) = render_hydrated_frame_with_options(
+        root,
+        width,
+        height,
+        args.tab,
+        args.headless_frame,
+        args.off_root,
+        home_override,
+    );
     let bmp_bytes = mia_gpu::encode_bmp_bgra32(width, height, &rgba);
 
     if let Some(parent) = bmp_path.parent()
@@ -281,8 +352,21 @@ fn execute_gui_screenshot(
 }
 
 #[cfg(feature = "mia-gui")]
-fn execute_gui_desktop_window(root: &Path, width: u32, height: u32, args: &GuiCliArgs) -> i32 {
-    let mut hydrated = hydrate_tabbed_workstation_app(root, width, height, args.tab);
+fn execute_gui_desktop_window(
+    root: &Path,
+    width: u32,
+    height: u32,
+    args: &GuiCliArgs,
+    home_override: Option<&Path>,
+) -> i32 {
+    let mut hydrated = hydrate_tabbed_workstation_app_with_options(
+        root,
+        width,
+        height,
+        args.tab,
+        args.off_root,
+        home_override,
+    );
     let repo_label = resolve_repo_label(root);
     let config = mia_gpu::WindowConfig {
         title: format!("Interlinked — Mia Workstation ({repo_label})"),
@@ -301,7 +385,9 @@ fn execute_gui_desktop_window(root: &Path, width: u32, height: u32, args: &GuiCl
             spawned_live_shell = true;
             try_attach_live_terminal_shell(&mut hydrated.app, root, waker.clone());
         }
-        hydrated.app.handle_window_step(events, presenter)
+        let flow = hydrated.app.handle_window_step(events, presenter);
+        let _ = persist_pm_if_dirty(&mut hydrated.app, &hydrated.pm_store_path);
+        flow
     }) {
         Ok(frames) => {
             if args.as_json {
@@ -369,6 +455,17 @@ fn emit_gui_error(msg: &str, as_json: bool) -> i32 {
 }
 
 #[cfg(all(test, feature = "mia-gui"))]
+fn render_hydrated_frame(
+    root: &Path,
+    width: u32,
+    height: u32,
+    tab: GuiTabChoice,
+    headless_frame: bool,
+) -> (JsonValue, Vec<u8>) {
+    render_hydrated_frame_with_options(root, width, height, tab, headless_frame, false, None)
+}
+
+#[cfg(all(test, feature = "mia-gui"))]
 pub(crate) fn render_mia_golden_frame(root: &Path, headless_frame: bool) -> JsonValue {
     let (report, _) = render_hydrated_frame(
         root,
@@ -381,18 +478,27 @@ pub(crate) fn render_mia_golden_frame(root: &Path, headless_frame: bool) -> Json
 }
 
 #[cfg(feature = "mia-gui")]
-fn render_hydrated_frame(
+fn render_hydrated_frame_with_options(
     root: &Path,
     width: u32,
     height: u32,
     tab: GuiTabChoice,
     headless_frame: bool,
+    off_root: bool,
+    home_override: Option<&Path>,
 ) -> (JsonValue, Vec<u8>) {
     use mia_gpu::{WindowConfig, WindowEvent, probe_host_graphics_hal, run_headless_window};
     use mia_ui::UiEngine;
 
     let hal = probe_host_graphics_hal();
-    let mut hydrated = hydrate_tabbed_workstation_app(root, width, height, tab);
+    let mut hydrated = hydrate_tabbed_workstation_app_with_options(
+        root,
+        width,
+        height,
+        tab,
+        off_root,
+        home_override,
+    );
     let batches = vec![
         vec![WindowEvent::RedrawRequested],
         vec![WindowEvent::RedrawRequested],
@@ -469,12 +575,24 @@ fn resolve_repo_label(root: &Path) -> String {
         .to_string()
 }
 
-#[cfg(feature = "mia-gui")]
+#[cfg(all(test, feature = "mia-gui"))]
 fn hydrate_tabbed_workstation_app(
     root: &Path,
     width: u32,
     height: u32,
     initial_tab: GuiTabChoice,
+) -> HydratedWorkstation {
+    hydrate_tabbed_workstation_app_with_options(root, width, height, initial_tab, false, None)
+}
+
+#[cfg(feature = "mia-gui")]
+pub(super) fn hydrate_tabbed_workstation_app_with_options(
+    root: &Path,
+    width: u32,
+    height: u32,
+    initial_tab: GuiTabChoice,
+    off_root: bool,
+    home_override: Option<&Path>,
 ) -> HydratedWorkstation {
     use drongo_graph::LaneCheckpoints;
     use interlinked_cortex::PrimitiveSet;
@@ -572,7 +690,8 @@ fn hydrate_tabbed_workstation_app(
         contract: "Index workspace CST & commit DAG".to_string(),
     });
 
-    let pm_hydrated = hydrate_command_centre(&mut app, root, &repo_label);
+    let pm_store_path = resolve_gui_pm_store_path(root, off_root, home_override);
+    let pm_hydrated = hydrate_command_centre(&mut app, root, &repo_label, &pm_store_path);
     app.switch_tab(initial_tab.to_space_kind());
 
     HydratedWorkstation {
@@ -580,6 +699,7 @@ fn hydrate_tabbed_workstation_app(
         hydrated_files,
         hydrated_commits,
         pm_hydrated,
+        pm_store_path,
     }
 }
 
@@ -620,24 +740,14 @@ impl mia_gui::SpacePlugin for HydratedCommandCentrePlugin {
 }
 
 #[cfg(feature = "mia-gui")]
-fn try_load_persisted_pm(root: &Path) -> Option<interlinked_pm::ProjectWorkspace> {
-    let pm_path = root.join(".agents/pm.json");
-    if !pm_path.is_file() {
-        return None;
-    }
-    let raw = fs::read_to_string(pm_path).ok()?;
-    let val = interlinked_core::json::parse_json(&raw).ok()?;
-    interlinked_pm::ProjectWorkspace::from_json(&val).ok()
-}
-
-#[cfg(feature = "mia-gui")]
 fn hydrate_command_centre(
     app: &mut mia_gui::WorkstationApp,
     root: &Path,
     repo_label: &str,
+    pm_path: &Path,
 ) -> bool {
     let drift = count_living_spec_drift(root);
-    let Some(ws) = try_load_persisted_pm(root) else {
+    let Some(ws) = try_load_persisted_pm_at(pm_path) else {
         let mut tx = mia_gui::DataCoreTx::begin(app.shell.history.current());
         tx.mutate_command_centre(|cc| {
             cc.mounted_projects = vec![repo_label.to_owned()];
@@ -672,6 +782,7 @@ fn hydrate_command_centre(
         cc.contract_drift_count = drift.saturating_add(pm_drift);
     });
     record_pm_rna_props(&mut tx, &ws, &pm_view);
+    app.command_controller = mia_gui::CommandCentreController::new(ws);
     app.shell.history.commit_tx(tx, &mut app.shell.bus);
     app.shell
         .register_space_plugin(Box::new(HydratedCommandCentrePlugin { pm_view }));
@@ -1061,12 +1172,19 @@ fn load_drongo_layers(
 }
 
 #[cfg(not(feature = "mia-gui"))]
-fn run_gui_for_build_cfg(_root: &Path, args: &GuiCliArgs) -> i32 {
+fn run_gui_for_build_cfg(_root: &Path, args: &GuiCliArgs, _home_override: Option<&Path>) -> i32 {
     let (width, height) = resolve_dimensions(args);
     let max_frames_json = args
         .max_frames
         .and_then(|n| i64::try_from(n).ok())
         .map_or(JsonValue::Null, JsonValue::Int);
+    let view_format_json = if args.view_tui {
+        JsonValue::Str("tui".to_string())
+    } else if args.view_html {
+        JsonValue::Str("html".to_string())
+    } else {
+        JsonValue::Null
+    };
     let hint = "cargo build --release --features mia-gui";
     if args.as_json {
         let out = j_obj([
@@ -1075,6 +1193,8 @@ fn run_gui_for_build_cfg(_root: &Path, args: &GuiCliArgs) -> i32 {
             ("activeTab", JsonValue::Str(args.tab.label().to_string())),
             ("spaceCount", JsonValue::Int(6)),
             ("studioReady", JsonValue::Bool(true)),
+            ("offRoot", JsonValue::Bool(args.off_root)),
+            ("viewFormat", view_format_json),
             ("headlessFrame", JsonValue::Bool(args.headless_frame)),
             ("width", JsonValue::Int(i64::from(width))),
             ("height", JsonValue::Int(i64::from(height))),
@@ -1441,6 +1561,20 @@ mod tab_parse_tests {
             assert_eq!(tab.label(), "6: Studio");
         }
         assert!(parse_gui_tab("nonexistent").is_err());
+
+        let tui_args = parse_gui_args(&[
+            "--tab".to_string(),
+            "command".to_string(),
+            "--off-root".to_string(),
+            "--view-tui".to_string(),
+            "--json".to_string(),
+        ])?;
+        assert!(tui_args.off_root && tui_args.view_tui && !tui_args.view_html);
+
+        let html_args = parse_gui_args(&["--view-html".to_string()])?;
+        assert!(html_args.view_html && !html_args.view_tui);
+
+        assert!(parse_gui_args(&["--view-tui".to_string(), "--view-html".to_string()]).is_err());
         Ok(())
     }
 }
