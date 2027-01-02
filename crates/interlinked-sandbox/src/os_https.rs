@@ -645,7 +645,9 @@ mod unix_curl_impl {
         }))
     }
 
-    fn try_split_http_head(buf: &[u8]) -> Option<(u16, Vec<(String, String)>, usize)> {
+    type ParsedHttpHead = (u16, Vec<(String, String)>, usize);
+
+    fn try_split_http_head(buf: &[u8]) -> Option<ParsedHttpHead> {
         let (end, sep_len) = find_header_end(buf)?;
         let text = String::from_utf8_lossy(&buf[..end]);
         let first_line = text.lines().next().unwrap_or("");

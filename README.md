@@ -231,8 +231,6 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ```text
 .
-├── .github/workflows/validate.yml  # Pure-Rust SHA-pinned CI: zero-Python gate, fmt, clippy, validate-kit, scan-skills, eval, & 3-OS workspace matrix
-├── .github/workflows/release.yml   # 5-target prebuilt release pipeline (Linux x64/arm64, macOS arm64/x64, Windows x64) + SHA256SUMS.txt
 ├── .github/pull_request_template.md# Reviewer-first 5-section Pull Request template
 ├── Cargo.toml                      # Zero-dependency 22-crate Rust 2024 workspace (unsafe_code = "forbid" across 19/22 crates; 3 HAL crates)
 ├── clippy.toml                     # Strict workspace Clippy configuration (cognitive-complexity-threshold = 20)
