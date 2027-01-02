@@ -17,6 +17,7 @@ interlinked-crypto.workspace = true
 interlinked-dispatch.workspace = true
 interlinked-identity.workspace = true
 interlinked-model.workspace = true
+interlinked-pm.workspace = true
 mia-gpu.workspace = true
 mia-ui.workspace = true
 

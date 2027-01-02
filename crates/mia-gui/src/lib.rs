@@ -45,7 +45,9 @@ pub use space_agent::{
     WorkSpec, WorkSpecId, WorkerTypestate, ZeroHistoryWorker, contains_unsafe_code_token,
     fold_tool_lifecycle, partition_tool_batches,
 };
-pub use space_command_centre::{CommandCentreSeamPlugin, SpaceCommandCentrePlugin};
+pub use space_command_centre::{
+    CommandCentrePmView, CommandCentreSeamPlugin, SpaceCommandCentrePlugin, emit_pm_summary_quads,
+};
 pub use space_editor::{
     CallConeSlotKey, ColumnarProjector, ConeExcerpt, DiagSeverity, DiagnosticSpan,
     EditRouteOutcome, EditorSelection, LspRequestAnchor, ScrollPin, SelectionSet, SkinProfile,

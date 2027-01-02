@@ -7,6 +7,7 @@ mod daemon_server;
 pub(crate) mod drongo_cmd;
 mod drongo_store;
 mod gui_cmd;
+mod learn_pm;
 mod onboarding;
 mod ops;
 mod protocol_ops;
@@ -104,6 +105,8 @@ fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
         "bridge" => protocol_spine::cmd_bridge(rest),
         "gui" => protocol_spine::cmd_gui(rest),
         "agent" => crate::agent_tui::cmd_agent(rest),
+        "learn" => learn_pm::cmd_learn(rest),
+        "pm" => learn_pm::cmd_pm(rest),
         other => {
             eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
             2
@@ -176,7 +179,7 @@ COMMANDS:
   validate-pack   Validate a stack or domain pack.json manifest and frontmatter (--pack, --kit-root, --json)
   validate-kit    Validate full interlinked kit repository parity, packs, links, and security (--target, --json)
   eval            Validate empirical 3-arm eval suite, check fixtures, or export matrix (--validate, --check-fixtures, --export-matrix, --tasks, --format, --json)
-  mcp             Start MCP JSON-RPC 2.0 server over stdio or Streamable HTTP (--target, --http, --endpoint, --auth-token, --allow-origin, --no-auth, --max-requests)
+  mcp             Start MCP JSON-RPC 2.0 server over stdio or Streamable HTTP (--target, --compact, --http, --endpoint, --auth-token, --allow-origin, --no-auth, --max-requests)
   hotspots        Rank repository files by CodeScene churn, bugfix density, and branch complexity (--target, --days, --limit, --json)
   quotient        Audit catalog primitives/specializations coverage or ingest external SKILL.md (--target, --audit, --ingest, --json)
   cortex          Inspect ILCX cortex.bin status, replay topological commits, run dream consolidation, or sync peer deltas (status | replay | dream | sync)
@@ -188,6 +191,8 @@ COMMANDS:
   bridge          Inspect, pin, or serve cloud-to-machine /mcp OAuth 2.0 PKCE and E2EE delta bridge (status | pin-info | authorize | serve) (--target, --addr, --port, --redirect-uri, --pin, --auth-token, --allow-unauthenticated-loopback, --max-requests, --json)
   gui             Launch tabbed Mia workstation GUI (code | drongo | agent | terminal | command), export BMP screenshot, or render headless golden frame (--target, --tab, --headless-frame, --screenshot, --max-frames, --width, --height, --json)
   agent           Render DEC Mode 2026 synchronized output TUI status frame (--target, --render-frame, --json)
+  learn           Build read-only RepoKnowledgeGraph, run hybrid retrieval, and suggest skill distillations (--target, --query, --max-tokens, --min-occurrences, --json)
+  pm              Inspect deterministic ProjectWorkspace (Ideon, Plane, Leantime OKR/FocusQueue, AppFlowy FilterProxy) (status | demo) (--target, --json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -490,6 +495,7 @@ fn cmd_hook(args: &[String]) -> i32 {
 #[derive(Default)]
 struct McpCliArgs {
     target: Option<String>,
+    compact: bool,
     http_bind: Option<String>,
     endpoint: String,
     auth_token: Option<String>,
@@ -526,7 +532,12 @@ fn cmd_mcp(args: &[String]) -> i32 {
             Err(err) => fail_err(&err.to_string()),
         }
     } else {
-        match interlinked_mcp::server::serve_stdio(&root, &reg) {
+        let res = if parsed.compact {
+            interlinked_mcp::server::serve_stdio_compact(&root, &reg)
+        } else {
+            interlinked_mcp::server::serve_stdio(&root, &reg)
+        };
+        match res {
             Ok(()) => 0,
             Err(err) => fail_err(&err.to_string()),
         }
@@ -542,6 +553,7 @@ fn parse_mcp_args(args: &[String]) -> Result<McpCliArgs, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--target" => out.target = Some(next_flag_val(args, &mut i, "--target")?.to_string()),
+            "--compact" => out.compact = true,
             "--http" => out.http_bind = Some(next_flag_val(args, &mut i, "--http")?.to_string()),
             "--endpoint" => out.endpoint = next_flag_val(args, &mut i, "--endpoint")?.to_string(),
             "--auth-token" => {
@@ -831,7 +843,41 @@ mod tests {
             dispatch(&s(&["agent", "--target", &t, "--render-frame", "--json"])),
             0
         );
+        assert_eq!(
+            dispatch(&s(&["learn", "--target", &t, "--query", "entry", "--json"])),
+            0
+        );
+        assert_eq!(dispatch(&s(&["pm", "status", "--target", &t, "--json"])), 0);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_mcp_args_handles_compact_flag_and_schema_registers_learn_pm() -> Result<(), String> {
+        let compact_parsed = parse_mcp_args(&s(&["--compact"]))?;
+        assert!(compact_parsed.compact);
+        assert!(compact_parsed.http_bind.is_none());
+
+        let default_parsed = parse_mcp_args(&[])?;
+        assert!(!default_parsed.compact);
+
+        let mcp_flags = schema::subcommand_flags("mcp").ok_or("missing mcp spec")?;
+        assert!(mcp_flags.contains(&"--compact"));
+
+        let learn_flags = schema::subcommand_flags("learn").ok_or("missing learn spec")?;
+        for flag in [
+            "--target",
+            "--query",
+            "--max-tokens",
+            "--min-occurrences",
+            "--json",
+        ] {
+            assert!(learn_flags.contains(&flag), "missing {flag} on learn");
+        }
+
+        let pm_flags = schema::subcommand_flags("pm").ok_or("missing pm spec")?;
+        assert!(pm_flags.contains(&"--target"));
+        assert!(pm_flags.contains(&"--json"));
+        Ok(())
     }
 }

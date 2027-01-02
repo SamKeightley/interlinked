@@ -185,6 +185,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
         description: "Serve read-only MCP JSON-RPC 2.0 server over stdio or Streamable HTTP.",
         flags: &[
             "--target",
+            "--compact",
             "--http",
             "--endpoint",
             "--auth-token",
@@ -377,6 +378,22 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
         name: "agent",
         description: "Render DEC Mode 2026 synchronized output TUI status frame with typestate, task queue, and PTY diagnostics.",
         flags: &["--target", "--render-frame", "--json"],
+    },
+    CommandSpec {
+        name: "learn",
+        description: "Build a read-only RepoKnowledgeGraph snapshot with Merkle hashes, hybrid token-budgeted retrieval, and skill distillation candidates.",
+        flags: &[
+            "--target",
+            "--query",
+            "--max-tokens",
+            "--min-occurrences",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "pm",
+        description: "Inspect a deterministic Ring-1 ProjectWorkspace snapshot (Ideon ideas, Plane cycles/modules, Leantime OKRs & <=3 WIP FocusQueue, AppFlowy FilterProxy board).",
+        flags: &["--target", "--json"],
     },
     CommandSpec {
         name: "schema",
