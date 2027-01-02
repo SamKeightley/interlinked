@@ -138,6 +138,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-creative-core"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
 name = "interlinked-crypto"
 version = "21.3.0"
 dependencies = [

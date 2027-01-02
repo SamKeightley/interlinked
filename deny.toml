@@ -55,6 +55,7 @@ exceptions = [
     { allow = ["AGPL-3.0-only"], crate = "interlinked-compositor-core" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-core" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-cortex" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-creative-core" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-crypto" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-dispatch" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-dsp" },

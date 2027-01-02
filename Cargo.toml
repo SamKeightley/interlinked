@@ -15,6 +15,7 @@ members = [
     "crates/interlinked-compositor-core",
     "crates/interlinked-core",
     "crates/interlinked-cortex",
+    "crates/interlinked-creative-core",
     "crates/interlinked-crypto",
     "crates/interlinked-dispatch",
     "crates/interlinked-dsp",
