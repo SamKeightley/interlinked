@@ -70,3 +70,19 @@ jobs:
 
       - name: Verify eval fixtures via CLI
         run: cargo run --locked -p interlinked-cli -- eval --check-fixtures
+
+  wasm-ring-b:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install wasm32-wasip1 target
+        run: rustup target add wasm32-wasip1
+
+      - name: Build Ring-B crates for wasm32-wasip1
+        run: cargo build --locked --target wasm32-wasip1 --release -p interlinked-core -p interlinked-policy -p interlinked-jit -p interlinked-gates -p drongo-syntax -p drongo-graph -p interlinked-base -p mia-ui
