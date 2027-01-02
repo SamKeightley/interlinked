@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use interlinked_core::PrefixedId;
 use interlinked_core::json::{JsonValue, parse_json};
+use interlinked_core::off_root::{AgentStoreMode, resolve_agent_data_dir};
 use interlinked_core::util::atomic_write_lf;
 use interlinked_cortex::WorkItemState;
 use interlinked_crypto::sha256_bytes;
@@ -22,7 +23,7 @@ pub(crate) use super::learn_cmd::cmd_learn;
 use super::{fail_err, fail_usage, next_flag_val, parse_csv, resolve_target};
 
 const PM_ID_EPOCH_BASE_MS: u64 = 1_700_000_000_000;
-const PM_STORE_REL: &str = ".agents/pm.json";
+const PM_STORE_FILE: &str = "pm.json";
 
 fn j_obj<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
     let mut map = BTreeMap::new();
@@ -60,6 +61,7 @@ enum PmSubcmd {
 struct PmCliArgs {
     subcmd: PmSubcmd,
     target: Option<String>,
+    off_root: bool,
     as_json: bool,
 }
 
@@ -76,6 +78,7 @@ struct ProjectedRow {
 struct PmSnapshotReport {
     mode: &'static str,
     target: String,
+    store_mode: &'static str,
     store_path: String,
     persisted: bool,
     idea_count: usize,
@@ -93,30 +96,58 @@ struct PmSnapshotReport {
     projected: Vec<ProjectedRow>,
 }
 
+#[derive(Debug, Clone)]
+struct PmStoreLoc {
+    mode: &'static str,
+    path: PathBuf,
+}
+
+fn resolve_pm_store(
+    root: &Path,
+    prefer_off_root: bool,
+    home_override: Option<&Path>,
+) -> PmStoreLoc {
+    let (store_mode, data_dir) = resolve_agent_data_dir(root, prefer_off_root, home_override);
+    let mode = match store_mode {
+        AgentStoreMode::InRepo => "in-repo",
+        AgentStoreMode::OffRoot => "off-root",
+    };
+    PmStoreLoc {
+        mode,
+        path: data_dir.join(PM_STORE_FILE),
+    }
+}
+
 pub(crate) fn cmd_pm(args: &[String]) -> i32 {
+    run_pm_with_home(args, None)
+}
+
+pub(crate) fn run_pm_with_home(args: &[String], home_override: Option<&Path>) -> i32 {
     let parsed = match parse_pm_args(args) {
         Ok(p) => p,
         Err(msg) => return fail_usage(&msg),
     };
     let root = resolve_target(parsed.target.as_deref());
+    let store = resolve_pm_store(&root, parsed.off_root, home_override);
 
     match parsed.subcmd {
-        PmSubcmd::Status => execute_pm_status(&root, parsed.as_json),
-        PmSubcmd::Demo => execute_pm_demo(&root, parsed.as_json),
+        PmSubcmd::Status => execute_pm_status(&root, &store, parsed.as_json),
+        PmSubcmd::Demo => execute_pm_demo(&root, &store, parsed.as_json),
         PmSubcmd::Idea {
             title,
             summary,
             tags,
-        } => execute_pm_idea(&root, &title, &summary, tags, parsed.as_json),
-        PmSubcmd::Promote { idea_id } => execute_pm_promote(&root, &idea_id, parsed.as_json),
-        PmSubcmd::Focus { work_item_id } => execute_pm_focus(&root, &work_item_id, parsed.as_json),
-        PmSubcmd::Done { work_item_id } => execute_pm_done(&root, &work_item_id, parsed.as_json),
+        } => execute_pm_idea(&store, &title, &summary, tags, parsed.as_json),
+        PmSubcmd::Promote { idea_id } => execute_pm_promote(&store, &idea_id, parsed.as_json),
+        PmSubcmd::Focus { work_item_id } => execute_pm_focus(&store, &work_item_id, parsed.as_json),
+        PmSubcmd::Done { work_item_id } => execute_pm_done(&store, &work_item_id, parsed.as_json),
     }
 }
 
 fn parse_pm_args(args: &[String]) -> Result<PmCliArgs, String> {
     let mut subcmd_name: Option<String> = None;
     let mut target = None;
+    let mut off_root = false;
     let mut as_json = false;
     let mut title: Option<String> = None;
     let mut summary = String::new();
@@ -130,6 +161,7 @@ fn parse_pm_args(args: &[String]) -> Result<PmCliArgs, String> {
                 subcmd_name = Some(args[i].clone());
             }
             "--target" => target = Some(next_flag_val(args, &mut i, "--target")?.to_string()),
+            "--off-root" => off_root = true,
             "--json" => as_json = true,
             "--title" => title = Some(next_flag_val(args, &mut i, "--title")?.to_string()),
             "--summary" => summary = next_flag_val(args, &mut i, "--summary")?.to_string(),
@@ -144,6 +176,7 @@ fn parse_pm_args(args: &[String]) -> Result<PmCliArgs, String> {
     Ok(PmCliArgs {
         subcmd,
         target,
+        off_root,
         as_json,
     })
 }
@@ -187,16 +220,11 @@ fn build_pm_subcmd(
     }
 }
 
-fn pm_store_path(root: &Path) -> PathBuf {
-    root.join(PM_STORE_REL)
-}
-
-fn load_pm_workspace(root: &Path) -> Result<(ProjectWorkspace, bool), String> {
-    let path = pm_store_path(root);
+fn load_pm_workspace_at(path: &Path) -> Result<(ProjectWorkspace, bool), String> {
     if !path.is_file() {
         return Ok((ProjectWorkspace::new(), false));
     }
-    let raw = fs::read_to_string(&path)
+    let raw = fs::read_to_string(path)
         .map_err(|e| format!("failed reading '{}': {e}", path.display()))?;
     let val = parse_json(&raw).map_err(|e| format!("invalid JSON in '{}': {e}", path.display()))?;
     let ws = ProjectWorkspace::from_json(&val)
@@ -204,12 +232,9 @@ fn load_pm_workspace(root: &Path) -> Result<(ProjectWorkspace, bool), String> {
     Ok((ws, true))
 }
 
-fn save_pm_workspace(root: &Path, ws: &ProjectWorkspace) -> Result<PathBuf, String> {
-    let path = pm_store_path(root);
+fn save_pm_workspace_at(path: &Path, ws: &ProjectWorkspace) -> Result<(), String> {
     let text = ws.to_json().to_pretty_string();
-    atomic_write_lf(&path, &text)
-        .map_err(|e| format!("failed writing '{}': {e}", path.display()))?;
-    Ok(path)
+    atomic_write_lf(path, &text).map_err(|e| format!("failed writing '{}': {e}", path.display()))
 }
 
 fn allocate_next_pm_id(ws: &ProjectWorkspace, prefix: &str) -> Result<PrefixedId, String> {
@@ -227,18 +252,18 @@ fn allocate_next_pm_id(ws: &ProjectWorkspace, prefix: &str) -> Result<PrefixedId
     Err(format!("unable to allocate unique '{prefix}_' identifier"))
 }
 
-fn execute_pm_status(root: &Path, as_json: bool) -> i32 {
-    let (ws, persisted) = match load_pm_workspace(root) {
+fn execute_pm_status(root: &Path, store: &PmStoreLoc, as_json: bool) -> i32 {
+    let (ws, persisted) = match load_pm_workspace_at(&store.path) {
         Ok(pair) => pair,
         Err(msg) => return fail_err(&msg),
     };
-    let report = snapshot_from_workspace(root, &ws, "status", persisted, 0);
+    let report = snapshot_from_workspace(root, store, &ws, "status", persisted, 0);
     emit_pm_snapshot(&report, as_json);
     0
 }
 
-fn execute_pm_demo(root: &Path, as_json: bool) -> i32 {
-    let report = match build_pm_demo_snapshot(root) {
+fn execute_pm_demo(root: &Path, store: &PmStoreLoc, as_json: bool) -> i32 {
+    let report = match build_pm_demo_snapshot(root, store) {
         Ok(r) => r,
         Err(msg) => return fail_err(&msg),
     };
@@ -247,13 +272,13 @@ fn execute_pm_demo(root: &Path, as_json: bool) -> i32 {
 }
 
 fn execute_pm_idea(
-    root: &Path,
+    store: &PmStoreLoc,
     title: &str,
     summary: &str,
     tags: Vec<String>,
     as_json: bool,
 ) -> i32 {
-    let (mut ws, _) = match load_pm_workspace(root) {
+    let (mut ws, _) = match load_pm_workspace_at(&store.path) {
         Ok(pair) => pair,
         Err(msg) => return fail_err(&msg),
     };
@@ -264,10 +289,9 @@ fn execute_pm_idea(
     if let Err(err) = ws.ideas.capture_idea(id.clone(), title, summary, tags) {
         return fail_err(&err.to_string());
     }
-    let path = match save_pm_workspace(root, &ws) {
-        Ok(p) => p,
-        Err(msg) => return fail_err(&msg),
-    };
+    if let Err(msg) = save_pm_workspace_at(&store.path, &ws) {
+        return fail_err(&msg);
+    }
     let stored_tags = ws
         .ideas
         .ideas()
@@ -286,25 +310,26 @@ fn execute_pm_idea(
                 "tags",
                 JsonValue::Array(stored_tags.into_iter().map(JsonValue::Str).collect()),
             ),
+            ("storeMode", JsonValue::Str(store.mode.to_string())),
             (
                 "storePath",
-                JsonValue::Str(path.to_string_lossy().replace('\\', "/")),
+                JsonValue::Str(store.path.to_string_lossy().replace('\\', "/")),
             ),
             ("ideaCount", j_usize(ws.ideas.ideas().len())),
         ]);
         println!("{}", out.to_pretty_string().trim_end());
     } else {
-        println!("pm idea captured: {id} — {title}");
+        println!("pm idea captured: {id} — {title} ({})", store.mode);
     }
     0
 }
 
-fn execute_pm_promote(root: &Path, raw_idea_id: &str, as_json: bool) -> i32 {
+fn execute_pm_promote(store: &PmStoreLoc, raw_idea_id: &str, as_json: bool) -> i32 {
     let idea_id = match PrefixedId::parse(raw_idea_id) {
         Ok(id) => id,
         Err(err) => return fail_usage(&format!("invalid idea id '{raw_idea_id}': {err}")),
     };
-    let (mut ws, _) = match load_pm_workspace(root) {
+    let (mut ws, _) = match load_pm_workspace_at(&store.path) {
         Ok(pair) => pair,
         Err(msg) => return fail_err(&msg),
     };
@@ -316,10 +341,9 @@ fn execute_pm_promote(root: &Path, raw_idea_id: &str, as_json: bool) -> i32 {
         Ok(item) => item.title.clone(),
         Err(err) => return fail_err(&err.to_string()),
     };
-    let path = match save_pm_workspace(root, &ws) {
-        Ok(p) => p,
-        Err(msg) => return fail_err(&msg),
-    };
+    if let Err(msg) = save_pm_workspace_at(&store.path, &ws) {
+        return fail_err(&msg);
+    }
 
     if as_json {
         let out = j_obj([
@@ -329,9 +353,10 @@ fn execute_pm_promote(root: &Path, raw_idea_id: &str, as_json: bool) -> i32 {
             ("workItemId", JsonValue::Str(wi_id.to_string())),
             ("id", JsonValue::Str(wi_id.to_string())),
             ("title", JsonValue::Str(title)),
+            ("storeMode", JsonValue::Str(store.mode.to_string())),
             (
                 "storePath",
-                JsonValue::Str(path.to_string_lossy().replace('\\', "/")),
+                JsonValue::Str(store.path.to_string_lossy().replace('\\', "/")),
             ),
             ("workItemCount", j_usize(ws.items.len())),
         ]);
@@ -342,12 +367,12 @@ fn execute_pm_promote(root: &Path, raw_idea_id: &str, as_json: bool) -> i32 {
     0
 }
 
-fn execute_pm_focus(root: &Path, raw_wi_id: &str, as_json: bool) -> i32 {
+fn execute_pm_focus(store: &PmStoreLoc, raw_wi_id: &str, as_json: bool) -> i32 {
     let wi_id = match PrefixedId::parse(raw_wi_id) {
         Ok(id) => id,
         Err(err) => return fail_usage(&format!("invalid work item id '{raw_wi_id}': {err}")),
     };
-    let (mut ws, _) = match load_pm_workspace(root) {
+    let (mut ws, _) = match load_pm_workspace_at(&store.path) {
         Ok(pair) => pair,
         Err(msg) => return fail_err(&msg),
     };
@@ -362,10 +387,9 @@ fn execute_pm_focus(root: &Path, raw_wi_id: &str, as_json: bool) -> i32 {
     {
         return fail_err(&err.to_string());
     }
-    let path = match save_pm_workspace(root, &ws) {
-        Ok(p) => p,
-        Err(msg) => return fail_err(&msg),
-    };
+    if let Err(msg) = save_pm_workspace_at(&store.path, &ws) {
+        return fail_err(&msg);
+    }
 
     if as_json {
         let out = j_obj([
@@ -384,9 +408,10 @@ fn execute_pm_focus(root: &Path, raw_wi_id: &str, as_json: bool) -> i32 {
                         .collect(),
                 ),
             ),
+            ("storeMode", JsonValue::Str(store.mode.to_string())),
             (
                 "storePath",
-                JsonValue::Str(path.to_string_lossy().replace('\\', "/")),
+                JsonValue::Str(store.path.to_string_lossy().replace('\\', "/")),
             ),
         ]);
         println!("{}", out.to_pretty_string().trim_end());
@@ -399,12 +424,12 @@ fn execute_pm_focus(root: &Path, raw_wi_id: &str, as_json: bool) -> i32 {
     0
 }
 
-fn execute_pm_done(root: &Path, raw_wi_id: &str, as_json: bool) -> i32 {
+fn execute_pm_done(store: &PmStoreLoc, raw_wi_id: &str, as_json: bool) -> i32 {
     let wi_id = match PrefixedId::parse(raw_wi_id) {
         Ok(id) => id,
         Err(err) => return fail_usage(&format!("invalid work item id '{raw_wi_id}': {err}")),
     };
-    let (mut ws, _) = match load_pm_workspace(root) {
+    let (mut ws, _) = match load_pm_workspace_at(&store.path) {
         Ok(pair) => pair,
         Err(msg) => return fail_err(&msg),
     };
@@ -412,10 +437,9 @@ fn execute_pm_done(root: &Path, raw_wi_id: &str, as_json: bool) -> i32 {
         return fail_err(&err.to_string());
     }
     let removed_from_focus = ws.focus.complete(&wi_id);
-    let path = match save_pm_workspace(root, &ws) {
-        Ok(p) => p,
-        Err(msg) => return fail_err(&msg),
-    };
+    if let Err(msg) = save_pm_workspace_at(&store.path, &ws) {
+        return fail_err(&msg);
+    }
 
     if as_json {
         let out = j_obj([
@@ -425,9 +449,10 @@ fn execute_pm_done(root: &Path, raw_wi_id: &str, as_json: bool) -> i32 {
             ("state", JsonValue::Str("closed".to_string())),
             ("removedFromFocus", JsonValue::Bool(removed_from_focus)),
             ("focusWip", j_usize(ws.focus.len())),
+            ("storeMode", JsonValue::Str(store.mode.to_string())),
             (
                 "storePath",
-                JsonValue::Str(path.to_string_lossy().replace('\\', "/")),
+                JsonValue::Str(store.path.to_string_lossy().replace('\\', "/")),
             ),
         ]);
         println!("{}", out.to_pretty_string().trim_end());
@@ -458,13 +483,14 @@ fn work_item_state_str(state: &WorkItemState) -> &'static str {
 
 fn snapshot_from_workspace(
     root: &Path,
+    store: &PmStoreLoc,
     ws: &ProjectWorkspace,
     mode: &'static str,
     persisted: bool,
     block_count: usize,
 ) -> PmSnapshotReport {
     let target_str = root.to_string_lossy().replace('\\', "/");
-    let store_str = pm_store_path(root).to_string_lossy().replace('\\', "/");
+    let store_str = store.path.to_string_lossy().replace('\\', "/");
     let (total_model_rows, projected) = project_active_board(ws);
     let clusters = ws.ideas.cluster_by_shared_tags();
     let idea_ids = ws.ideas.ideas().keys().map(ToString::to_string).collect();
@@ -506,6 +532,7 @@ fn snapshot_from_workspace(
     PmSnapshotReport {
         mode,
         target: target_str,
+        store_mode: store.mode,
         store_path: store_str,
         persisted,
         idea_count: ws.ideas.ideas().len(),
@@ -524,7 +551,7 @@ fn snapshot_from_workspace(
     }
 }
 
-fn build_pm_demo_snapshot(root: &Path) -> Result<PmSnapshotReport, String> {
+fn build_pm_demo_snapshot(root: &Path, store: &PmStoreLoc) -> Result<PmSnapshotReport, String> {
     let target_str = root.to_string_lossy().replace('\\', "/");
     let contract_hash = sha256_bytes(target_str.as_bytes());
     let mut ws = ProjectWorkspace::new();
@@ -534,6 +561,7 @@ fn build_pm_demo_snapshot(root: &Path) -> Result<PmSnapshotReport, String> {
     let doc = build_pm_block_doc(contract_hash);
     Ok(snapshot_from_workspace(
         root,
+        store,
         &ws,
         "demo",
         false,
@@ -855,6 +883,7 @@ fn pm_report_to_json(report: &PmSnapshotReport) -> JsonValue {
         ("ok", JsonValue::Bool(true)),
         ("mode", JsonValue::Str(report.mode.to_string())),
         ("target", JsonValue::Str(report.target.clone())),
+        ("storeMode", JsonValue::Str(report.store_mode.to_string())),
         ("storePath", JsonValue::Str(report.store_path.clone())),
         ("persisted", JsonValue::Bool(report.persisted)),
         (
@@ -918,9 +947,10 @@ fn pm_report_to_json(report: &PmSnapshotReport) -> JsonValue {
 
 fn print_pm_human(report: &PmSnapshotReport) {
     println!(
-        "pm ({}): target={} | persisted={} | ideas={} | items={} | focus={}/{} | projected={}/{} | blocks={}",
+        "pm ({}): target={} | store={} | persisted={} | ideas={} | items={} | focus={}/{} | projected={}/{} | blocks={}",
         report.mode,
         report.target,
+        report.store_mode,
         report.persisted,
         report.idea_count,
         report.work_item_count,
@@ -982,12 +1012,16 @@ mod tests {
         Ok(dir)
     }
 
-    fn create_and_promote_pm_item(dir: &Path, target: &str, title: &str) -> Result<String, String> {
+    fn create_and_promote_pm_item(
+        store_path: &Path,
+        target: &str,
+        title: &str,
+    ) -> Result<String, String> {
         assert_eq!(
             cmd_pm(&s(&["idea", "--title", title, "--target", target])),
             0
         );
-        let (ws_cur, _) = load_pm_workspace(dir)?;
+        let (ws_cur, _) = load_pm_workspace_at(store_path)?;
         let newest_idea = ws_cur
             .ideas
             .ideas()
@@ -999,7 +1033,7 @@ mod tests {
             cmd_pm(&s(&["promote", "--id", &newest_idea, "--target", target])),
             0
         );
-        let (ws_after, _) = load_pm_workspace(dir)?;
+        let (ws_after, _) = load_pm_workspace_at(store_path)?;
         let newest_wi = ws_after
             .items
             .keys()
@@ -1013,7 +1047,7 @@ mod tests {
     fn cmd_pm_readonly_default_and_persistent_lifecycle_roundtrip() -> Result<(), String> {
         let dir = temp_fixture_dir("pm-persist")?;
         let target = dir.to_string_lossy().to_string();
-        let store = pm_store_path(&dir);
+        let store = dir.join(".agents").join(PM_STORE_FILE);
 
         assert_eq!(cmd_pm(&s(&["--target", &target, "--json"])), 0);
         assert!(!store.exists());
@@ -1037,7 +1071,7 @@ mod tests {
         );
         assert!(store.is_file());
 
-        let (ws1, persisted) = load_pm_workspace(&dir)?;
+        let (ws1, persisted) = load_pm_workspace_at(&store)?;
         assert!(persisted && ws1.ideas.ideas().len() == 1);
         let idea_id = ws1
             .ideas
@@ -1053,7 +1087,7 @@ mod tests {
             ])),
             0
         );
-        let (ws2, _) = load_pm_workspace(&dir)?;
+        let (ws2, _) = load_pm_workspace_at(&store)?;
         let wi_id = ws2
             .items
             .keys()
@@ -1067,7 +1101,7 @@ mod tests {
             ])),
             0
         );
-        let (ws3, _) = load_pm_workspace(&dir)?;
+        let (ws3, _) = load_pm_workspace_at(&store)?;
         assert_eq!(ws3.focus.len(), 1);
         assert_eq!(
             ws3.items.values().next().map(|i| &i.state),
@@ -1078,7 +1112,7 @@ mod tests {
             cmd_pm(&s(&["done", "--id", &wi_id, "--target", &target, "--json"])),
             0
         );
-        let (ws4, _) = load_pm_workspace(&dir)?;
+        let (ws4, _) = load_pm_workspace_at(&store)?;
         assert!(ws4.focus.is_empty());
         assert_eq!(
             ws4.items.values().next().map(|i| &i.state),
@@ -1094,11 +1128,12 @@ mod tests {
     fn cmd_pm_focus_enforces_max_wip_limit() -> Result<(), String> {
         let dir = temp_fixture_dir("pm-wip")?;
         let target = dir.to_string_lossy().to_string();
+        let store = dir.join(".agents").join(PM_STORE_FILE);
 
         let mut focus_ids = Vec::new();
         for n in 1..=4 {
             focus_ids.push(create_and_promote_pm_item(
-                &dir,
+                &store,
                 &target,
                 &format!("Item {n}"),
             )?);
@@ -1125,8 +1160,9 @@ mod tests {
     fn cmd_pm_demo_promotes_idea_and_fills_focus_queue() -> Result<(), String> {
         let dir = temp_fixture_dir("pm-demo")?;
         let target = dir.to_string_lossy().to_string();
+        let store = resolve_pm_store(&dir, false, None);
 
-        let demo_report = build_pm_demo_snapshot(&dir)?;
+        let demo_report = build_pm_demo_snapshot(&dir, &store)?;
         assert_eq!(demo_report.idea_count, 4);
         assert_eq!(demo_report.work_item_count, 4);
         assert_eq!(demo_report.focus_items.len(), MAX_FOCUS_WIP);
@@ -1141,9 +1177,13 @@ mod tests {
             demo_json.get("mode").and_then(JsonValue::as_str),
             Some("demo")
         );
+        assert_eq!(
+            demo_json.get("storeMode").and_then(JsonValue::as_str),
+            Some("in-repo")
+        );
 
         assert_eq!(cmd_pm(&s(&["demo", "--target", &target, "--json"])), 0);
-        assert!(!pm_store_path(&dir).exists());
+        assert!(!store.path.exists());
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

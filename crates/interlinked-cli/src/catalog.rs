@@ -110,6 +110,8 @@ pub(crate) fn run_apply(repo_root: &Path, opts: &ApplyOptions) -> Result<JsonVal
             posture: opts.posture.clone(),
             emit_agents: opts.emit_agents,
             emit_commands: opts.emit_commands,
+            off_root: false,
+            home_override: None,
         },
     )?;
 

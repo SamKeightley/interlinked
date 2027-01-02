@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use interlinked_core::fs_walk::{list_repo_files, read_utf8_bounded_single_open};
 use interlinked_core::json::{JsonValue, parse_json};
+use interlinked_core::off_root::{AgentStoreMode, resolve_agent_data_dir};
 use interlinked_core::util::{atomic_write_lf, canonicalize_confined};
 use interlinked_cortex::{
     CondensedSkillArtifact, IncrementalSyncStats, RepoKnowledgeGraph, RetrievalHit,
@@ -28,8 +29,9 @@ const MAX_LEARN_FILE_BYTES: u64 = 64 * 1024;
 const MAX_LEARN_QUERY_HITS: usize = 12;
 const SNAPSHOT_EPOCH: u64 = 1;
 
-const REPO_KNOWLEDGE_REL: &str = ".agents/repo_knowledge.json";
+const REPO_KNOWLEDGE_FILE: &str = "repo_knowledge.json";
 const DEFAULT_DISTILL_OUT_REL: &str = ".agents/skills/distilled";
+const OFF_ROOT_DISTILL_OUT_REL: &str = "skills/distilled";
 
 const LEARN_SKIP_DIRS: &[&str] = &[
     ".git",
@@ -79,12 +81,14 @@ struct LearnCliArgs {
     out_dir: Option<String>,
     max_skill_tokens: usize,
     write: bool,
+    off_root: bool,
     as_json: bool,
 }
 
 #[derive(Debug, Clone)]
 struct LearnReport {
     target: String,
+    store_mode: &'static str,
     store_path: String,
     loaded_from_disk: bool,
     wrote_graph: bool,
@@ -108,6 +112,10 @@ struct LearnReport {
 }
 
 pub(crate) fn cmd_learn(args: &[String]) -> i32 {
+    run_learn_with_home(args, None)
+}
+
+pub(crate) fn run_learn_with_home(args: &[String], home_override: Option<&Path>) -> i32 {
     let parsed = match parse_learn_args(args) {
         Ok(p) => p,
         Err(msg) => return fail_usage(&msg),
@@ -117,7 +125,7 @@ pub(crate) fn cmd_learn(args: &[String]) -> i32 {
         return fail_err(&format!("target path '{}' does not exist", root.display()));
     }
 
-    let report = match build_learn_report(&root, &parsed) {
+    let report = match build_learn_report_with_home(&root, &parsed, home_override) {
         Ok(r) => r,
         Err(msg) => return fail_err(&msg),
     };
@@ -142,6 +150,7 @@ fn parse_learn_args(args: &[String]) -> Result<LearnCliArgs, String> {
         out_dir: None,
         max_skill_tokens: DEFAULT_MAX_SKILL_TOKENS,
         write: false,
+        off_root: false,
         as_json: false,
     };
     let mut i = 0;
@@ -172,6 +181,7 @@ fn parse_learn_args(args: &[String]) -> Result<LearnCliArgs, String> {
                 out.max_skill_tokens = parse_positive_usize(raw, "--max-skill-tokens")?;
             }
             "--write" => out.write = true,
+            "--off-root" => out.off_root = true,
             "--json" => out.as_json = true,
             other => return Err(format!("unknown option '{other}' for learn")),
         }
@@ -216,8 +226,20 @@ fn active_subject_paths(graph: &RepoKnowledgeGraph) -> BTreeSet<String> {
         .collect()
 }
 
-fn build_learn_report(root: &Path, args: &LearnCliArgs) -> Result<LearnReport, String> {
-    let store_path = root.join(REPO_KNOWLEDGE_REL);
+fn store_mode_label(mode: AgentStoreMode) -> &'static str {
+    match mode {
+        AgentStoreMode::InRepo => "in-repo",
+        AgentStoreMode::OffRoot => "off-root",
+    }
+}
+
+fn build_learn_report_with_home(
+    root: &Path,
+    args: &LearnCliArgs,
+    home_override: Option<&Path>,
+) -> Result<LearnReport, String> {
+    let (store_mode, data_dir) = resolve_agent_data_dir(root, args.off_root, home_override);
+    let store_path = data_dir.join(REPO_KNOWLEDGE_FILE);
     let all_files = list_repo_files(root, LEARN_SKIP_DIRS);
     let loaded = load_knowledge_graph(&store_path)?;
     let loaded_from_disk = loaded.is_some();
@@ -265,8 +287,17 @@ fn build_learn_report(root: &Path, args: &LearnCliArgs) -> Result<LearnReport, S
     };
 
     let (wrote_skills, written_skill_paths) = if args.distill_skills && args.write {
-        let written =
-            write_condensed_skills_confined(root, args.out_dir.as_deref(), &condensed_skills)?;
+        let written = if store_mode == AgentStoreMode::OffRoot && args.out_dir.is_none() {
+            fs::create_dir_all(&data_dir)
+                .map_err(|e| format!("failed creating '{}': {e}", data_dir.display()))?;
+            write_condensed_skills_confined(
+                &data_dir,
+                Some(OFF_ROOT_DISTILL_OUT_REL),
+                &condensed_skills,
+            )?
+        } else {
+            write_condensed_skills_confined(root, args.out_dir.as_deref(), &condensed_skills)?
+        };
         (true, written)
     } else {
         (false, Vec::new())
@@ -274,6 +305,7 @@ fn build_learn_report(root: &Path, args: &LearnCliArgs) -> Result<LearnReport, S
 
     Ok(LearnReport {
         target: root.to_string_lossy().replace('\\', "/"),
+        store_mode: store_mode_label(store_mode),
         store_path: store_path.to_string_lossy().replace('\\', "/"),
         loaded_from_disk,
         wrote_graph,
@@ -486,6 +518,7 @@ fn learn_report_to_json(report: &LearnReport) -> JsonValue {
     j_obj([
         ("ok", JsonValue::Bool(true)),
         ("target", JsonValue::Str(report.target.clone())),
+        ("storeMode", JsonValue::Str(report.store_mode.to_string())),
         ("storePath", JsonValue::Str(report.store_path.clone())),
         ("loadedFromDisk", JsonValue::Bool(report.loaded_from_disk)),
         ("wroteGraph", JsonValue::Bool(report.wrote_graph)),
@@ -525,8 +558,9 @@ fn learn_report_to_json(report: &LearnReport) -> JsonValue {
 
 fn print_learn_human(report: &LearnReport) {
     println!(
-        "learn: target={} | scanned={}/{} | unchanged={} updated={} drifted_removed={} | active_facts={} quarantined={} | wrote={} | hits={} ({}/{} tok) | distillations={} condensed={}",
+        "learn: target={} | store={} | scanned={}/{} | unchanged={} updated={} drifted_removed={} | active_facts={} quarantined={} | wrote={} | hits={} ({}/{} tok) | distillations={} condensed={}",
         report.target,
+        report.store_mode,
         report.scanned_files,
         report.total_repo_files,
         report.sync_stats.unchanged,
@@ -610,7 +644,7 @@ mod tests {
     fn cmd_learn_runs_read_only_skips_unchanged_and_tracks_drift() -> Result<(), String> {
         let dir = temp_fixture_dir("learn-incremental")?;
         let target = dir.to_string_lossy().to_string();
-        let store = dir.join(REPO_KNOWLEDGE_REL);
+        let store = dir.join(".agents").join(REPO_KNOWLEDGE_FILE);
 
         let ro_parsed = parse_learn_args(&s(&[
             "--target",
@@ -623,14 +657,14 @@ mod tests {
             "2",
             "--json",
         ]))?;
-        let ro_report = build_learn_report(&dir, &ro_parsed)?;
+        let ro_report = build_learn_report_with_home(&dir, &ro_parsed, None)?;
         assert!(!store.exists() && !ro_report.loaded_from_disk && !ro_report.wrote_graph);
         assert!(ro_report.scanned_files >= 2 && ro_report.active_facts >= 2);
         assert!(!ro_report.hits.is_empty() && ro_report.hit_tokens <= 600);
         assert!(!ro_report.distillations.is_empty());
 
         let write_parsed = parse_learn_args(&s(&["--target", &target, "--write", "--json"]))?;
-        let w1 = build_learn_report(&dir, &write_parsed)?;
+        let w1 = build_learn_report_with_home(&dir, &write_parsed, None)?;
         assert!(store.is_file() && w1.wrote_graph && !w1.loaded_from_disk);
         assert_eq!(w1.sync_stats.unchanged, 0);
         assert!(w1.sync_stats.updated >= 2);
@@ -656,7 +690,7 @@ mod tests {
         initial_active_facts: usize,
     ) -> Result<(), String> {
         // Second `--write` with identical files must skip all unchanged files via BLAKE3 fingerprint.
-        let w_skip = build_learn_report(dir, write_parsed)?;
+        let w_skip = build_learn_report_with_home(dir, write_parsed, None)?;
         assert!(w_skip.loaded_from_disk && w_skip.wrote_graph);
         assert!(w_skip.sync_stats.unchanged >= 2);
         assert_eq!(w_skip.sync_stats.updated, 0);
@@ -677,7 +711,7 @@ mod tests {
             Some(0)
         );
 
-        let ro2 = build_learn_report(dir, ro_parsed)?;
+        let ro2 = build_learn_report_with_home(dir, ro_parsed, None)?;
         assert!(
             ro2.loaded_from_disk && !ro2.wrote_graph && ro2.active_facts == initial_active_facts
         );
@@ -690,7 +724,7 @@ mod tests {
         .map_err(|e| e.to_string())?;
         fs::remove_file(dir.join("README.md")).map_err(|e| e.to_string())?;
 
-        let w2 = build_learn_report(dir, write_parsed)?;
+        let w2 = build_learn_report_with_home(dir, write_parsed, None)?;
         assert!(w2.loaded_from_disk && w2.wrote_graph);
         assert_eq!(w2.sync_stats.updated, 1);
         assert_eq!(w2.sync_stats.drifted_removed, 1);
@@ -717,11 +751,11 @@ mod tests {
             "300",
             "--json",
         ]))?;
-        let preview = build_learn_report(&dir, &preview_parsed)?;
+        let preview = build_learn_report_with_home(&dir, &preview_parsed, None)?;
         assert!(!preview.wrote_graph && !preview.wrote_skills);
         assert!(!preview.condensed_skills.is_empty());
         assert!(preview.written_skill_paths.is_empty());
-        assert!(!dir.join(REPO_KNOWLEDGE_REL).exists());
+        assert!(!dir.join(".agents").join(REPO_KNOWLEDGE_FILE).exists());
         assert!(!default_distill_dir.exists());
 
         let preview_json = learn_report_to_json(&preview);
@@ -741,7 +775,7 @@ mod tests {
             "320",
             "--json",
         ]))?;
-        let written = build_learn_report(&dir, &write_parsed)?;
+        let written = build_learn_report_with_home(&dir, &write_parsed, None)?;
         assert!(written.wrote_graph && written.wrote_skills);
         assert_eq!(
             written.written_skill_paths.len(),
@@ -790,7 +824,7 @@ mod tests {
             "--out",
             "../escaped-skills",
         ]))?;
-        assert!(build_learn_report(&dir, &escape_parsed).is_err());
+        assert!(build_learn_report_with_home(&dir, &escape_parsed, None).is_err());
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

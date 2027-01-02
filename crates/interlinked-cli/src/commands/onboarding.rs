@@ -17,6 +17,10 @@ use crate::init::{
 };
 
 pub(crate) fn cmd_init(args: &[String]) -> i32 {
+    cmd_init_with_home(args, None)
+}
+
+pub(crate) fn cmd_init_with_home(args: &[String], home_override: Option<PathBuf>) -> i32 {
     let mut target: Option<String> = None;
     let mut opts = InitOptions {
         packs: None,
@@ -30,6 +34,8 @@ pub(crate) fn cmd_init(args: &[String]) -> i32 {
         posture: None,
         emit_agents: None,
         emit_commands: None,
+        off_root: false,
+        home_override,
     };
     let mut as_json = false;
 
@@ -48,13 +54,15 @@ pub(crate) fn cmd_init(args: &[String]) -> i32 {
                 println!("{}", report.to_json().to_pretty_string().trim_end());
             } else {
                 println!(
-                    "Initialized interlinked v{} in {} (level=L{}, packs=[{}], domains=[{}], AGENTS.md={})",
+                    "Initialized interlinked v{} in {} (level=L{}, packs=[{}], domains=[{}], AGENTS.md={}, store={} -> {})",
                     report.config.version,
                     root.display(),
                     report.config.level.as_u8(),
                     report.config.packs.join(", "),
                     report.config.domains.join(", "),
-                    report.agents_status
+                    report.agents_status,
+                    report.store_mode,
+                    report.store_path
                 );
                 for g in &report.gates {
                     println!("  gate {}: {}", g.rel_path, gate_status_label(g.status));
@@ -103,6 +111,7 @@ fn apply_init_flag(
         }
         "--emit-agents" => opts.emit_agents = Some(true),
         "--emit-commands" => opts.emit_commands = Some(true),
+        "--off-root" => opts.off_root = true,
         "-y" | "--yes" => {}
         "--json" => *as_json = true,
         other => return Err(format!("unknown option '{other}' for init")),
