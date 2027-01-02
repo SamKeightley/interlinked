@@ -9,6 +9,8 @@
 //!   off-thread `RetirementQueue`.
 //! - [`shortcuts_ime`]: 4-tier `ShortcutResolver` with non-Latin layout fallback and
 //!   privacy-hardened `ImeResetBarrier` / `ImeQuerySnapshot` / `ImeEvent`.
+//! - [`router`]: Declarative non-OOP `DispatchRouter<M>` and deterministic HTML/TUI/JSON
+//!   `ViewNode` projections.
 
 #![forbid(unsafe_code)]
 
@@ -16,6 +18,7 @@ pub mod intent;
 pub mod mailbox;
 pub mod policy_gate;
 pub mod reducer;
+pub mod router;
 pub mod shortcuts_ime;
 
 pub use intent::{EffectEnvelope, IngressCodec, InputOrigin, Intent, Principal};
@@ -30,6 +33,10 @@ pub use reducer::{
     AuthorizedIntent, DispatchState, DispatchTx, reduce_acquire_lease, reduce_clipboard_transfer,
     reduce_command_exec, reduce_intent, reduce_set_rna_property, reduce_switch_project,
     reduce_upsert_buffer,
+};
+pub use router::{
+    DispatchRouter, RouteEntry, RouteHandler, RouteOutcome, RoutePolicy, RouteRequest, RouteStatus,
+    ViewNode, escape_html, render_view_html, render_view_tui, view_node_to_json,
 };
 pub use shortcuts_ime::{
     ImeEvent, ImeQuerySnapshot, ImeResetBarrier, KeyChord, Modifiers, ShortcutBinding,
