@@ -36,7 +36,8 @@ pub use reducer::{
 };
 pub use router::{
     DispatchRouter, RouteEntry, RouteHandler, RouteOutcome, RoutePolicy, RouteRequest, RouteStatus,
-    ViewNode, escape_html, render_view_html, render_view_tui, view_node_to_json,
+    ViewNode, escape_html, render_view_document_html, render_view_html, render_view_tui,
+    view_node_to_json,
 };
 pub use shortcuts_ime::{
     ImeEvent, ImeQuerySnapshot, ImeResetBarrier, KeyChord, Modifiers, ShortcutBinding,

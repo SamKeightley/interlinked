@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod unified_runtime;
+pub mod workstation_web_mirror;
 
 use interlinked_brain::{LocalSlmClient, LocalSlmConfig};
 use interlinked_cortex::{ModelTier, NanoUsd, TierEstimate};
@@ -19,6 +20,7 @@ pub use unified_runtime::{
     DeveloperQueryAnswer, UnifiedForgeRuntime, UnifiedForgeState, build_unified_forge_router,
     project_unified_forge_view,
 };
+pub use workstation_web_mirror::LiveWorkstationWebMirror;
 
 const FALLBACK_FAST_CONFIDENCE_PERMILLE: u16 = 900;
 const FALLBACK_FAST_COST_NANO_USD: u128 = 500;
