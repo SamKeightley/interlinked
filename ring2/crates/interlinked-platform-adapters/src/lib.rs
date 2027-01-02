@@ -8,20 +8,24 @@ use std::fmt;
 use interlinked_helper_host::HelperError;
 use interlinked_surface_proto::SurfaceProtoError;
 
+pub mod codec_helper_worker;
 pub mod gpu_fallback_shell;
 pub mod live_worker_exec;
 pub mod vsock_display_bridge;
 pub mod wan_crdt_relay;
+pub mod wan_share_session;
 
+pub use codec_helper_worker::{CodecHelperKind, CodecJobReceipt, dispatch_codec_helper_job};
 pub use gpu_fallback_shell::{
     AdaptiveFrameReceipt, AdaptiveShellBackend, DeviceFaultKind, ShellRenderTier,
 };
 pub use live_worker_exec::run_real_helper_probe;
 pub use vsock_display_bridge::{
-    GUEST_CID_MIN, GuestSurfaceMount, MAX_VSOCK_FRAME_BYTES, VirtioVsockDisplayBridge, VsockAddr,
-    VsockUrsdpFrame,
+    GUEST_CID_MIN, GuestSurfaceMount, MAX_VSOCK_FRAME_BYTES, MicroVmCompositorSession,
+    VirtioVsockDisplayBridge, VsockAddr, VsockUrsdpFrame,
 };
 pub use wan_crdt_relay::{CrdtModelTwinReplica, LwwStamp, WanRelayTicket};
+pub use wan_share_session::{WanRelayBroker, WanShareReceipt, run_wan_relayed_dual_place_session};
 
 /// Unified error type returned by Ring-2 platform adapters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +56,8 @@ pub enum AdapterError {
     MissingHelperResponse {
         helper_id: String,
     },
+    RelayIo(String),
+    MeshProtocol(String),
 }
 
 impl fmt::Display for AdapterError {
@@ -91,6 +97,8 @@ impl fmt::Display for AdapterError {
             Self::MissingHelperResponse { helper_id } => {
                 write!(f, "helper '{helper_id}' exited without a response frame")
             }
+            Self::RelayIo(msg) => write!(f, "WAN relay I/O error: {msg}"),
+            Self::MeshProtocol(msg) => write!(f, "mesh/URSDP session error: {msg}"),
         }
     }
 }
@@ -460,6 +468,149 @@ mod tests {
         );
         assert_eq!(
             supervisor.blocklist().crash_history(helper_id).len(),
+            MAX_CONSECUTIVE_CRASHES as usize
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn wan_relayed_dual_place_session_proves_pq_parity_crdt_and_kill_switch() -> TestResult {
+        let ticket = WanRelayTicket::new(
+            [0xCD; 32],
+            "https://relay.interlinked.example/v1",
+            "interlinked/ursdp/1",
+        )?;
+        let receipt = run_wan_relayed_dual_place_session(&ticket)?;
+
+        assert_eq!(receipt.ticket, ticket.encode_ticket());
+        assert!(receipt.relayed_datagrams >= 8);
+        assert_ne!(receipt.host_frame_hash, 0);
+        assert_eq!(receipt.host_frame_hash, receipt.guest_frame_hash);
+        assert!(receipt.pixel_parity);
+        assert_eq!(receipt.crdt_converged_text, "wan-relayed-crdt-converged");
+        assert!(receipt.kill_switch_revoked);
+        assert!(receipt.guest_disconnected);
+        Ok(())
+    }
+
+    #[test]
+    fn microvm_compositor_session_enforces_chrome_fanout_scanout_and_esc_cutoff() -> TestResult {
+        let remote_peer = [0x9A; 32];
+        let mut session = MicroVmCompositorSession::new([1920, 1080], remote_peer);
+
+        let vm_addr = VsockAddr::new_guest(12, 6000)?;
+        let vm_surf =
+            session.mount_vm_surface("build-vm", vm_addr, [0, 0, 1920, 1080], 10, true)?;
+        let agent_surf =
+            session.mount_sandboxed_agent_surface("coder-01", [0, 0, 800, 600], 2, true)?;
+        let remote_surf =
+            session.mount_remote_peer_surface(remote_peer, [800, 0, 640, 480], 1, true)?;
+        let local_surf =
+            session.mount_local_trusted_surface("workstation", [0, 600, 800, 480], 0, true)?;
+
+        // Qubes-style tamper-proof chrome: no non-host surface can spoof host chrome.
+        for surf in [vm_surf, agent_surf, remote_surf, local_surf] {
+            let chrome = session.chrome_for_surface(surf);
+            assert!(chrome.is_some());
+            if let Some(style) = chrome {
+                assert!(!style.can_spoof_host_chrome);
+                assert!(style.border_px >= 2);
+            }
+        }
+
+        // Unoccluded fullscreen opaque VM surface qualifies for primary plane 0 direct scanout.
+        assert_eq!(
+            session.evaluate_vm_scanout("build-vm"),
+            OffloadDecision::DirectScanout { plane_id: 0 }
+        );
+
+        // Multi-output damage fanout reaches LocalDisplay, VirtualUrsdpPeer, and HeadlessOverview.
+        let before =
+            session.commit_and_fanout(agent_surf, &[mia_gpu::DamageRect::new(0, 0, 200, 100)]);
+        assert!(before.contains_key(&session.local_output_id()));
+        assert!(before.contains_key(&session.remote_output_id()));
+        assert!(before.contains_key(&session.overview_output_id()));
+
+        // Trigger Esc kill-switch: remote virtual output is severed instantly & VM scanout revoked.
+        let epoch = session.trigger_esc_kill_switch();
+        assert_eq!(epoch, 1);
+        assert_eq!(
+            session.evaluate_vm_scanout("build-vm"),
+            OffloadDecision::CompositeRequired(OffloadRejectReason::KillSwitchRevoked)
+        );
+        assert!(
+            session
+                .scene()
+                .active_views_for_output(session.remote_output_id(), session.kill_switch())
+                .is_empty()
+        );
+
+        let after =
+            session.commit_and_fanout(local_surf, &[mia_gpu::DamageRect::new(10, 10, 100, 80)]);
+        assert!(after.contains_key(&session.local_output_id()));
+        assert!(!after.contains_key(&session.remote_output_id()));
+        assert!(after.contains_key(&session.overview_output_id()));
+        Ok(())
+    }
+
+    #[test]
+    fn codec_helper_worker_verifies_blake3_and_quarantines_after_three_crashes() -> TestResult {
+        let mut supervisor = HelperSupervisor::default();
+
+        for (kind, payload) in [
+            (CodecHelperKind::InddPreview, "brochure.indd:page=1"),
+            (CodecHelperKind::PdfOcr, "spec.pdf:dpi=300"),
+            (CodecHelperKind::RawAudioDecode, "stem.wav:48khz-f32"),
+        ] {
+            let receipt = dispatch_codec_helper_job(kind, payload, false, &mut supervisor)?;
+            assert_eq!(receipt.kind, kind);
+            assert_eq!(receipt.helper_id, kind.helper_id());
+            assert_eq!(receipt.output_blake3_hex.len(), 64);
+            assert!(!receipt.quarantined);
+        }
+
+        // Simulate 3 real OS subprocess crashes on InddPreview -> automatic blocklist quarantine.
+        for attempt in 1..=MAX_CONSECUTIVE_CRASHES {
+            let err = dispatch_codec_helper_job(
+                CodecHelperKind::InddPreview,
+                "corrupt.indd",
+                true,
+                &mut supervisor,
+            );
+            assert_eq!(
+                err,
+                Err(AdapterError::SubprocessCrashed {
+                    helper_id: CodecHelperKind::InddPreview.helper_id().to_string(),
+                    exit_code: 42,
+                    blocklisted: attempt >= MAX_CONSECUTIVE_CRASHES,
+                })
+            );
+        }
+        assert!(
+            supervisor
+                .blocklist()
+                .is_blocklisted(CodecHelperKind::InddPreview.helper_id())
+        );
+
+        // Attempt #4 is refused before spawning any child process.
+        let blocked = dispatch_codec_helper_job(
+            CodecHelperKind::InddPreview,
+            "clean-after-quarantine.indd",
+            false,
+            &mut supervisor,
+        );
+        assert_eq!(
+            blocked,
+            Err(AdapterError::HelperBlocklisted {
+                helper_id: CodecHelperKind::InddPreview.helper_id().to_string(),
+                consecutive_crashes: MAX_CONSECUTIVE_CRASHES,
+            })
+        );
+        assert_eq!(
+            supervisor
+                .blocklist()
+                .crash_history(CodecHelperKind::InddPreview.helper_id())
+                .len(),
             MAX_CONSECUTIVE_CRASHES as usize
         );
         Ok(())

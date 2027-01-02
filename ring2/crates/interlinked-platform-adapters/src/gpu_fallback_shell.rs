@@ -118,6 +118,32 @@ impl AdaptiveShellBackend {
         }
     }
 
+    /// Records a pre-rasterized RGBA8 framebuffer presentation on the active tier, or fails over
+    /// within the **same frame** to [`ShellRenderTier::CpuTierCPersistent`] on `injected_fault`
+    /// while preserving the bit-exact [`golden_frame_fnv1a`] hash.
+    pub fn present_framebuffer_or_failover(
+        &mut self,
+        rgba8: &[u8],
+        dirty_rects: usize,
+        injected_fault: Option<DeviceFaultKind>,
+    ) -> AdaptiveFrameReceipt {
+        let failed_over_this_frame = if let Some(fault) = injected_fault {
+            self.fault_history.push(fault);
+            self.active_tier = ShellRenderTier::CpuTierCPersistent;
+            true
+        } else {
+            false
+        };
+
+        let frame_hash = golden_frame_fnv1a(rgba8);
+        AdaptiveFrameReceipt {
+            tier_used: self.active_tier,
+            failed_over_this_frame,
+            frame_hash,
+            dirty_rects,
+        }
+    }
+
     /// Attempts to restore hardware GPU presentation using `api`.
     pub fn attempt_gpu_recovery(&mut self, api: BackendApi) {
         self.active_tier = match api {

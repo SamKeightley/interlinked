@@ -37,12 +37,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-base"
+version = "21.3.0"
+dependencies = [
+ "drongo-syntax",
+]
+
+[[package]]
 name = "interlinked-brain"
 version = "21.3.0"
 dependencies = [
  "interlinked-core",
  "interlinked-cortex",
 ]
+
+[[package]]
+name = "interlinked-broker"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "interlinked-core",
+ "interlinked-crypto",
+ "interlinked-sandbox",
+]
+
+[[package]]
+name = "interlinked-cad-solve"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+]
+
+[[package]]
+name = "interlinked-codec-indd"
+version = "21.3.0"
 
 [[package]]
 name = "interlinked-compositor-core"
@@ -70,6 +98,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-creative-core"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
 name = "interlinked-crypto"
 version = "21.3.0"
 
@@ -81,6 +116,13 @@ dependencies = [
  "interlinked-identity",
  "interlinked-model",
  "interlinked-policy",
+]
+
+[[package]]
+name = "interlinked-dsp"
+version = "21.3.0"
+dependencies = [
+ "interlinked-model",
 ]
 
 [[package]]
@@ -132,12 +174,25 @@ dependencies = [
 name = "interlinked-platform-adapters"
 version = "21.3.0"
 dependencies = [
+ "drongo-mesh",
  "interlinked-compositor-core",
+ "interlinked-crypto",
+ "interlinked-dispatch",
  "interlinked-helper-host",
+ "interlinked-mesh-auth",
  "interlinked-model",
  "interlinked-surface-proto",
  "mia-gpu",
  "mia-ui",
+]
+
+[[package]]
+name = "interlinked-pm"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-cortex",
+ "interlinked-model",
 ]
 
 [[package]]
@@ -151,7 +206,14 @@ dependencies = [
 name = "interlinked-ring2-shell"
 version = "21.3.0"
 dependencies = [
+ "interlinked-brain",
  "interlinked-core",
+ "interlinked-cortex",
+ "interlinked-platform-adapters",
+ "interlinked-surface-proto",
+ "mia-gpu",
+ "mia-gui",
+ "mia-ui",
 ]
 
 [[package]]
@@ -178,6 +240,30 @@ dependencies = [
 [[package]]
 name = "mia-gpu"
 version = "21.3.0"
+
+[[package]]
+name = "mia-gui"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-graph",
+ "drongo-syntax",
+ "interlinked-base",
+ "interlinked-broker",
+ "interlinked-cad-solve",
+ "interlinked-codec-indd",
+ "interlinked-core",
+ "interlinked-cortex",
+ "interlinked-creative-core",
+ "interlinked-crypto",
+ "interlinked-dispatch",
+ "interlinked-dsp",
+ "interlinked-identity",
+ "interlinked-model",
+ "interlinked-pm",
+ "mia-gpu",
+ "mia-ui",
+]
 
 [[package]]
 name = "mia-ui"

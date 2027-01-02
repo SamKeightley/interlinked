@@ -6,8 +6,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+drongo-mesh = { path = "../../../crates/drongo-mesh" }
 interlinked-compositor-core = { path = "../../../crates/interlinked-compositor-core" }
+interlinked-crypto = { path = "../../../crates/interlinked-crypto" }
+interlinked-dispatch = { path = "../../../crates/interlinked-dispatch" }
 interlinked-helper-host = { path = "../interlinked-helper-host" }
+interlinked-mesh-auth = { path = "../../../crates/interlinked-mesh-auth" }
 interlinked-model = { path = "../../../crates/interlinked-model" }
 interlinked-surface-proto = { path = "../../../crates/interlinked-surface-proto" }
 mia-gpu = { path = "../../../crates/mia-gpu" }

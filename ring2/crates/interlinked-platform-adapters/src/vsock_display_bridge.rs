@@ -5,9 +5,12 @@
 //! tamper-proof [`TrustDomain::IsolatedMicroVm`] chrome, hardware [`evaluate_direct_scanout`]
 //! evaluation, and instant [`HostKillSwitch`] disconnect.
 
+use std::collections::BTreeMap;
+
 use interlinked_compositor_core::{
-    CompositorScene, DomainChromeStyle, OffloadDecision, OffloadRejectReason, OutputId, SurfaceId,
-    SurfaceState, SurfaceView, TrustDomain, ViewId, chrome_for_domain, evaluate_direct_scanout,
+    CompositorOutput, CompositorScene, DomainChromeStyle, OffloadDecision, OffloadRejectReason,
+    OutputId, OutputKind, SurfaceId, SurfaceState, SurfaceView, TrustDomain, ViewId,
+    chrome_for_domain, evaluate_direct_scanout,
 };
 use interlinked_model::FocusEpoch;
 use interlinked_surface_proto::{HostKillSwitch, UrsdpFrame};
@@ -407,4 +410,319 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, AdapterError> {
         .try_into()
         .map_err(|_| AdapterError::InvalidVsockFrame("invalid u32 slice".to_string()))?;
     Ok(u32::from_le_bytes(arr))
+}
+
+/// Canonical output identifiers created for every [`MicroVmCompositorSession`].
+const LOCAL_OUTPUT_ID: OutputId = OutputId(1);
+const REMOTE_OUTPUT_ID: OutputId = OutputId(2);
+const OVERVIEW_OUTPUT_ID: OutputId = OutputId(3);
+
+/// Multi-surface, 3-output compositor session hosting concurrent `IsolatedMicroVm`,
+/// `SandboxedAgent`, `RemotePeer`, and `LocalTrusted` surfaces across `LocalDisplay`,
+/// `VirtualUrsdpPeer`, and `HeadlessOverview` outputs.
+#[derive(Debug, Clone)]
+pub struct MicroVmCompositorSession {
+    scene: CompositorScene,
+    kill_switch: HostKillSwitch,
+    vm_bridges: BTreeMap<String, VirtioVsockDisplayBridge>,
+    next_surface_id: u64,
+    next_view_id: u64,
+    focus_epoch: FocusEpoch,
+}
+
+impl MicroVmCompositorSession {
+    /// Creates a new multi-surface compositor session with `LocalDisplay`,
+    /// `VirtualUrsdpPeer`, and `HeadlessOverview` outputs.
+    #[must_use]
+    pub fn new(local_size: [u32; 2], remote_peer_key_id: [u8; 32]) -> Self {
+        let clamped_local = [local_size[0].max(2), local_size[1].max(2)];
+        let overview_size = [clamped_local[0] / 2, clamped_local[1] / 2];
+
+        let mut scene = CompositorScene::new();
+        scene.add_output(CompositorOutput {
+            id: LOCAL_OUTPUT_ID,
+            kind: OutputKind::LocalDisplay,
+            size_px: clamped_local,
+            scale_milli: 1000,
+        });
+        scene.add_output(CompositorOutput {
+            id: REMOTE_OUTPUT_ID,
+            kind: OutputKind::VirtualUrsdpPeer {
+                peer_key_id: remote_peer_key_id,
+            },
+            size_px: clamped_local,
+            scale_milli: 1000,
+        });
+        scene.add_output(CompositorOutput {
+            id: OVERVIEW_OUTPUT_ID,
+            kind: OutputKind::HeadlessOverview,
+            size_px: overview_size,
+            scale_milli: 1000,
+        });
+
+        Self {
+            scene,
+            kill_switch: HostKillSwitch::new(),
+            vm_bridges: BTreeMap::new(),
+            next_surface_id: 1,
+            next_view_id: 1,
+            focus_epoch: FocusEpoch::new(1),
+        }
+    }
+
+    /// Returns the canonical `LocalDisplay` [`OutputId`].
+    #[must_use]
+    pub const fn local_output_id(&self) -> OutputId {
+        LOCAL_OUTPUT_ID
+    }
+
+    /// Returns the canonical `VirtualUrsdpPeer` [`OutputId`].
+    #[must_use]
+    pub const fn remote_output_id(&self) -> OutputId {
+        REMOTE_OUTPUT_ID
+    }
+
+    /// Returns the canonical `HeadlessOverview` [`OutputId`].
+    #[must_use]
+    pub const fn overview_output_id(&self) -> OutputId {
+        OVERVIEW_OUTPUT_ID
+    }
+
+    /// Returns the underlying [`CompositorScene`].
+    #[must_use]
+    pub const fn scene(&self) -> &CompositorScene {
+        &self.scene
+    }
+
+    /// Returns the session's monotonic [`HostKillSwitch`].
+    #[must_use]
+    pub const fn kill_switch(&self) -> &HostKillSwitch {
+        &self.kill_switch
+    }
+
+    /// Mounts an isolated microVM surface over `AF_VSOCK` across all three compositor outputs.
+    pub fn mount_vm_surface(
+        &mut self,
+        vm_id: impl Into<String>,
+        addr: VsockAddr,
+        bounds_px: [i32; 4],
+        z_order: u32,
+        opaque: bool,
+    ) -> Result<SurfaceId, AdapterError> {
+        let vm_id = vm_id.into();
+        let surface_id = self.alloc_surface_id();
+        let local_view_id = self.alloc_view_id();
+
+        let bridge = VirtioVsockDisplayBridge::mount_guest_surface(
+            GuestSurfaceMount {
+                vm_id: vm_id.clone(),
+                addr,
+                output_id: LOCAL_OUTPUT_ID,
+                surface_id,
+                view_id: local_view_id,
+                bounds_px,
+                z_order,
+                opaque,
+                focus_epoch: self.focus_epoch,
+            },
+            &mut self.scene,
+        )?;
+
+        self.attach_secondary_views(surface_id, bounds_px, z_order)?;
+        self.vm_bridges.insert(vm_id, bridge);
+        Ok(surface_id)
+    }
+
+    /// Mounts a [`TrustDomain::SandboxedAgent`] surface across all three compositor outputs.
+    pub fn mount_sandboxed_agent_surface(
+        &mut self,
+        agent_id: impl Into<String>,
+        bounds_px: [i32; 4],
+        z_order: u32,
+        opaque: bool,
+    ) -> Result<SurfaceId, AdapterError> {
+        let agent_id = agent_id.into();
+        let title = format!("agent:{agent_id}");
+        self.mount_domain_surface(
+            title,
+            TrustDomain::SandboxedAgent { agent_id },
+            bounds_px,
+            z_order,
+            opaque,
+        )
+    }
+
+    /// Mounts a [`TrustDomain::RemotePeer`] surface across all three compositor outputs.
+    pub fn mount_remote_peer_surface(
+        &mut self,
+        peer_key_id: [u8; 32],
+        bounds_px: [i32; 4],
+        z_order: u32,
+        opaque: bool,
+    ) -> Result<SurfaceId, AdapterError> {
+        self.mount_domain_surface(
+            "remote-peer".to_string(),
+            TrustDomain::RemotePeer { peer_key_id },
+            bounds_px,
+            z_order,
+            opaque,
+        )
+    }
+
+    /// Mounts a [`TrustDomain::LocalTrusted`] surface across all three compositor outputs.
+    pub fn mount_local_trusted_surface(
+        &mut self,
+        title: impl Into<String>,
+        bounds_px: [i32; 4],
+        z_order: u32,
+        opaque: bool,
+    ) -> Result<SurfaceId, AdapterError> {
+        self.mount_domain_surface(
+            title.into(),
+            TrustDomain::LocalTrusted,
+            bounds_px,
+            z_order,
+            opaque,
+        )
+    }
+
+    /// Commits `damage` on `surface_id` and returns per-output damage fanout across all active
+    /// outputs (automatically excluding `VirtualUrsdpPeer` once the kill-switch is latched).
+    pub fn commit_and_fanout(
+        &mut self,
+        surface_id: SurfaceId,
+        damage: &[DamageRect],
+    ) -> BTreeMap<OutputId, Vec<DamageRect>> {
+        self.scene
+            .commit_surface_damage(surface_id, damage, &self.kill_switch)
+    }
+
+    /// Evaluates hardware direct-scanout eligibility for the named microVM on `LocalDisplay`.
+    #[must_use]
+    pub fn evaluate_vm_scanout(&self, vm_id: &str) -> OffloadDecision {
+        let Some(bridge) = self.vm_bridges.get(vm_id) else {
+            return OffloadDecision::CompositeRequired(OffloadRejectReason::SurfaceOrOutputEmpty);
+        };
+        bridge.evaluate_scanout(&self.scene, &self.kill_switch)
+    }
+
+    /// Latches the monotonic hardware `Esc` kill-switch, immediately severing the remote
+    /// `VirtualUrsdpPeer` virtual output and disconnecting all mounted VM display bridges.
+    pub fn trigger_esc_kill_switch(&mut self) -> u64 {
+        let epoch = self.kill_switch.trigger_esc_kill_switch();
+        for bridge in self.vm_bridges.values_mut() {
+            let _ = bridge.enforce_kill_switch(&mut self.scene, &self.kill_switch);
+        }
+        epoch
+    }
+
+    /// Returns the tamper-proof [`DomainChromeStyle`] assigned to `surface_id`.
+    #[must_use]
+    pub fn chrome_for_surface(&self, surface_id: SurfaceId) -> Option<DomainChromeStyle> {
+        self.scene
+            .surface(surface_id)
+            .map(|surface| chrome_for_domain(&surface.domain))
+    }
+
+    fn mount_domain_surface(
+        &mut self,
+        title: String,
+        domain: TrustDomain,
+        bounds_px: [i32; 4],
+        z_order: u32,
+        opaque: bool,
+    ) -> Result<SurfaceId, AdapterError> {
+        let chrome = chrome_for_domain(&domain);
+        if !domain.is_host_system() && (chrome.can_spoof_host_chrome || chrome.border_px < 2) {
+            return Err(AdapterError::InvalidVsockFrame(
+                "non-host surface failed tamper-proof chrome invariant".to_string(),
+            ));
+        }
+
+        let surface_id = self.alloc_surface_id();
+        let buf_w = u32::try_from(bounds_px[2]).unwrap_or(0);
+        let buf_h = u32::try_from(bounds_px[3]).unwrap_or(0);
+        self.scene.create_surface(SurfaceState {
+            id: surface_id,
+            title,
+            domain,
+            buffer_size_px: [buf_w, buf_h],
+            opaque,
+            focus_epoch: self.focus_epoch,
+            pending_damage: Vec::new(),
+        });
+
+        let local_view_id = self.alloc_view_id();
+        if !self.scene.attach_view(SurfaceView {
+            view_id: local_view_id,
+            surface_id,
+            output_id: LOCAL_OUTPUT_ID,
+            bounds_px,
+            z_order,
+            clipped: false,
+            rotated: false,
+        }) {
+            return Err(AdapterError::InvalidVsockFrame(
+                "failed to attach local surface view".to_string(),
+            ));
+        }
+        self.attach_secondary_views(surface_id, bounds_px, z_order)?;
+        Ok(surface_id)
+    }
+
+    fn attach_secondary_views(
+        &mut self,
+        surface_id: SurfaceId,
+        bounds_px: [i32; 4],
+        z_order: u32,
+    ) -> Result<(), AdapterError> {
+        let remote_view_id = self.alloc_view_id();
+        if !self.scene.attach_view(SurfaceView {
+            view_id: remote_view_id,
+            surface_id,
+            output_id: REMOTE_OUTPUT_ID,
+            bounds_px,
+            z_order,
+            clipped: false,
+            rotated: false,
+        }) {
+            return Err(AdapterError::InvalidVsockFrame(
+                "failed to attach VirtualUrsdpPeer view".to_string(),
+            ));
+        }
+
+        let overview_view_id = self.alloc_view_id();
+        let overview_bounds = [
+            bounds_px[0] / 2,
+            bounds_px[1] / 2,
+            (bounds_px[2] / 2).max(1),
+            (bounds_px[3] / 2).max(1),
+        ];
+        if !self.scene.attach_view(SurfaceView {
+            view_id: overview_view_id,
+            surface_id,
+            output_id: OVERVIEW_OUTPUT_ID,
+            bounds_px: overview_bounds,
+            z_order,
+            clipped: false,
+            rotated: false,
+        }) {
+            return Err(AdapterError::InvalidVsockFrame(
+                "failed to attach HeadlessOverview view".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn alloc_surface_id(&mut self) -> SurfaceId {
+        let id = SurfaceId(self.next_surface_id);
+        self.next_surface_id = self.next_surface_id.saturating_add(1);
+        id
+    }
+
+    fn alloc_view_id(&mut self) -> ViewId {
+        let id = ViewId(self.next_view_id);
+        self.next_view_id = self.next_view_id.saturating_add(1);
+        id
+    }
 }
