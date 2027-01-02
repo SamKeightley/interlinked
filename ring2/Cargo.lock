@@ -208,8 +208,10 @@ name = "interlinked-ring2-shell"
 version = "21.3.0"
 dependencies = [
  "interlinked-brain",
+ "interlinked-compositor-core",
  "interlinked-core",
  "interlinked-cortex",
+ "interlinked-dispatch",
  "interlinked-platform-adapters",
  "interlinked-surface-proto",
  "mia-gpu",

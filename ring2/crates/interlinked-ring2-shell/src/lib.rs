@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod unified_runtime;
+
 use interlinked_brain::{LocalSlmClient, LocalSlmConfig};
 use interlinked_cortex::{ModelTier, NanoUsd, TierEstimate};
 use interlinked_platform_adapters::{AdaptiveShellBackend, DeviceFaultKind, ShellRenderTier};
@@ -12,6 +14,11 @@ use interlinked_surface_proto::HostKillSwitch;
 use mia_gpu::{BackendApi, DamageRect, FramePresenter, ImeCandidateRect, KeyCode, WindowEvent};
 use mia_gui::WorkstationApp;
 use mia_ui::UiEngine;
+
+pub use unified_runtime::{
+    DeveloperQueryAnswer, UnifiedForgeRuntime, UnifiedForgeState, build_unified_forge_router,
+    project_unified_forge_view,
+};
 
 const FALLBACK_FAST_CONFIDENCE_PERMILLE: u16 = 900;
 const FALLBACK_FAST_COST_NANO_USD: u128 = 500;
@@ -176,6 +183,11 @@ impl LiveWorkstationHost {
     #[must_use]
     pub const fn kill_switch(&self) -> &HostKillSwitch {
         &self.kill_switch
+    }
+
+    /// Monotonically latches the host hardware `Esc` [`HostKillSwitch`] and returns the new epoch.
+    pub fn trigger_esc_kill_switch(&mut self) -> u64 {
+        self.kill_switch.trigger_esc_kill_switch()
     }
 
     /// Returns the current retained RGBA8 framebuffer bytes.
