@@ -12,19 +12,27 @@
 
 pub mod ml_dsa65;
 pub mod ml_kem768;
+pub mod slh_dsa;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 pub use ml_dsa65::{
-    ML_DSA65_PK_BYTES, ML_DSA65_SIG_BYTES, ML_DSA65_SK_BYTES, MlDsa65PublicKey, MlDsa65SecretKey,
-    MlDsa65Signature, ml_dsa65_keygen, ml_dsa65_sign, ml_dsa65_verify,
+    ML_DSA65_MAX_CONTEXT_BYTES, ML_DSA65_PK_BYTES, ML_DSA65_SIG_BYTES, ML_DSA65_SK_BYTES,
+    MlDsa65PublicKey, MlDsa65SecretKey, MlDsa65Signature, ml_dsa65_keygen, ml_dsa65_sign,
+    ml_dsa65_sign_ctx, ml_dsa65_verify, ml_dsa65_verify_ctx,
 };
 pub use ml_kem768::{
     ML_KEM768_CT_BYTES, ML_KEM768_DK_BYTES, ML_KEM768_EK_BYTES, ML_KEM768_SS_BYTES,
-    MlKem768Ciphertext, MlKem768PublicKey, MlKem768SecretKey, ml_kem768_decaps, ml_kem768_encaps,
-    ml_kem768_keygen,
+    MlKem768Ciphertext, MlKem768PublicKey, MlKem768SecretKey, ml_kem768_check_decapsulation_key,
+    ml_kem768_check_encapsulation_key, ml_kem768_checked_encaps, ml_kem768_decaps,
+    ml_kem768_encaps, ml_kem768_keygen,
+};
+pub use slh_dsa::{
+    SLH_DSA_256S_PK_BYTES, SLH_DSA_256S_SEED_BYTES, SLH_DSA_256S_SK_BYTES,
+    SLH_DSA_SHAKE_256S_SIG_BYTES, SlhDsa256sPublicKey, SlhDsa256sSecretKey, SlhDsaError,
+    SlhDsaParamSet, SlhDsaParams, verify_256s as verify_slh_dsa_256s,
 };
 
 use crate::aead::ct_eq;

@@ -244,6 +244,45 @@ fn compute_poly1305_aead_tag(
     mac.finalize()
 }
 
+/// Encrypts `buf` in place with RFC 8439 `ChaCha20-Poly1305`, returning the 16-byte tag
+/// (or `None` on ChaCha20 32-bit block counter overflow).
+#[must_use]
+pub fn chacha20_poly1305_try_seal_in_place(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    buf: &mut [u8],
+) -> Option<[u8; 16]> {
+    if !chacha20_counter_fits(1, buf.len()) {
+        return None;
+    }
+    chacha20_apply(key, 1, nonce, buf);
+    Some(compute_poly1305_aead_tag(key, nonce, aad, buf))
+}
+
+/// Verifies `tag` in constant time via [`ct_eq`] and decrypts `buf` in place.
+/// Returns `false` without mutating `buf` if authentication fails or counter overflows.
+#[must_use]
+pub fn chacha20_poly1305_open_in_place(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    buf: &mut [u8],
+    tag: &[u8; 16],
+) -> bool {
+    if !chacha20_counter_fits(1, buf.len()) {
+        return false;
+    }
+    let mut expected_tag = compute_poly1305_aead_tag(key, nonce, aad, buf);
+    let tag_ok = ct_eq(&expected_tag, tag);
+    zeroize_slice(&mut expected_tag);
+    if !tag_ok {
+        return false;
+    }
+    chacha20_apply(key, 1, nonce, buf);
+    true
+}
+
 /// Encrypts `plaintext` with RFC 8439 `ChaCha20-Poly1305` and returns `ciphertext || 16B_tag`.
 #[must_use]
 pub fn chacha20_poly1305_seal(
