@@ -75,6 +75,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-cad-solve"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+]
+
+[[package]]
 name = "interlinked-cli"
 version = "21.3.0"
 dependencies = [
@@ -93,6 +100,8 @@ dependencies = [
  "interlinked-jit",
  "interlinked-mcp",
  "interlinked-mesh-auth",
+ "interlinked-model",
+ "interlinked-pm",
  "interlinked-policy",
  "interlinked-sandbox",
  "mia-gpu",
@@ -268,6 +277,7 @@ dependencies = [
  "interlinked-dispatch",
  "interlinked-identity",
  "interlinked-model",
+ "interlinked-pm",
  "mia-gpu",
  "mia-ui",
 ]

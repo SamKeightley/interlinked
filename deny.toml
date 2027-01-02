@@ -50,6 +50,7 @@ exceptions = [
     # interlinked-* workspace crates
     { allow = ["AGPL-3.0-only"], crate = "interlinked-base" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-broker" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-cad-solve" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-cli" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-compositor-core" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-core" },

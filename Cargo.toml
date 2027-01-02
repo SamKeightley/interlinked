@@ -10,6 +10,7 @@ members = [
     "crates/drongo-syntax",
     "crates/interlinked-base",
     "crates/interlinked-broker",
+    "crates/interlinked-cad-solve",
     "crates/interlinked-cli",
     "crates/interlinked-compositor-core",
     "crates/interlinked-core",
