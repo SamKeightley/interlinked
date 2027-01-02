@@ -165,7 +165,7 @@ fn parse_gui_args(args: &[String]) -> Result<GuiCliArgs, String> {
     Ok(out)
 }
 
-fn parse_gui_tab(raw: &str) -> Result<GuiTabChoice, String> {
+pub(super) fn parse_gui_tab(raw: &str) -> Result<GuiTabChoice, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "1" | "code" | "editor" => Ok(GuiTabChoice::Code),
         "2" | "drongo" | "vcs" | "git" => Ok(GuiTabChoice::Drongo),
@@ -387,6 +387,7 @@ fn execute_gui_desktop_window(
         }
         let flow = hydrated.app.handle_window_step(events, presenter);
         let _ = persist_pm_if_dirty(&mut hydrated.app, &hydrated.pm_store_path);
+        let _ = apply_pending_vcs_action(&mut hydrated.app, root);
         flow
     }) {
         Ok(frames) => {
@@ -415,6 +416,64 @@ fn execute_gui_desktop_window(
             0
         }
         Err(msg) => emit_gui_error(&msg, args.as_json),
+    }
+}
+
+#[cfg(feature = "mia-gui")]
+pub(super) fn apply_pending_vcs_action(
+    app: &mut mia_gui::WorkstationApp,
+    target_dir: &Path,
+) -> Option<Result<String, String>> {
+    let action = app.take_pending_vcs_action()?;
+    let outcome = match action {
+        mia_gui::PendingVcsAction::StagePath(path) => {
+            drongo_git::GitWorktreeOps::stage_path(target_dir, &path)
+                .map(|()| format!("Git staged {path}"))
+        }
+        mia_gui::PendingVcsAction::UnstagePath(path) => {
+            drongo_git::GitWorktreeOps::unstage_path(target_dir, &path)
+                .map(|()| format!("Git unstaged {path}"))
+        }
+        mia_gui::PendingVcsAction::CommitStaged { message } => {
+            drongo_git::GitWorktreeOps::commit_staged(target_dir, &message).map(|short_hash| {
+                let (_, _, commit_rows) = load_git_commit_topology(target_dir);
+                app.set_commit_log_rows(commit_rows);
+                let (authors, dates) = load_git_commit_meta(target_dir);
+                app.set_commit_log_meta(authors, dates);
+                app.vcs_commit_draft.clear();
+                format!("Git committed {short_hash}: {message}")
+            })
+        }
+    };
+
+    match outcome {
+        Ok(banner) => {
+            let (branch, local, remote, unstaged, staged) = load_git_vcs_chrome(target_dir);
+            app.set_vcs_chrome(branch, local, remote, unstaged, staged);
+            app.status_banner = banner.clone();
+            app.shell.emit_notifier(mia_gui::Notifier {
+                mask: mia_gui::NotifierMask::ND_VCS,
+                action: mia_gui::NotifierAction::PropertyMutated,
+                target: None,
+            });
+            Some(Ok(banner))
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            let branch = app.vcs_branch.clone();
+            let local = app.vcs_local_branches.clone();
+            let remote = app.vcs_remote_branches.clone();
+            let unstaged = app.vcs_unstaged.clone();
+            let staged = app.vcs_staged.clone();
+            app.set_vcs_chrome(branch, local, remote, unstaged, staged);
+            app.status_banner = format!("VCS action failed: {msg}");
+            app.shell.emit_notifier(mia_gui::Notifier {
+                mask: mia_gui::NotifierMask::ND_VCS,
+                action: mia_gui::NotifierAction::PropertyMutated,
+                target: None,
+            });
+            Some(Err(msg))
+        }
     }
 }
 
@@ -1545,6 +1604,97 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    struct RaiiTempDir {
+        path: PathBuf,
+    }
+
+    impl Drop for RaiiTempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn apply_pending_vcs_action_stages_unstages_and_commits_real_git_repo() -> Result<(), String> {
+        let dir = temp_gui_dir("vcs-apply");
+        let _guard = RaiiTempDir { path: dir.clone() };
+
+        let run_git = |g_args: &[&str]| -> Result<String, String> {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(g_args)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(format!(
+                    "git {:?} failed: {}",
+                    g_args,
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+
+        let _ = run_git(&["init", "-q"])?;
+        let _ = run_git(&["config", "user.email", "mia@interlinked.local"])?;
+        let _ = run_git(&["config", "user.name", "Mia Test"])?;
+        fs::write(dir.join("notes.txt"), "hello vcs\n").map_err(|e| e.to_string())?;
+
+        let mut hydrated = hydrate_tabbed_workstation_app(&dir, 640, 360, GuiTabChoice::Drongo);
+        assert!(apply_pending_vcs_action(&mut hydrated.app, &dir).is_none());
+        assert!(hydrated.app.vcs_unstaged.contains(&"notes.txt".to_string()));
+
+        // Stage via WorkstationApp toggle + host apply helper.
+        assert_eq!(
+            hydrated.app.toggle_top_vcs_stage(),
+            Some(("notes.txt".to_string(), true))
+        );
+        let stage_res =
+            apply_pending_vcs_action(&mut hydrated.app, &dir).ok_or("expected stage outcome")??;
+        assert!(stage_res.contains("Git staged notes.txt"));
+        assert_eq!(
+            run_git(&["diff", "--cached", "--name-only"])?.trim(),
+            "notes.txt"
+        );
+        assert!(hydrated.app.vcs_staged.contains(&"notes.txt".to_string()));
+
+        // Unstage via WorkstationApp toggle + host apply helper.
+        assert_eq!(
+            hydrated.app.toggle_top_vcs_stage(),
+            Some(("notes.txt".to_string(), false))
+        );
+        let unstage_res = apply_pending_vcs_action(&mut hydrated.app, &dir)
+            .ok_or("expected unstage outcome")??;
+        assert!(unstage_res.contains("Git unstaged notes.txt"));
+        assert!(
+            run_git(&["diff", "--cached", "--name-only"])?
+                .trim()
+                .is_empty()
+        );
+
+        // Stage again and commit staged via queue_vcs_commit + apply_pending_vcs_action.
+        assert_eq!(
+            hydrated.app.toggle_top_vcs_stage(),
+            Some(("notes.txt".to_string(), true))
+        );
+        let _ = apply_pending_vcs_action(&mut hydrated.app, &dir)
+            .ok_or("expected restage outcome")??;
+        assert!(hydrated.app.queue_vcs_commit("feat: host vcs action"));
+        let commit_res = apply_pending_vcs_action(&mut hydrated.app, &dir)
+            .ok_or("expected commit outcome")??;
+        assert!(commit_res.contains("Git committed"));
+        assert!(hydrated.app.status_banner.contains("Git committed"));
+        assert!(hydrated.app.vcs_staged.is_empty());
+        assert_eq!(
+            run_git(&["log", "-1", "--format=%s"])?.trim(),
+            "feat: host vcs action"
+        );
+
         Ok(())
     }
 }

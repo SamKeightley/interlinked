@@ -458,6 +458,36 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        name: "web-mirror",
+        description: "Serve loopback-only live HTTP/1.1 + SSE mirror of Mia workstation backed by RemotePeer DispatchRouter with DNS-rebinding guards and PM auto-save.",
+        flags: &[
+            "--target",
+            "--off-root",
+            "--bind",
+            "--tab",
+            "--max-requests",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "plan",
+        description: "Build deterministic Tier-1/2/3 harness task plan with risk surfaces, verification gates, and token-budgeted skills/repo notes.",
+        flags: &[
+            "--task",
+            "--paths",
+            "--target",
+            "--off-root",
+            "--max-tokens",
+            "--max-skills",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "creative",
+        description: "Run deterministic SVG Bézier flattening (svg-demo) or clean-room IDML package manifest emission (indd-demo).",
+        flags: &["--json"],
+    },
+    CommandSpec {
         name: "schema",
         description: "Emit JSON Schema Draft 2020-12 for CLI commands.",
         flags: &["--command"],

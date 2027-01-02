@@ -5,6 +5,7 @@ mod analysis;
 mod bridge_cmd;
 mod collab_cmd;
 mod collab_live;
+mod creative_cmd;
 mod daemon_server;
 pub(crate) mod drongo_cmd;
 mod drongo_store;
@@ -14,6 +15,7 @@ pub(crate) mod learn_cmd;
 pub(crate) mod learn_pm;
 pub(crate) mod onboarding;
 mod ops;
+mod plan_cmd;
 mod protocol_ops;
 pub(crate) mod protocol_spine;
 pub(crate) mod schema;
@@ -21,6 +23,7 @@ mod share_cmd;
 mod skills_cmd;
 mod sync_self;
 pub(crate) mod v22_cmds;
+mod web_mirror_cmd;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -116,6 +119,9 @@ fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
         "share" => share_cmd::cmd_share(rest),
         "skills" => skills_cmd::cmd_skills(rest),
         "collab" => collab_cmd::cmd_collab(rest),
+        "web-mirror" => web_mirror_cmd::cmd_web_mirror(rest),
+        "plan" => plan_cmd::cmd_plan(rest),
+        "creative" => creative_cmd::cmd_creative(rest),
         other => {
             eprintln!("error: unknown command '{other}' (run `interlinked --help`)");
             2
@@ -205,6 +211,9 @@ COMMANDS:
   share           Run live URSDP dual-place sharing over post-quantum XQF3 UDP or mint WAN relay tickets (loopback-demo | host | join | wan-ticket) (--bind, --host, --max-frames, --relay-hop, --node-id, --relay, --alpn, --json)
   skills          Provision on-demand ranked skills and active repo facts within a BPE token budget (provision --query <q> [--paths <a,b>] [--target <dir>] [--off-root] [--max-tokens <n>] [--max-skills <n>] [--json])
   collab          Run live PQ XQF3 UDP collaborative chat and BLAKE3 chunked file transfer with Esc kill-switch (loopback-demo | host | send) (--bind, --out-dir, --max-events, --host, --message, --file, --channel, --json)
+  web-mirror      Serve loopback-only live HTTP/1.1 + SSE mirror of Mia workstation with RemotePeer DispatchRouter (--target, --off-root, --bind, --tab, --max-requests, --json)
+  plan            Build deterministic Tier-1/2/3 harness task plan with verification gates and token-budgeted skills (--task, --paths, --target, --off-root, --max-tokens, --max-skills, --json)
+  creative        Run deterministic vector SVG flattening or clean-room IDML package manifest demos (svg-demo | indd-demo) (--json)
   schema          Emit JSON Schema Draft 2020-12 for CLI commands (--command <name>)
   help            Show this usage guide",
         version = interlinked_core::VERSION
@@ -971,6 +980,47 @@ mod tests {
         let collab_flags = schema::subcommand_flags("collab").ok_or("missing collab spec")?;
         assert!(collab_flags.contains(&"--json"));
         assert_eq!(dispatch(&s(&["schema", "--command", "collab"])), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn command_specs_register_web_mirror_plan_and_creative() -> Result<(), String> {
+        let web_mirror_flags =
+            schema::subcommand_flags("web-mirror").ok_or("missing web-mirror spec")?;
+        for flag in [
+            "--target",
+            "--off-root",
+            "--bind",
+            "--tab",
+            "--max-requests",
+            "--json",
+        ] {
+            assert!(
+                web_mirror_flags.contains(&flag),
+                "missing {flag} on web-mirror"
+            );
+        }
+        assert_eq!(dispatch(&s(&["schema", "--command", "web-mirror"])), 0);
+
+        let plan_flags = schema::subcommand_flags("plan").ok_or("missing plan spec")?;
+        for flag in [
+            "--task",
+            "--paths",
+            "--target",
+            "--off-root",
+            "--max-tokens",
+            "--max-skills",
+            "--json",
+        ] {
+            assert!(plan_flags.contains(&flag), "missing {flag} on plan");
+        }
+        assert_eq!(dispatch(&s(&["schema", "--command", "plan"])), 0);
+
+        let creative_flags = schema::subcommand_flags("creative").ok_or("missing creative spec")?;
+        assert!(creative_flags.contains(&"--json"));
+        assert_eq!(dispatch(&s(&["schema", "--command", "creative"])), 0);
+        assert_eq!(dispatch(&s(&["creative", "svg-demo", "--json"])), 0);
+        assert_eq!(dispatch(&s(&["creative", "indd-demo", "--json"])), 0);
         Ok(())
     }
 }
