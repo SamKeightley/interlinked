@@ -2,7 +2,7 @@
 
 Phased rollout originally grounded in `stkeigh/interlinked` `main` (`dccc0c0`, v21.3.0) and the three canonical Drive archives.
 
-> **Status note (`4afbb8a`):** Historical baseline snapshot — superseded by `main` commit `4afbb8a`, which implements Phases 1–6 across 22 zero-dependency crates (with Stria renamed to Drongo in `57eab0e` / `4afbb8a`).
+> **Status note (`4afbb8a`):** Historical baseline snapshot — superseded by `main` commit `4afbb8a`, which implements Phases 1–6 across 22 zero-dependency crates (with Stria renamed to Drongo in `57eab0e` / `4afbb8a`). Live catalog counts are 40 core items, 19 stacks, 44 domains, and 23 presets. Phase 7 Command Centre remains deferred.
 
 | Phases | Domains shipped | Stacks shipped | Canonical ZIPs |
 | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ Standardize packages `SP-01`–`SP-06` on an 8-part spec template: EARS requirem
 - **Out-of-order γ-decay:** Replace floating-point bandit decay with commutative `i128`/fixed-point merges.
 - **Sandbox loopback:** Define explicit `NetworkMode` loopback profiles rather than blanket `strict-no-net` failures.
 - **Skill template paths:** Remap bundle `templates/core/skills/` to repo `templates/core/.agents/skills/`.
-- **Catalog counts:** Reconcile v21 bundle patch counts against live v21.3.0 totals (37 domains, 18 stacks).
+- **Catalog counts:** Reconcile v21 bundle patch counts against live totals (44 domains, 19 stacks).
 - **Single-source policy:** Fold legacy split JSON configs into canonical `.agents/interlinked.toml`.
 - **`unsafe` boundary:** Enforce `#![forbid(unsafe_code)]` in logic crates; isolate OS FFI strictly to `interlinked-sandbox` / `stria-fs`.
 - **Doc hub links:** Fix relative links inside `docs/drive/02-master-skills-and-frontier-research-hub.md` (resolved in commit `5e13828`).

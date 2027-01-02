@@ -2,7 +2,7 @@
 
 Stack packs extend the stack-agnostic core with language-, framework-, or platform-specific deterministic assurance gates, kill-lists, and fuzz/PBT standards.
 
-## Included Packs (18 Packs)
+## Included Packs (19 Packs)
 
 | Pack ID | Language / Compute Stack | Auto-Detect Markers | Manifest | Passive Rule | Active Skill(s) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -24,6 +24,7 @@ Stack packs extend the stack-agnostic core with language-, framework-, or platfo
 | `wasm-wasi` | WebAssembly / WASI | `*.wit`, Wasm targets | [`wasm-wasi/pack.json`](./wasm-wasi/pack.json) | [`rules/wasm-wasi.md`](./wasm-wasi/rules/wasm-wasi.md) | [`skills/wasm-wasi-assurance/SKILL.md`](./wasm-wasi/skills/wasm-wasi-assurance/SKILL.md) |
 | `nix-and-hermetic-builds` | Nix / Bazel hermetic builds | `flake.nix`, `MODULE.bazel` | [`nix-and-hermetic-builds/pack.json`](./nix-and-hermetic-builds/pack.json) | [`rules/nix-and-hermetic-builds.md`](./nix-and-hermetic-builds/rules/nix-and-hermetic-builds.md) | [`skills/hermetic-build-audit/SKILL.md`](./nix-and-hermetic-builds/skills/hermetic-build-audit/SKILL.md), [`skills/nix-and-hermetic-builds-assurance/SKILL.md`](./nix-and-hermetic-builds/skills/nix-and-hermetic-builds-assurance/SKILL.md) |
 | `functional-typed` | OCaml / Haskell / Gleam / F# / Scala | `dune-project`, `*.cabal`, `gleam.toml` | [`functional-typed/pack.json`](./functional-typed/pack.json) | [`rules/functional-typed.md`](./functional-typed/rules/functional-typed.md) | [`skills/functional-typed-assurance/SKILL.md`](./functional-typed/skills/functional-typed-assurance/SKILL.md) |
+| `react-native-modern` | React Native / Expo (JSI, Fabric, Hermes) | `metro.config.js`, `react-native.config.js`, `app.config.ts` | [`react-native-modern/pack.json`](./react-native-modern/pack.json) | — | [`skills/react-native-jsi-fabric/SKILL.md`](./react-native-modern/skills/react-native-jsi-fabric/SKILL.md) |
 
 ## How a Pack Is Structured
 

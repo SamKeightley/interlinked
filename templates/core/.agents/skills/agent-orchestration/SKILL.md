@@ -21,7 +21,7 @@ Fan-out mechanics for opted-in, disjoint shards. Planning, blast radius, and evi
    - Stamp every worker brief with a **Goal-Ancestry Envelope** (`Root Goal -> Parent Task ID -> Leased Globs + Acceptance Oracle`) and land shared types/schemas before workers start.
 
 2. **Wave 1 — Disjoint workers & MAST Liveness/Receipt Invariants:**
-   - Spawn isolated workers (or `.claude/agents/interlinked-worker.md`) from the generated briefs.
+   - Spawn isolated workers (or `.agents/agents/interlinked-worker.md`) from the generated briefs.
    - Each worker claims a lease: `interlinked tasks claim --id <id> --owner <agent> --owner-pid <pid> --files "<globs>"`, edits only leased globs, runs `Single → Affected` via `interlinked run --target . -- <cmd>`, and closes with `interlinked tasks done --id <id> --evidence "..."`.
    - **MAST Post-Edit Runner Receipt & Persisted-State Liveness:** Require an observed test/gate runner summary *after* the worker's final edit before `tasks done` (blocking premature completion), and forbid prose-only `"waiting"`/`"running"` status claims without a live persisted run ID, timer ID, or task-ledger blocker ID.
    - Compiled workspaces: private build dirs per worker, or a single-writer build lock.
