@@ -881,6 +881,20 @@ pub fn ml_dsa65_sign(sk: &MlDsa65SecretKey, msg: &[u8], rnd: &[u8; 32]) -> MlDsa
     sign_mu(sk, &mu, rnd)
 }
 
+/// FIPS 204 Algorithm 7 (`ML-DSA.Sign_internal`) over pre-framed `m_prime` for NIST ACVP KATs.
+#[doc(hidden)]
+#[must_use]
+pub fn ml_dsa65_sign_internal(
+    sk: &MlDsa65SecretKey,
+    m_prime: &[u8],
+    rnd: &[u8; 32],
+) -> MlDsa65Signature {
+    let tr = &sk.as_bytes()[64..128];
+    let mut mu = [0u8; 64];
+    shake256_squeezed(&[tr, m_prime], &mut mu);
+    sign_mu(sk, &mu, rnd)
+}
+
 /// Signs `msg` under `sk` with FIPS 204 pure-mode context framing
 /// (`M' = 0x00 || len(ctx) || ctx || msg`, `ctx.len() <= 255`).
 pub fn ml_dsa65_sign_ctx(
@@ -962,6 +976,21 @@ fn verify_mu(pk: &MlDsa65PublicKey, mu: &[u8; 64], sig: &MlDsa65Signature) -> bo
 #[must_use]
 pub fn ml_dsa65_verify(pk: &MlDsa65PublicKey, msg: &[u8], sig: &MlDsa65Signature) -> bool {
     ml_dsa65_verify_ctx(pk, msg, b"", sig)
+}
+
+/// FIPS 204 Algorithm 8 (`ML-DSA.Verify_internal`) over pre-framed `m_prime` for NIST ACVP KATs.
+#[doc(hidden)]
+#[must_use]
+pub fn ml_dsa65_verify_internal(
+    pk: &MlDsa65PublicKey,
+    m_prime: &[u8],
+    sig: &MlDsa65Signature,
+) -> bool {
+    let mut tr = [0u8; 64];
+    shake256_squeezed(&[pk.as_bytes()], &mut tr);
+    let mut mu = [0u8; 64];
+    shake256_squeezed(&[&tr, m_prime], &mut mu);
+    verify_mu(pk, &mu, sig)
 }
 
 /// Verifies a `3,309`-byte NIST FIPS 204 `ML-DSA-65` signature `sig` against `pk`, `msg`, and
