@@ -482,3 +482,115 @@ fn incremental_sync_files_skips_unchanged_updates_modified_drifts_deleted_and_ro
 
     Ok(())
 }
+
+#[test]
+fn ingest_conversation_turn_redacts_all_secrets_and_classifies_cues() {
+    let mut graph = RepoKnowledgeGraph::new();
+    let aws = format!("AKIA{}", "1234567890ABCDEF");
+    let gh = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2");
+    let oai = format!("sk-proj-{}", "AbCdEfGhIjKlMnOpQrSt12");
+    let pem = format!("-----BEGIN {}-----", "RSA PRIVATE KEY");
+    let transcript = format!(
+        "- Root cause: leaked {gh} and {aws} in debug middleware\n\
+         - Decision: isolate signing behind {pem} hardware enclave boundary\n\
+         - Lesson: never log {oai} in trace spans\n"
+    );
+
+    let ids =
+        graph.ingest_conversation_turn(42, "crates/auth/src/lib.rs", hash_byte(0x7a), &transcript);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(graph.active_count(), 3);
+
+    let kinds: Vec<DistilledFactKind> = graph.facts().iter().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            DistilledFactKind::BugRootCause,
+            DistilledFactKind::ArchitectureDecision,
+            DistilledFactKind::ConversationLesson,
+        ]
+    );
+
+    for fact in graph.facts() {
+        assert!(
+            interlinked_core::secrets::scan_secrets(&fact.summary).is_empty(),
+            "secret leaked into graph fact: {}",
+            fact.summary
+        );
+        assert!(!fact.summary.contains(&aws));
+        assert!(!fact.summary.contains(&gh));
+        assert!(!fact.summary.contains(&oai));
+        assert!(!fact.summary.contains("RSA PRIVATE KEY"));
+        assert!(fact.summary.contains("[REDACTED_SECRET]"));
+    }
+
+    // Fallback summary when no explicit cue lines appear.
+    let fallback_ids = graph.ingest_conversation_turn(
+        43,
+        "crates/auth/src/session.rs",
+        hash_byte(0x7b),
+        "Session cookies use HttpOnly and SameSite strict flags",
+    );
+    assert_eq!(fallback_ids.len(), 1);
+    assert_eq!(
+        graph.facts().last().map(|f| f.kind),
+        Some(DistilledFactKind::ConversationLesson)
+    );
+}
+
+#[test]
+fn ingest_commit_lesson_classifies_commits_redacts_secrets_and_caps_paths_at_four() {
+    let mut graph = RepoKnowledgeGraph::new();
+    let slack = format!("xoxb-{}", "1234567890-abcdef123456");
+    let many_paths = vec![
+        "crates/net/src/a.rs".to_string(),
+        "crates/net/src/b.rs".to_string(),
+        "crates/net/src/c.rs".to_string(),
+        "crates/net/src/d.rs".to_string(),
+        "crates/net/src/e.rs".to_string(),
+    ];
+
+    let fix_ids = graph.ingest_commit_lesson(
+        100,
+        "fix(net): guard replay window against expired nonces",
+        &many_paths,
+        &format!("Scrubbed leaked token {slack} from error diagnostics"),
+    );
+    assert_eq!(fix_ids.len(), 4);
+    for fact in graph.facts() {
+        assert_eq!(fact.kind, DistilledFactKind::BugRootCause);
+        assert!(interlinked_core::secrets::scan_secrets(&fact.summary).is_empty());
+        assert!(!fact.summary.contains(&slack));
+        assert!(fact.summary.contains("[REDACTED_SECRET]"));
+    }
+    assert!(
+        graph
+            .facts()
+            .iter()
+            .all(|f| f.subject_path != "crates/net/src/e.rs")
+    );
+
+    let arch_ids = graph.ingest_commit_lesson(
+        101,
+        "feat(cortex): introduce dynamic skill provisioner",
+        &["crates/interlinked-cortex/src/skill_provisioner.rs".to_string()],
+        "Rank embedded catalog skills using hybrid lexical, path, and SimHash scoring",
+    );
+    assert_eq!(arch_ids.len(), 1);
+    assert_eq!(
+        graph.facts().last().map(|f| f.kind),
+        Some(DistilledFactKind::ArchitectureDecision)
+    );
+
+    let refactor_ids = graph.ingest_commit_lesson(
+        102,
+        "refactor(mcp): extract tool schema helpers",
+        &["crates/interlinked-mcp/src/server/tools.rs".to_string()],
+        "Split helper builders to stay under max file lines",
+    );
+    assert_eq!(refactor_ids.len(), 1);
+    assert_eq!(
+        graph.facts().last().map(|f| f.kind),
+        Some(DistilledFactKind::HotFilePattern)
+    );
+}

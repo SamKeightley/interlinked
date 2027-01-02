@@ -17,7 +17,7 @@ const MAX_QUERY_HITS: usize = 24;
 const MAX_CACHE_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SCAN_FILES: usize = 64;
 const MAX_SCAN_FILE_BYTES: u64 = 64 * 1024;
-const REPO_KNOWLEDGE_REL: &str = ".agents/repo_knowledge.json";
+pub(super) const REPO_KNOWLEDGE_REL: &str = ".agents/repo_knowledge.json";
 
 const SCAN_SKIP_DIRS: &[&str] = &[
     ".git",
@@ -150,7 +150,7 @@ fn parse_knowledge_args(args: Option<&JsonValue>) -> Result<KnowledgeArgs, ToolC
     })
 }
 
-fn resolve_confined_target_dir(
+pub(super) fn resolve_confined_target_dir(
     repo_root: &Path,
     raw_target: &str,
 ) -> Result<PathBuf, ToolCallError> {
@@ -229,7 +229,7 @@ fn is_scannable_knowledge_file(rel: &str) -> bool {
     EXTS.iter().any(|ext| rel.ends_with(ext))
 }
 
-fn hit_to_json(hit: &RetrievalHit) -> JsonValue {
+pub(super) fn hit_to_json(hit: &RetrievalHit) -> JsonValue {
     let mut obj = BTreeMap::new();
     obj.insert("fact_id".to_string(), JsonValue::Str(hit.fact_id.clone()));
     obj.insert(
@@ -275,7 +275,7 @@ fn skill_to_json(skill: &CondensedSkillArtifact) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-fn usize_to_json(value: usize) -> JsonValue {
+pub(super) fn usize_to_json(value: usize) -> JsonValue {
     JsonValue::Int(i64::try_from(value).unwrap_or(i64::MAX))
 }
 

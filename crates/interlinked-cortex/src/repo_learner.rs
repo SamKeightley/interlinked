@@ -8,6 +8,9 @@ use std::fmt;
 use interlinked_core::json::JsonValue;
 use interlinked_crypto::{blake3_hash, sha256_bytes};
 
+#[path = "repo_learner_distill.rs"]
+mod distill;
+
 use crate::CortexError;
 use crate::token_budget::estimate_bpe_tokens;
 
@@ -517,6 +520,32 @@ impl RepoKnowledgeGraph {
         ingested
     }
 
+    /// Scans and redacts secrets from a conversation transcript using `interlinked_core::secrets`
+    /// and distills concise architecture decisions, bug root causes, and engineering lessons
+    /// into active graph facts (falling back to a bounded summary when no explicit cue matches).
+    pub fn ingest_conversation_turn(
+        &mut self,
+        epoch: u64,
+        subject_path: &str,
+        merkle_hash: [u8; 32],
+        transcript: &str,
+    ) -> Vec<String> {
+        distill::ingest_conversation_turn_impl(self, epoch, subject_path, merkle_hash, transcript)
+    }
+
+    /// Redacts secrets from a commit subject and summary, classifies fix/bug/revert commits as
+    /// `BugRootCause` and architecture/feat/refactor commits as `ArchitectureDecision` or
+    /// `HotFilePattern`, and ingests a compact fact per primary path (up to 4 paths).
+    pub fn ingest_commit_lesson(
+        &mut self,
+        epoch: u64,
+        commit_subject: &str,
+        changed_paths: &[String],
+        summary: &str,
+    ) -> Vec<String> {
+        distill::ingest_commit_lesson_impl(self, epoch, commit_subject, changed_paths, summary)
+    }
+
     fn ingest_inline_markers(
         &mut self,
         norm_path: &str,
@@ -672,7 +701,7 @@ impl RepoKnowledgeGraph {
     }
 }
 
-fn normalize_subject_path(subject_path: &str) -> String {
+pub(super) fn normalize_subject_path(subject_path: &str) -> String {
     subject_path
         .trim()
         .replace('\\', "/")
@@ -1283,11 +1312,11 @@ fn sanitize_yaml_single_line(raw: &str, max_chars: usize) -> String {
     clip_chars_exact(&clean, max_chars)
 }
 
-fn sanitize_single_line(raw: &str) -> String {
+pub(super) fn sanitize_single_line(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn clip_chars(raw: &str, max_chars: usize) -> String {
+pub(super) fn clip_chars(raw: &str, max_chars: usize) -> String {
     let mut out = String::new();
     for (idx, ch) in raw.chars().enumerate() {
         if idx >= max_chars {
