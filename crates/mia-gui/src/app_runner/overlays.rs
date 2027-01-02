@@ -6,6 +6,7 @@ use super::{STARTER_EDITOR_PATH, STARTER_EDITOR_SOURCE};
 use crate::planar_mesh::{AreaId, RegionSlot, ScreenOverrideMode, SpaceKind};
 use crate::shell::WorkstationShell;
 use crate::space_agent::{AgentMode, QuickAskEphemeralReceipt, SpacePart, WorkerTypestate};
+use crate::space_vcs::{VCS_BRANCH_COL_PX, VCS_GRAPH_COL_PX, VCS_GRAPH_HEADER_PX, VCS_WIP_ROW_PX};
 
 const TAB_START_LOGICAL_X: f32 = 8.0;
 const TAB_WIDTH_LOGICAL: f32 = 124.0;
@@ -24,7 +25,7 @@ const EDITOR_NAV_ROW_STRIDE_LOGICAL: f32 = 19.0;
 /// Canonical 5-tab tool order across the top workstation tab strip.
 pub const TOOL_TABS: [(SpaceKind, &str, u32); 5] = [
     (SpaceKind::Editor, "1: Code", 0x61AF_EFFF),
-    (SpaceKind::Vcs, "2: Drongo", 0x98C3_79FF),
+    (SpaceKind::Vcs, "2: Drongo", 0x3DCC_C7FF),
     (SpaceKind::Agent, "3: Agent", 0xC678_DDFF),
     (SpaceKind::Terminal, "4: Terminal", 0xE5C0_7BFF),
     (SpaceKind::CommandCentre, "5: Command", 0x56B6_C2FF),
@@ -91,16 +92,54 @@ pub fn hit_test_editor_nav_file_index(
     (idx < file_count.min(EDITOR_NAV_MAX_FILES)).then_some(idx)
 }
 
+const VCS_NAV_PAD_LOGICAL: f32 = 6.0;
+const VCS_NAV_ROW_LOGICAL: f32 = 18.0;
+const VCS_NAV_SECTION_LOGICAL: f32 = 16.0;
+const VCS_NAV_BRANCH_CAP: usize = 6;
+const VCS_NAV_LAYER_CAP: usize = 5;
+
+fn vcs_nav_shown(count: usize, cap: usize) -> usize {
+    count.min(cap)
+}
+
+fn vcs_nav_branch_rows(count: usize) -> usize {
+    vcs_nav_shown(count, VCS_NAV_BRANCH_CAP).max(1)
+}
+
+fn vcs_nav_layer_origin_logical(local_count: usize, remote_count: usize) -> f32 {
+    VCS_NAV_PAD_LOGICAL
+        + VCS_NAV_ROW_LOGICAL
+        + VCS_NAV_SECTION_LOGICAL
+        + (vcs_nav_branch_rows(local_count) as f32) * VCS_NAV_ROW_LOGICAL
+        + VCS_NAV_SECTION_LOGICAL
+        + (vcs_nav_branch_rows(remote_count) as f32) * VCS_NAV_ROW_LOGICAL
+        + VCS_NAV_SECTION_LOGICAL
+        + VCS_NAV_ROW_LOGICAL
+        + VCS_NAV_SECTION_LOGICAL * 3.0
+}
+
 /// Hit-tests `(px, py)` against DAW layer rows inside the `2: Drongo` left navigation sidebar.
 #[must_use]
 pub fn hit_test_vcs_nav_layer_index(
     px: i32,
     py: i32,
     nav_rect_px: [i32; 4],
-    layer_count: usize,
+    counts: (usize, usize, usize),
     scale: f32,
 ) -> Option<usize> {
-    hit_test_editor_nav_file_index(px, py, nav_rect_px, layer_count.min(5), scale)
+    let (local_count, remote_count, layer_count) = counts;
+    let [nx, ny, nw, nh] = nav_rect_px;
+    if layer_count == 0 || px < nx || px >= nx + nw || py < ny || py >= ny + nh {
+        return None;
+    }
+    let s = scale.max(0.25);
+    let rel_y_logical = ((py - ny) as f32) / s;
+    let origin = vcs_nav_layer_origin_logical(local_count, remote_count);
+    if rel_y_logical < origin {
+        return None;
+    }
+    let idx = ((rel_y_logical - origin) / VCS_NAV_ROW_LOGICAL).floor() as usize;
+    (idx < layer_count.min(VCS_NAV_LAYER_CAP)).then_some(idx)
 }
 
 pub(super) struct OverlayBuildCtx<'a> {
@@ -108,6 +147,13 @@ pub(super) struct OverlayBuildCtx<'a> {
     pub(super) repo_title: &'a str,
     pub(super) status_banner: &'a str,
     pub(super) commit_log_rows: &'a [String],
+    pub(super) commit_authors: &'a [String],
+    pub(super) commit_dates: &'a [String],
+    pub(super) vcs_branch: &'a str,
+    pub(super) vcs_local_branches: &'a [String],
+    pub(super) vcs_remote_branches: &'a [String],
+    pub(super) vcs_unstaged: &'a [String],
+    pub(super) vcs_staged: &'a [String],
     pub(super) prompt_draft: &'a mut String,
     pub(super) focused_area: AreaId,
     pub(super) show_quick_ask_hud: bool,
@@ -358,15 +404,23 @@ fn render_single_area_overlay(
     let kind = area.active_space();
     let is_focused = area_id == ctx.focused_area;
     let hdr_rect = area.region(RegionSlot::Header).rect_px;
+    let tool_rect = area.region(RegionSlot::ToolHeader).rect_px;
     let nav_rect = area.region(RegionSlot::Navigation).rect_px;
     let main_rect = area.region(RegionSlot::Main).rect_px;
+    let insp_rect = area.region(RegionSlot::Inspector).rect_px;
     let foot_rect = area.region(RegionSlot::Footer).rect_px;
 
     render_area_header(ui, ctx, (area_id, kind, is_focused, hdr_rect));
+    if kind == SpaceKind::Vcs && tool_rect[3] >= 12 {
+        render_vcs_toolbar(ui, ctx, tool_rect);
+    }
     if nav_rect[2] >= 48 {
         render_area_nav(ui, ctx, (area_id, kind, nav_rect));
     }
     render_area_main(ui, ctx, (area_id, kind, is_focused, main_rect));
+    if kind == SpaceKind::Vcs && insp_rect[2] >= 48 {
+        render_vcs_commit_panel(ui, ctx, insp_rect);
+    }
     if foot_rect[3] >= 12 {
         render_area_footer(ui, ctx, (area_id, kind, foot_rect));
     }
@@ -386,7 +440,7 @@ fn render_area_header(
     };
     let (badge, accent) = match kind {
         SpaceKind::Editor => ("CODE EDITOR", 0x61AF_EFFF),
-        SpaceKind::Vcs => ("DRONGO VCS", 0x98C3_79FF),
+        SpaceKind::Vcs => ("COMMIT GRAPH", 0x3DCC_C7FF),
         SpaceKind::Agent => ("AGENT CHAT", 0xC678_DDFF),
         SpaceKind::Terminal => ("TERMINAL", 0xE5C0_7BFF),
         SpaceKind::CommandCentre => ("COMMAND CENTRE", 0x56B6_C2FF),
@@ -395,7 +449,7 @@ fn render_area_header(
     let reserved_chars = badge.len() + focus_tag.len() + 6;
     let detail_budget =
         max_chars_for_width(hdr_logical_w, 13.0, 32.0).saturating_sub(reserved_chars);
-    let detail = area_header_detail(ctx.shell, aid, kind);
+    let detail = area_header_detail(ctx, aid, kind);
     let title = sanitize_ascii_line(&detail, detail_budget);
     let key = format!("area_hdr_{}", aid.0);
 
@@ -427,26 +481,55 @@ fn render_area_header(
     );
 }
 
-fn area_header_detail(shell: &WorkstationShell, aid: AreaId, kind: SpaceKind) -> String {
+fn area_header_detail(ctx: &OverlayBuildCtx<'_>, aid: AreaId, kind: SpaceKind) -> String {
     match kind {
-        SpaceKind::Editor => shell
+        SpaceKind::Editor => ctx
+            .shell
             .editor(aid)
             .and_then(|e| e.active_path())
             .unwrap_or(STARTER_EDITOR_PATH)
             .to_owned(),
-        SpaceKind::Vcs => format!(
-            "Topological Commit DAG ({} commits) + DAW Layer Mixer",
-            shell.vcs.state().visible_lanes.len().max(1)
-        ),
-        SpaceKind::Agent => match shell.agent.mode {
+        SpaceKind::Vcs => format!("{}  /  {}", ctx.repo_title, ctx.vcs_branch),
+        SpaceKind::Agent => match ctx.shell.agent.mode {
             AgentMode::DivergePlanL0 => {
                 "Architect Diverge (L0) -- Speculative Swimlanes".to_owned()
             }
             AgentMode::ConvergeExecute => "Architect Converge -- Verified Execution".to_owned(),
         },
         SpaceKind::Terminal => "Integrated VT500 Shell & Subprocess Stream".to_owned(),
-        SpaceKind::CommandCentre => "Workspace Command Centre (Phase-7 Plugin Seam)".to_owned(),
+        SpaceKind::CommandCentre => "Workspace Command Centre".to_owned(),
     }
+}
+
+fn render_vcs_toolbar(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rect_px: [i32; 4]) {
+    place_at_px_rect(
+        ui,
+        "vcs_toolbar",
+        rect_px,
+        ctx.scale,
+        VisualStyle::solid(0x2326_2EFF),
+        |ui| {
+            let mut row_spec = BoxSpec::row()
+                .fill()
+                .gap(14.0)
+                .align_center()
+                .clipped(true, true);
+            row_spec.pad = [12.0, 4.0, 16.0, 4.0];
+            ui.row(row_spec, |ui| {
+                ui.label_styled("Undo", 12.0, 0x8B93_A7FF);
+                ui.label_styled("Redo", 12.0, 0x8B93_A7FF);
+                ui.label_styled("|", 12.0, 0x3A40_4CFF);
+                ui.label_styled("Pull", 12.0, 0xD6D9_E0FF);
+                ui.label_styled("Push", 12.0, 0xD6D9_E0FF);
+                ui.label_styled("|", 12.0, 0x3A40_4CFF);
+                ui.label_styled("Branch", 12.0, 0xD6D9_E0FF);
+                ui.label_styled("Stash", 12.0, 0xD6D9_E0FF);
+                ui.label_styled("Pop", 12.0, 0xD6D9_E0FF);
+                ui.spacer();
+                ui.label_styled(ctx.vcs_branch, 12.0, 0x3DCC_C7FF);
+            });
+        },
+    );
 }
 
 fn render_area_nav(
@@ -462,16 +545,20 @@ fn render_area_nav(
         &key,
         rect_px,
         ctx.scale,
-        VisualStyle::solid(0x161A_24FF),
+        VisualStyle::solid(if kind == SpaceKind::Vcs {
+            0x1B1E_26FF
+        } else {
+            0x161A_24FF
+        }),
         |ui| {
             ui.col(
                 BoxSpec::col()
                     .fill()
                     .pad_all(6.0)
-                    .gap(2.0)
+                    .gap(if kind == SpaceKind::Vcs { 0.0 } else { 2.0 })
                     .clipped(true, true),
                 |ui| match kind {
-                    SpaceKind::Vcs => emit_vcs_nav_labels(ui, ctx.shell, nav_chars),
+                    SpaceKind::Vcs => emit_vcs_nav_labels(ui, ctx, nav_chars),
                     SpaceKind::Editor => emit_editor_nav_labels(ui, ctx.shell, aid, nav_chars),
                     SpaceKind::Agent => emit_agent_nav_labels(ui, ctx.shell, nav_chars),
                     SpaceKind::Terminal => emit_terminal_nav_labels(ui, ctx.shell, aid),
@@ -482,35 +569,74 @@ fn render_area_nav(
     );
 }
 
-fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, max_chars: usize) {
-    let st = shell.vcs.state();
-    single_line_row(ui, 18.0, "DAW LAYERS", 12.0, 0x98C3_79FF);
-    for (idx, layer) in st.layers.iter().take(5).enumerate() {
-        let (state_badge, col) = if layer.muted {
-            ("[M]", 0x6E73_8DFF)
-        } else if layer.solo {
-            ("[S]", 0xE5C0_7BFF)
-        } else {
-            ("[ON]", 0xCAD3_F5FF)
-        };
-        let raw = format!(
-            "T{idx} {} {state_badge} ({})",
-            layer.name,
-            layer.deltas.len()
-        );
-        let row = sanitize_ascii_line(&raw, max_chars);
-        single_line_row(ui, 18.0, &row, 12.0, col);
-    }
-    ui.spacer();
-    let mix = sanitize_ascii_line(
-        &format!(
-            "Clean:{} Forks:{}",
-            st.clean_merged_count,
-            st.superposition_cards.len()
-        ),
-        max_chars,
+fn emit_vcs_nav_labels(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, max_chars: usize) {
+    single_line_row(
+        ui,
+        VCS_NAV_ROW_LOGICAL,
+        "Filter branches",
+        11.5,
+        0x6E73_8DFF,
     );
-    single_line_row(ui, 17.0, &mix, 11.5, 0xA5AD_CBFF);
+    emit_vcs_nav_section(ui, "LOCAL");
+    emit_vcs_branch_rows(
+        ui,
+        ctx.vcs_local_branches,
+        ctx.vcs_branch,
+        max_chars,
+        0x3DCC_C7FF,
+    );
+    emit_vcs_nav_section(ui, "REMOTE");
+    emit_vcs_branch_rows(ui, ctx.vcs_remote_branches, "", max_chars, 0x7C6B_F2FF);
+    emit_vcs_nav_section(ui, "PULL REQUESTS");
+    single_line_row(ui, VCS_NAV_ROW_LOGICAL, "  (none)", 12.0, 0x6E73_8DFF);
+    emit_vcs_nav_section(ui, "ISSUES");
+    emit_vcs_nav_section(ui, "TEAMS");
+    emit_vcs_nav_section(ui, "LAYERS");
+    emit_vcs_layer_rows(ui, ctx.shell, max_chars);
+}
+
+fn emit_vcs_nav_section(ui: &mut UiBuilder<'_>, title: &str) {
+    single_line_row(ui, VCS_NAV_SECTION_LOGICAL, title, 11.0, 0x8B93_A7FF);
+}
+
+fn emit_vcs_branch_rows(
+    ui: &mut UiBuilder<'_>,
+    branches: &[String],
+    current: &str,
+    max_chars: usize,
+    accent: u32,
+) {
+    if branches.is_empty() {
+        single_line_row(ui, VCS_NAV_ROW_LOGICAL, "  (none)", 12.0, 0x6E73_8DFF);
+        return;
+    }
+    for name in branches.iter().take(VCS_NAV_BRANCH_CAP) {
+        let active = !current.is_empty() && name == current;
+        let prefix = if active { "* " } else { "  " };
+        let row = sanitize_ascii_line(&format!("{prefix}{name}"), max_chars);
+        let col = if active { accent } else { 0xD6D9_E0FF };
+        single_line_row(ui, VCS_NAV_ROW_LOGICAL, &row, 12.0, col);
+    }
+}
+
+fn emit_vcs_layer_rows(ui: &mut UiBuilder<'_>, shell: &WorkstationShell, max_chars: usize) {
+    let st = shell.vcs.state();
+    if st.layers.is_empty() {
+        single_line_row(ui, VCS_NAV_ROW_LOGICAL, "  work", 12.0, 0xD6D9_E0FF);
+        return;
+    }
+    for layer in st.layers.iter().take(VCS_NAV_LAYER_CAP) {
+        let (badge, col) = if layer.muted {
+            ("M", 0x6E73_8DFF)
+        } else if layer.solo {
+            ("S", 0xE5C0_7BFF)
+        } else {
+            ("L", 0x5DCA_A5FF)
+        };
+        let raw = format!("  [{badge}] {}", layer.name);
+        let row = sanitize_ascii_line(&raw, max_chars);
+        single_line_row(ui, VCS_NAV_ROW_LOGICAL, &row, 12.0, col);
+    }
 }
 
 fn emit_editor_nav_labels(
@@ -662,25 +788,9 @@ fn render_area_main(
 
     match kind {
         SpaceKind::Vcs => {
-            let lane_gutter = (42.0 * scale).round() as i32;
-            let text_rect = [
-                rect_px[0] + lane_gutter,
-                rect_px[1],
-                (rect_px[2] - lane_gutter).max(0),
-                rect_px[3],
-            ];
-            let shell = ctx.shell;
-            let log_rows = ctx.commit_log_rows;
-            place_at_px_rect(
-                ui,
-                &key,
-                text_rect,
-                scale,
-                VisualStyle::solid(0x1C22_2CFF),
-                |ui| {
-                    emit_vcs_main_rows(ui, shell, log_rows, text_rect, scale);
-                },
-            );
+            place_at_px_rect(ui, &key, rect_px, scale, VisualStyle::default(), |ui| {
+                emit_vcs_main_rows(ui, ctx, rect_px, scale);
+            });
         }
         SpaceKind::Editor => {
             if is_focused && !ctx.show_quick_ask_hud {
@@ -733,75 +843,378 @@ fn render_area_main(
 
 fn emit_vcs_main_rows(
     ui: &mut UiBuilder<'_>,
-    shell: &WorkstationShell,
-    commit_log_rows: &[String],
+    ctx: &OverlayBuildCtx<'_>,
     text_rect_px: [i32; 4],
     scale: f32,
 ) {
-    let st = shell.vcs.state();
+    let st = ctx.shell.vcs.state();
     let top = st.top_row as usize;
-    let row_h_logical = VCS_DAG_ROW_HEIGHT_PX / scale;
-    let max_rows = ((text_rect_px[3] as f32) / VCS_DAG_ROW_HEIGHT_PX)
+    let row_h = VCS_DAG_ROW_HEIGHT_PX / scale;
+    let header_h = (VCS_GRAPH_HEADER_PX as f32) / scale;
+    let reserved = ((VCS_GRAPH_HEADER_PX + VCS_WIP_ROW_PX) as f32).max(1.0);
+    let max_rows = (((text_rect_px[3] as f32) - reserved) / VCS_DAG_ROW_HEIGHT_PX)
         .floor()
         .max(1.0) as usize;
-    let logical_w = (text_rect_px[2] as f32) / scale;
-    let max_chars = max_chars_for_width(logical_w, 13.0, 28.0).max(20);
+    let cols = vcs_column_widths(text_rect_px[2], scale);
+    let msg_chars = max_chars_for_width(cols.message, 13.0, 12.0).max(12);
 
-    let mut col_spec = BoxSpec::col().fill().gap(0.0).clipped(true, true);
-    col_spec.pad = [8.0, 0.0, 16.0, 0.0];
-
-    ui.col(col_spec, |ui| {
+    ui.col(BoxSpec::col().fill().gap(0.0).clipped(true, true), |ui| {
+        emit_vcs_column_header(ui, cols, header_h);
+        emit_vcs_wip_row(ui, ctx, cols, row_h);
         if st.visible_lanes.is_empty() {
-            single_line_row(
+            emit_vcs_commit_row(
                 ui,
-                row_h_logical,
-                "c00 [HEAD -> main] workspace clean",
-                13.0,
-                0xA6DA_95FF,
+                cols,
+                row_h,
+                VcsCommitDraw {
+                    branch: "main",
+                    subject: "workspace clean",
+                    sha: "",
+                    is_head: true,
+                },
             );
-            single_line_row(
+            emit_vcs_commit_row(
                 ui,
-                row_h_logical,
-                "c01 [root] initial repository snapshot",
-                13.0,
-                0xA5AD_CBFF,
+                cols,
+                row_h,
+                VcsCommitDraw {
+                    branch: "",
+                    subject: "initial repository snapshot",
+                    sha: "",
+                    is_head: false,
+                },
             );
         } else {
             for slice in st.visible_lanes.iter().skip(top).take(max_rows) {
                 let idx = slice.row as usize;
-                let summary = commit_log_rows.get(idx).map_or_else(
-                    || {
-                        let tag = if slice.row == 0 { "HEAD" } else { "commit" };
-                        format!(
-                            "c{:02} [lane {} | {} active] {tag}",
-                            slice.row,
-                            slice.commit_col,
-                            slice.active_cols.len()
-                        )
+                let raw = ctx
+                    .commit_log_rows
+                    .get(idx)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let parsed = parse_commit_log_row(raw, slice.row == 0);
+                let subject = sanitize_ascii_line(parsed.subject, msg_chars);
+                let branch = if parsed.is_head { ctx.vcs_branch } else { "" };
+                emit_vcs_commit_row(
+                    ui,
+                    cols,
+                    row_h,
+                    VcsCommitDraw {
+                        branch,
+                        subject: &subject,
+                        sha: parsed.sha,
+                        is_head: parsed.is_head,
                     },
-                    |s| sanitize_ascii_line(s, max_chars),
                 );
-                let col = if slice.row == 0 {
-                    0xA6DA_95FF
-                } else {
-                    0xD8DE_E9FF
-                };
-                single_line_row(ui, row_h_logical, &summary, 13.0, col);
             }
         }
-        for card in st.superposition_cards.iter().take(2) {
-            let fork_txt = sanitize_ascii_line(
-                &format!(
-                    "SUPERPOSITION FORK sym#{:x} -- variant {}/{}",
-                    card.symbol_id.0 & 0xFFFF,
-                    card.selected_variant + 1,
-                    card.variants.len()
-                ),
-                max_chars,
-            );
-            single_line_row(ui, row_h_logical, &fork_txt, 12.5, 0xE5C0_7BFF);
-        }
     });
+}
+
+#[derive(Clone, Copy)]
+struct VcsColumnWidths {
+    branch: f32,
+    graph: f32,
+    message: f32,
+    sha: f32,
+}
+
+fn vcs_column_widths(main_w_px: i32, scale: f32) -> VcsColumnWidths {
+    let logical_w = (main_w_px as f32) / scale.max(0.25);
+    let branch = (VCS_BRANCH_COL_PX as f32).min((logical_w / 3.0).max(48.0));
+    let graph = (VCS_GRAPH_COL_PX as f32).min((logical_w - branch).max(24.0));
+    let sha = 72.0_f32.min((logical_w - branch - graph).max(36.0) * 0.22);
+    let message = (logical_w - branch - graph - sha).max(48.0);
+    VcsColumnWidths {
+        branch,
+        graph,
+        message,
+        sha,
+    }
+}
+
+fn emit_vcs_column_header(ui: &mut UiBuilder<'_>, cols: VcsColumnWidths, row_h: f32) {
+    ui.row(
+        BoxSpec::row()
+            .fill_x()
+            .with_height(Sizing::Fixed(row_h))
+            .align_center()
+            .clipped(true, true),
+        |ui| {
+            emit_vcs_fixed_label(
+                ui,
+                cols.branch,
+                "  BRANCH / TAG",
+                11.0,
+                0x8B93_A7FF,
+                0x1B1E_26FF,
+            );
+            emit_vcs_fixed_label(ui, cols.graph, "GRAPH", 11.0, 0x8B93_A7FF, 0x1B1E_26FF);
+            emit_vcs_grow_label(ui, "COMMIT MESSAGE", 11.0, 0x8B93_A7FF, 0x1B1E_26FF);
+            emit_vcs_fixed_label(ui, cols.sha, "SHA", 11.0, 0x8B93_A7FF, 0x1B1E_26FF);
+        },
+    );
+}
+
+fn emit_vcs_wip_row(
+    ui: &mut UiBuilder<'_>,
+    ctx: &OverlayBuildCtx<'_>,
+    cols: VcsColumnWidths,
+    row_h: f32,
+) {
+    let dirty = ctx.vcs_unstaged.len() + ctx.vcs_staged.len();
+    let msg = if dirty == 0 {
+        "WIP  clean working tree".to_owned()
+    } else {
+        format!("WIP  {dirty} uncommitted change(s)")
+    };
+    ui.row(
+        BoxSpec::row()
+            .fill_x()
+            .with_height(Sizing::Fixed(row_h))
+            .align_center()
+            .clipped(true, true),
+        |ui| {
+            emit_vcs_fixed_label(ui, cols.branch, "  WIP", 12.0, 0xE5C0_7BFF, 0x252A_34FF);
+            emit_vcs_graph_spacer(ui, cols.graph);
+            emit_vcs_grow_label(ui, &msg, 12.5, 0xE5C0_7BFF, 0x252A_34FF);
+            emit_vcs_fixed_label(ui, cols.sha, "", 12.0, 0x8B93_A7FF, 0x252A_34FF);
+        },
+    );
+}
+
+struct VcsCommitDraw<'a> {
+    branch: &'a str,
+    subject: &'a str,
+    sha: &'a str,
+    is_head: bool,
+}
+
+fn emit_vcs_commit_row(
+    ui: &mut UiBuilder<'_>,
+    cols: VcsColumnWidths,
+    row_h: f32,
+    draw: VcsCommitDraw<'_>,
+) {
+    let bg = if draw.is_head {
+        0x2A33_40FF
+    } else {
+        0x2124_2CFF
+    };
+    ui.row(
+        BoxSpec::row()
+            .fill_x()
+            .with_height(Sizing::Fixed(row_h))
+            .align_center()
+            .clipped(true, true),
+        |ui| {
+            emit_vcs_branch_pill(ui, cols.branch, draw.branch, draw.is_head, bg);
+            emit_vcs_graph_spacer(ui, cols.graph);
+            let msg_col = if draw.is_head {
+                0xF4F7_FBFF
+            } else {
+                0xD6D9_E0FF
+            };
+            emit_vcs_grow_label(ui, draw.subject, 12.5, msg_col, bg);
+            emit_vcs_fixed_label(ui, cols.sha, draw.sha, 12.0, 0x8B93_A7FF, bg);
+        },
+    );
+}
+
+fn emit_vcs_branch_pill(ui: &mut UiBuilder<'_>, width: f32, branch: &str, is_head: bool, bg: u32) {
+    ui.row(
+        (
+            BoxSpec::row()
+                .with_width(Sizing::Fixed(width))
+                .fill_y()
+                .align_center()
+                .clipped(true, true),
+            VisualStyle::solid(bg),
+        ),
+        |ui| {
+            if branch.is_empty() {
+                return;
+            }
+            let fill = if is_head { 0x3DCC_C7FF } else { 0x7C6B_F2FF };
+            ui.panel(
+                "vcs_branch_pill",
+                (
+                    BoxSpec::row()
+                        .with_height(Sizing::Fixed(16.0))
+                        .pad_xy(6.0, 1.0)
+                        .align_center(),
+                    VisualStyle::solid(fill).radius(8.0),
+                ),
+                |ui| {
+                    ui.label_styled(branch, 11.0, 0x1115_1CFF);
+                },
+            );
+        },
+    );
+}
+
+fn emit_vcs_graph_spacer(ui: &mut UiBuilder<'_>, width: f32) {
+    ui.row(
+        BoxSpec::row()
+            .with_width(Sizing::Fixed(width))
+            .fill_y()
+            .clipped(true, true),
+        |_| {},
+    );
+}
+
+fn emit_vcs_fixed_label(
+    ui: &mut UiBuilder<'_>,
+    width: f32,
+    text: &str,
+    font_size_px: f32,
+    color_rgba: u32,
+    bg: u32,
+) {
+    ui.row(
+        (
+            BoxSpec::row()
+                .with_width(Sizing::Fixed(width))
+                .fill_y()
+                .align_center()
+                .clipped(true, true),
+            VisualStyle::solid(bg),
+        ),
+        |ui| {
+            ui.label_styled(text, font_size_px, color_rgba);
+        },
+    );
+}
+
+fn emit_vcs_grow_label(
+    ui: &mut UiBuilder<'_>,
+    text: &str,
+    font_size_px: f32,
+    color_rgba: u32,
+    bg: u32,
+) {
+    ui.row(
+        (
+            BoxSpec::row()
+                .fill_x()
+                .fill_y()
+                .align_center()
+                .clipped(true, true),
+            VisualStyle::solid(bg),
+        ),
+        |ui| {
+            ui.label_styled(text, font_size_px, color_rgba);
+        },
+    );
+}
+
+struct ParsedCommitRow<'a> {
+    sha: &'a str,
+    subject: &'a str,
+    is_head: bool,
+}
+
+fn parse_commit_log_row(raw: &str, fallback_head: bool) -> ParsedCommitRow<'_> {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 7 && trimmed.as_bytes()[..7].iter().all(u8::is_ascii_hexdigit) {
+        let sha = &trimmed[..7];
+        let rest = trimmed[7..].trim();
+        if let Some(subject) = rest.strip_prefix("[HEAD]") {
+            return ParsedCommitRow {
+                sha,
+                subject: subject.trim(),
+                is_head: true,
+            };
+        }
+        return ParsedCommitRow {
+            sha,
+            subject: rest,
+            is_head: fallback_head,
+        };
+    }
+    ParsedCommitRow {
+        sha: "",
+        subject: if trimmed.is_empty() {
+            "commit"
+        } else {
+            trimmed
+        },
+        is_head: fallback_head,
+    }
+}
+
+fn render_vcs_commit_panel(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rect_px: [i32; 4]) {
+    let max_chars = max_chars_for_width((rect_px[2] as f32) / ctx.scale, 12.0, 16.0).max(12);
+    let top = ctx.shell.vcs.state().top_row as usize;
+    let raw = ctx
+        .commit_log_rows
+        .get(top)
+        .map(String::as_str)
+        .unwrap_or("");
+    let parsed = parse_commit_log_row(raw, top == 0);
+    let author = ctx
+        .commit_authors
+        .get(top)
+        .map(String::as_str)
+        .unwrap_or("local");
+    let date = ctx.commit_dates.get(top).map(String::as_str).unwrap_or("");
+    place_at_px_rect(
+        ui,
+        "vcs_commit_panel",
+        rect_px,
+        ctx.scale,
+        VisualStyle::solid(0x1B1E_26FF),
+        |ui| {
+            ui.col(
+                BoxSpec::col()
+                    .fill()
+                    .pad_all(8.0)
+                    .gap(3.0)
+                    .clipped(true, true),
+                |ui| {
+                    emit_vcs_commit_panel_body(ui, ctx, parsed, author, date, max_chars);
+                },
+            );
+        },
+    );
+}
+
+fn emit_vcs_commit_panel_body(
+    ui: &mut UiBuilder<'_>,
+    ctx: &OverlayBuildCtx<'_>,
+    parsed: ParsedCommitRow<'_>,
+    author: &str,
+    date: &str,
+    max_chars: usize,
+) {
+    single_line_row(ui, 16.0, "COMMIT", 11.0, 0x8B93_A7FF);
+    let sha_line = sanitize_ascii_line(parsed.sha, max_chars);
+    single_line_row(ui, 18.0, &sha_line, 12.5, 0x3DCC_C7FF);
+    let subject = sanitize_ascii_line(parsed.subject, max_chars);
+    single_line_row(ui, 18.0, &subject, 12.5, 0xF4F7_FBFF);
+    let meta = sanitize_ascii_line(&format!("{author}  {date}"), max_chars);
+    single_line_row(ui, 16.0, &meta, 11.5, 0x8B93_A7FF);
+    ui.spacer();
+    let unstaged_h = format!("UNSTAGED FILES ({})", ctx.vcs_unstaged.len());
+    single_line_row(ui, 16.0, &unstaged_h, 11.0, 0x8B93_A7FF);
+    emit_vcs_file_rows(ui, ctx.vcs_unstaged, max_chars, 0xE5C0_7BFF);
+    let staged_h = format!("STAGED FILES ({})", ctx.vcs_staged.len());
+    single_line_row(ui, 16.0, &staged_h, 11.0, 0x8B93_A7FF);
+    emit_vcs_file_rows(ui, ctx.vcs_staged, max_chars, 0x5DCA_A5FF);
+    ui.spacer();
+    single_line_row(ui, 16.0, "COMMIT MESSAGE", 11.0, 0x8B93_A7FF);
+    single_line_row(ui, 18.0, &subject, 12.0, 0xD6D9_E0FF);
+}
+
+fn emit_vcs_file_rows(ui: &mut UiBuilder<'_>, files: &[String], max_chars: usize, color: u32) {
+    if files.is_empty() {
+        single_line_row(ui, 16.0, "  (none)", 11.5, 0x6E73_8DFF);
+        return;
+    }
+    for path in files.iter().take(6) {
+        let row = sanitize_ascii_line(&format!("  {path}"), max_chars);
+        single_line_row(ui, 16.0, &row, 11.5, color);
+    }
 }
 
 fn emit_editor_main_rows(
@@ -1047,7 +1460,7 @@ fn emit_command_centre_main(
             ui,
             19.0,
             &sanitize_ascii_line(
-                "Dedicated tab hosting the polymorphic SpaceCommandCentre plugin seam (Phase 7).",
+                "Workspace rail, living-spec CONTRACT_DRIFT badges, and CollabNode review capsules.",
                 max_chars,
             ),
             13.0,
@@ -1111,9 +1524,10 @@ fn render_area_footer(
             )
         }
         SpaceKind::Vcs => format!(
-            "Top Commit Row: {}  |  Total Commits Loaded: {}  |  Mouse Wheel: Scroll DAG",
-            ctx.shell.vcs.state().top_row,
-            ctx.shell.vcs.state().visible_lanes.len()
+            "{}  |  {} commits  |  WIP {}  |  Scroll graph",
+            ctx.vcs_branch,
+            ctx.shell.vcs.state().visible_lanes.len(),
+            ctx.vcs_unstaged.len() + ctx.vcs_staged.len()
         ),
         SpaceKind::Agent => format!(
             "WAL Deltas: {}  |  Enter: Submit Prompt  |  Alt+/: Ephemeral Quick-Ask",

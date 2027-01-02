@@ -385,11 +385,12 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     },
 ];
 
+pub(crate) fn command_spec(name: &str) -> Option<&'static CommandSpec> {
+    COMMAND_SPECS.iter().find(|spec| spec.name == name)
+}
+
 pub(crate) fn subcommand_flags(name: &str) -> Option<&'static [&'static str]> {
-    COMMAND_SPECS
-        .iter()
-        .find(|spec| spec.name == name)
-        .map(|spec| spec.flags)
+    command_spec(name).map(|spec| spec.flags)
 }
 
 pub(crate) fn build_cli_schema(filter: Option<&str>) -> Option<JsonValue> {

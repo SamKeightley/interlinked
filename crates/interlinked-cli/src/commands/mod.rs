@@ -39,15 +39,21 @@ pub(crate) fn dispatch(args: &[String]) -> i32 {
         .take_while(|a| a.as_str() != "--")
         .any(|a| a == "--help" || a == "-h")
     {
-        print_help();
-        return 0;
+        return print_command_help(cmd);
     }
 
     match cmd.as_str() {
-        "--help" | "-h" | "help" => {
+        "--help" | "-h" => {
             print_help();
             0
         }
+        "help" => match rest.first().map(String::as_str) {
+            Some("--help" | "-h") | None => {
+                print_help();
+                0
+            }
+            Some(sub) => print_command_help(sub),
+        },
         "--version" | "-V" | "version" => cmd_version(rest),
         "init" => onboarding::cmd_init(rest),
         "inspect" => onboarding::cmd_inspect(rest),
@@ -103,6 +109,31 @@ fn dispatch_analysis_or_ops(cmd: &str, rest: &[String]) -> i32 {
             2
         }
     }
+}
+
+fn print_command_help(cmd: &str) -> i32 {
+    if matches!(cmd, "--help" | "-h" | "help") {
+        print_help();
+        return 0;
+    }
+    let Some(spec) = schema::command_spec(cmd) else {
+        eprintln!("error: unknown command '{cmd}' (run `interlinked --help`)");
+        return 2;
+    };
+    println!("interlinked {cmd} — {}", spec.description);
+    println!();
+    println!("USAGE:");
+    println!("  interlinked {cmd} [options]");
+    if !spec.flags.is_empty() {
+        println!();
+        println!("OPTIONS:");
+        for flag in spec.flags {
+            println!("  {flag}");
+        }
+    }
+    println!();
+    println!("Run `interlinked --help` for the full command list.");
+    0
 }
 
 fn print_help() {
@@ -788,6 +819,10 @@ mod tests {
             dispatch(&s(&["bridge", "pin-info", "--target", &t, "--json"])),
             0
         );
+        assert_eq!(dispatch(&s(&["drongo", "--help"])), 0);
+        assert_eq!(dispatch(&s(&["gui", "--help"])), 0);
+        assert_eq!(dispatch(&s(&["quotient", "--help"])), 0);
+        assert_eq!(dispatch(&s(&["help", "drongo"])), 0);
         assert_eq!(
             dispatch(&s(&["gui", "--target", &t, "--headless-frame", "--json"])),
             0

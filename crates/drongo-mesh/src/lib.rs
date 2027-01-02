@@ -10,6 +10,7 @@
 pub mod dtn;
 pub mod gossip;
 pub mod stun_dht;
+pub mod transport;
 pub mod wire;
 
 use std::fmt;
@@ -27,6 +28,7 @@ pub use stun_dht::{
     build_stun_binding_request, kademlia_bucket_index, parse_stun_binding_response,
     repo_dht_target, xor_distance,
 };
+pub use transport::{MeshUdpSocket, loopback_mesh_roundtrip, probe_default_stun};
 pub use wire::{
     ChannelTag, DEFAULT_INTENT_LEASE_TTL_SECS, DEFAULT_MAX_P2_QUEUE_BYTES,
     MAX_INTENT_LEASE_TTL_SECS, PriorityFrameQueue, ReceivePriority, SemanticIntentLease, WireFrame,
@@ -63,6 +65,7 @@ pub enum MeshError {
         expires_at_ms: u64,
     },
     DtnObjectHashMismatch,
+    Io(String),
 }
 
 impl fmt::Display for MeshError {
@@ -109,6 +112,7 @@ impl fmt::Display for MeshError {
             Self::DtnObjectHashMismatch => {
                 f.write_str("dtn:// bundle embedded CAS object failed BLAKE3 ObjectId verification")
             }
+            Self::Io(msg) => write!(f, "mesh UDP I/O failed: {msg}"),
         }
     }
 }

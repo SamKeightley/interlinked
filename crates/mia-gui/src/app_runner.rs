@@ -70,6 +70,13 @@ pub struct WorkstationApp {
     pub status_banner: String,
     pub repo_title: String,
     pub commit_log_rows: Vec<String>,
+    pub commit_authors: Vec<String>,
+    pub commit_dates: Vec<String>,
+    pub vcs_branch: String,
+    pub vcs_local_branches: Vec<String>,
+    pub vcs_remote_branches: Vec<String>,
+    pub vcs_unstaged: Vec<String>,
+    pub vcs_staged: Vec<String>,
     pub viewport_px: [u32; 2],
     pub scale_factor: f32,
     pub vcs_area: AreaId,
@@ -177,6 +184,13 @@ impl WorkstationApp {
             status_banner,
             repo_title: "interlinked".to_owned(),
             commit_log_rows: Vec::new(),
+            commit_authors: Vec::new(),
+            commit_dates: Vec::new(),
+            vcs_branch: "main".to_owned(),
+            vcs_local_branches: vec!["main".to_owned()],
+            vcs_remote_branches: vec!["origin/main".to_owned()],
+            vcs_unstaged: Vec::new(),
+            vcs_staged: Vec::new(),
             viewport_px,
             scale_factor: 1.0,
             vcs_area,
@@ -210,6 +224,39 @@ impl WorkstationApp {
     /// Populates human-readable commit history rows (`"<short_sha> <subject>"`) for `2: Drongo`.
     pub fn set_commit_log_rows(&mut self, rows: Vec<String>) {
         self.commit_log_rows = rows;
+        self.overlay_dirty = true;
+    }
+
+    /// Populates author and relative-date columns aligned with [`Self::commit_log_rows`].
+    pub fn set_commit_log_meta(&mut self, authors: Vec<String>, dates: Vec<String>) {
+        self.commit_authors = authors
+            .into_iter()
+            .map(|s| sanitize_ascii_line(&s, 32))
+            .collect();
+        self.commit_dates = dates
+            .into_iter()
+            .map(|s| sanitize_ascii_line(&s, 24))
+            .collect();
+        self.overlay_dirty = true;
+    }
+
+    /// Populates GitKraken-style branch lists and working-tree file status for `2: Drongo`.
+    pub fn set_vcs_chrome(
+        &mut self,
+        branch: impl Into<String>,
+        local_branches: Vec<String>,
+        remote_branches: Vec<String>,
+        unstaged: Vec<String>,
+        staged: Vec<String>,
+    ) {
+        self.vcs_branch = sanitize_ascii_line(&branch.into(), 48);
+        self.vcs_local_branches = sanitize_branch_list(local_branches);
+        self.vcs_remote_branches = sanitize_branch_list(remote_branches);
+        self.vcs_unstaged = sanitize_branch_list(unstaged);
+        self.vcs_staged = sanitize_branch_list(staged);
+        if self.vcs_local_branches.is_empty() {
+            self.vcs_local_branches.push(self.vcs_branch.clone());
+        }
         self.overlay_dirty = true;
     }
 
@@ -490,9 +537,17 @@ impl WorkstationApp {
             }
             SpaceKind::Vcs => {
                 let mut layers = self.shell.vcs.state().layers.clone();
-                if let Some(idx) =
-                    hit_test_vcs_nav_layer_index(ix, iy, nav_rect, layers.len(), self.scale_factor)
-                    && let Some(layer) = layers.get_mut(idx)
+                if let Some(idx) = hit_test_vcs_nav_layer_index(
+                    ix,
+                    iy,
+                    nav_rect,
+                    (
+                        self.vcs_local_branches.len(),
+                        self.vcs_remote_branches.len(),
+                        layers.len(),
+                    ),
+                    self.scale_factor,
+                ) && let Some(layer) = layers.get_mut(idx)
                 {
                     layer.muted = !layer.muted;
                     let msg_txt = format!(
@@ -1025,6 +1080,13 @@ impl WorkstationApp {
             repo_title: &self.repo_title,
             status_banner: &self.status_banner,
             commit_log_rows: &self.commit_log_rows,
+            commit_authors: &self.commit_authors,
+            commit_dates: &self.commit_dates,
+            vcs_branch: &self.vcs_branch,
+            vcs_local_branches: &self.vcs_local_branches,
+            vcs_remote_branches: &self.vcs_remote_branches,
+            vcs_unstaged: &self.vcs_unstaged,
+            vcs_staged: &self.vcs_staged,
             prompt_draft: &mut self.prompt_draft,
             focused_area: self.focused_area,
             show_quick_ask_hud: self.show_quick_ask_hud,
@@ -1273,6 +1335,15 @@ fn seed_starter_terminal(shell: &mut WorkstationShell, area_id: AreaId) {
     shell
         .terminal_mut(area_id)
         .feed_bytes(b"Interlinked Mia Terminal (VT500) -- type a command and press Enter\r\n");
+}
+
+fn sanitize_branch_list(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .map(|s| sanitize_ascii_line(&s, 64))
+        .filter(|s| !s.is_empty())
+        .take(12)
+        .collect()
 }
 
 fn seed_starter_command_centre(shell: &mut WorkstationShell, project_name: &str) {

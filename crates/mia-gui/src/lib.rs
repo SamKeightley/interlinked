@@ -10,6 +10,7 @@ pub mod planar_mesh;
 pub mod rna_notifier;
 pub mod shell;
 pub mod space_agent;
+pub mod space_command_centre;
 pub mod space_editor;
 pub mod space_terminal;
 pub mod space_vcs;
@@ -31,7 +32,7 @@ pub use rna_notifier::{
     RnaDomain, RnaPointer, RnaPropBag, RnaPropFlags, RnaPropType, RnaPropertyDesc, RnaStructDesc,
     RnaValue, VcsDnaRecord,
 };
-pub use shell::{CommandCentreSeamPlugin, PluginPaintCtx, SpacePlugin, WorkstationShell};
+pub use shell::{PluginPaintCtx, SpacePlugin, WorkstationShell};
 pub use space_agent::{
     AdvisorCheckpointTrigger, AdvisorReviewCheckpoint, AgentDispatchError, AgentMode, AssumptionId,
     AssumptionOverrideReceipt, AssumptionPill, AssumptionState, CompactionCircuitBreaker,
@@ -42,6 +43,7 @@ pub use space_agent::{
     WorkSpec, WorkSpecId, WorkerTypestate, ZeroHistoryWorker, contains_unsafe_code_token,
     fold_tool_lifecycle, partition_tool_batches,
 };
+pub use space_command_centre::{CommandCentreSeamPlugin, SpaceCommandCentrePlugin};
 pub use space_editor::{
     CallConeSlotKey, ColumnarProjector, ConeExcerpt, DiagSeverity, DiagnosticSpan,
     EditRouteOutcome, EditorSelection, LspRequestAnchor, ScrollPin, SelectionSet, SkinProfile,
@@ -54,8 +56,9 @@ pub use space_terminal::{
 };
 pub use space_vcs::{
     DEFAULT_WARM_REPO_BUDGET, EMFILE_COOLDOWN_MS, LaneDagRenderConfig, MovePortal,
-    PreparedVcsFacts, SuperpositionCard, UnbraidPrSlice, VcsEffect, VcsMsg, VcsState, VcsStore,
-    WarmRepoCache, detect_move_portals, emit_lane_dag_quads, reduce as reduce_vcs,
+    PreparedVcsFacts, SuperpositionCard, UnbraidPrSlice, VCS_BRANCH_COL_PX, VCS_GRAPH_COL_PX,
+    VCS_GRAPH_HEADER_PX, VCS_WIP_ROW_PX, VcsEffect, VcsMsg, VcsState, VcsStore, WarmRepoCache,
+    detect_move_portals, emit_lane_dag_quads, reduce as reduce_vcs, vcs_graph_viewport,
 };
 
 /// Returns the canonical crate identifier.

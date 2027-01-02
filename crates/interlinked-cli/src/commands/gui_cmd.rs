@@ -498,6 +498,10 @@ fn hydrate_tabbed_workstation_app(
 
     let (topo, hydrated_commits, commit_rows) = load_git_commit_topology(root);
     app.set_commit_log_rows(commit_rows);
+    let (authors, dates) = load_git_commit_meta(root);
+    app.set_commit_log_meta(authors, dates);
+    let (branch, local, remote, unstaged, staged) = load_git_vcs_chrome(root);
+    app.set_vcs_chrome(branch, local, remote, unstaged, staged);
     let lane_rows = u32::try_from(topo.commit_count()).unwrap_or(0);
     let lane_slices = LaneCheckpoints::build(&topo).layout_range(&topo, 0, lane_rows);
     let layers = load_drongo_layers(root, &effective_files);
@@ -556,12 +560,58 @@ fn hydrate_tabbed_workstation_app(
         contract: "Index workspace CST & commit DAG".to_string(),
     });
 
+    hydrate_command_centre(&mut app, root, &repo_label);
     app.switch_tab(initial_tab.to_space_kind());
 
     HydratedWorkstation {
         app,
         hydrated_files,
         hydrated_commits,
+    }
+}
+
+#[cfg(feature = "mia-gui")]
+fn hydrate_command_centre(app: &mut mia_gui::WorkstationApp, root: &Path, repo_label: &str) {
+    let drift = count_living_spec_drift(root);
+    let mut tx = mia_gui::DataCoreTx::begin(app.shell.history.current());
+    tx.mutate_command_centre(|cc| {
+        cc.mounted_projects = vec![repo_label.to_owned()];
+        cc.active_project_index = 0;
+        cc.contract_drift_count = drift;
+    });
+    app.shell.history.commit_tx(tx, &mut app.shell.bus);
+}
+
+#[cfg(feature = "mia-gui")]
+fn count_living_spec_drift(root: &Path) -> u32 {
+    let mut md_files = Vec::new();
+    collect_markdown_rel(root, root, &mut md_files);
+    u32::try_from(interlinked_mcp::living_spec::scan_living_specs(root, &md_files).len())
+        .unwrap_or(u32::MAX)
+}
+
+#[cfg(feature = "mia-gui")]
+fn collect_markdown_rel(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if path.is_dir() {
+            if matches!(
+                name.as_ref(),
+                ".git" | "target" | "node_modules" | "templates"
+            ) {
+                continue;
+            }
+            collect_markdown_rel(root, &path, out);
+        } else if name.ends_with(".md")
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
     }
 }
 
@@ -725,6 +775,101 @@ fn try_read_git_log_commits(root: &Path) -> Option<GitLogGraph> {
         summaries.push(summary);
     }
     Some((oids, parents, summaries))
+}
+
+#[cfg(feature = "mia-gui")]
+fn load_git_commit_meta(root: &Path) -> (Vec<String>, Vec<String>) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["log", "-n", "64", "--format=%an%x00%ar"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let Ok(out) = out else {
+        return (Vec::new(), Vec::new());
+    };
+    if !out.status.success() {
+        return (Vec::new(), Vec::new());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut authors = Vec::new();
+    let mut dates = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(2, '\0');
+        authors.push(parts.next().unwrap_or("").trim().to_owned());
+        dates.push(parts.next().unwrap_or("").trim().to_owned());
+    }
+    (authors, dates)
+}
+
+#[cfg(feature = "mia-gui")]
+fn load_git_vcs_chrome(
+    root: &Path,
+) -> (String, Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+    let branch = git_stdout_line(root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .filter(|s| !s.is_empty() && s != "HEAD")
+        .unwrap_or_else(|| "main".to_owned());
+    let local = git_stdout_lines(root, &["branch", "--format=%(refname:short)"]);
+    let remote = git_stdout_lines(root, &["branch", "-r", "--format=%(refname:short)"])
+        .into_iter()
+        .filter(|name| !name.ends_with("/HEAD") && name != "origin/HEAD")
+        .collect();
+    let (unstaged, staged) = load_git_worktree_status(root);
+    (branch, local, remote, unstaged, staged)
+}
+
+#[cfg(feature = "mia-gui")]
+fn load_git_worktree_status(root: &Path) -> (Vec<String>, Vec<String>) {
+    let mut unstaged = Vec::new();
+    let mut staged = Vec::new();
+    for line in git_stdout_lines(root, &["status", "--porcelain"]) {
+        if line.len() < 3 {
+            continue;
+        }
+        let code = &line[..2];
+        let path = line[3..].trim().to_owned();
+        if path.is_empty() {
+            continue;
+        }
+        let staged_flag = code.as_bytes().first().copied().unwrap_or(b' ');
+        let unstaged_flag = code.as_bytes().get(1).copied().unwrap_or(b' ');
+        if staged_flag != b' ' && staged_flag != b'?' {
+            staged.push(path.clone());
+        }
+        if unstaged_flag != b' ' || code == "??" {
+            unstaged.push(path);
+        }
+    }
+    (unstaged, staged)
+}
+
+#[cfg(feature = "mia-gui")]
+fn git_stdout_line(root: &Path, args: &[&str]) -> Option<String> {
+    git_stdout_lines(root, args).into_iter().next()
+}
+
+#[cfg(feature = "mia-gui")]
+fn git_stdout_lines(root: &Path, args: &[&str]) -> Vec<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let Ok(out) = out else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
 }
 
 #[cfg(feature = "mia-gui")]

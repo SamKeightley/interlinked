@@ -11,6 +11,7 @@ use drongo_git::BridgeMap;
 use drongo_graph::{LayerTrack, unbraid_dirty_edits, unbraid_with_loc_budget};
 use drongo_mesh::{
     DEFAULT_STUN_ENDPOINT, GossipSketchTracker, LAN_MULTICAST_IPV4, LAN_MULTICAST_PORT,
+    loopback_mesh_roundtrip,
 };
 use drongo_syntax::{SymbolId, SymbolNode, reconstruct};
 use interlinked_core::fs_walk::git_dirty_rel_paths;
@@ -593,9 +594,12 @@ fn drongo_sync(root: &Path) -> Result<JsonValue, String> {
         hex_encode(&[0u8; 32])
     };
     let hb = tracker.heartbeat();
-
+    let (live_ok, live_detail) = match loopback_mesh_roundtrip() {
+        Ok(_) => (true, "loopback-ok".to_string()),
+        Err(err) => (false, err.to_string()),
+    };
     Ok(j_obj([
-        ("ok", JsonValue::Bool(true)),
+        ("ok", JsonValue::Bool(live_ok)),
         ("mmrRoot", JsonValue::Str(mmr_hex)),
         (
             "checkpointsFp",
@@ -609,6 +613,7 @@ fn drongo_sync(root: &Path) -> Result<JsonValue, String> {
             "stunEndpoint",
             JsonValue::Str(DEFAULT_STUN_ENDPOINT.to_string()),
         ),
+        ("liveTransport", JsonValue::Str(live_detail)),
     ]))
 }
 

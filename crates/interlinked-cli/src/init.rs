@@ -16,7 +16,7 @@ use interlinked_core::util::{
 };
 use interlinked_gates::{GateWriteStatus, GeneratedGate, compile_gates};
 
-const DEFAULT_SHIMS: &[&str] = &["claude", "cursor", "copilot"];
+const DEFAULT_SHIMS: &[&str] = &[];
 const DEFAULT_POSTURE: &str = "standard";
 const TBD_CMD: &str = "TBD — populate after first module/test is added";
 
@@ -459,10 +459,10 @@ pub(crate) fn run_init(repo_root: &Path, opts: &InitOptions) -> Result<InitRepor
     }
 
     if emit_agents {
-        emit_claude_agents(repo_root, opts.force)?;
+        emit_agent_roles(repo_root, opts.force)?;
     }
     if emit_commands {
-        emit_claude_commands(repo_root, opts.force)?;
+        emit_agent_commands(repo_root, opts.force)?;
     }
 
     let gates = if opts.compile_gates {
@@ -801,8 +801,9 @@ fn apply_stealth_git_exclude(
     let mut entries = BTreeSet::new();
     entries.insert("AGENTS.md".to_string());
     entries.insert(".agents/".to_string());
-    if emitted_claude || repo_root.join(".claude").exists() {
-        entries.insert(".claude/".to_string());
+    if emitted_claude {
+        entries.insert(".agents/agents/".to_string());
+        entries.insert(".agents/commands/".to_string());
     }
     for target in installed_targets {
         if target.starts_with(".agents/") {
@@ -849,10 +850,10 @@ fn apply_stealth_git_exclude(
     Ok(())
 }
 
-fn emit_claude_agents(repo_root: &Path, force: bool) -> Result<(), CoreError> {
+fn emit_agent_roles(repo_root: &Path, force: bool) -> Result<(), CoreError> {
     let roles: &[(&str, &str)] = &[
         (
-            ".claude/agents/interlinked-explorer.md",
+            ".agents/agents/interlinked-explorer.md",
             "---\n\
              name: interlinked-explorer\n\
              description: Read-only blast-radius and codebase scout mapping structure and impact before edits.\n\
@@ -864,7 +865,7 @@ fn emit_claude_agents(repo_root: &Path, force: bool) -> Result<(), CoreError> {
              Return affected files, public contracts, and targeted tests concisely.\n",
         ),
         (
-            ".claude/agents/interlinked-worker.md",
+            ".agents/agents/interlinked-worker.md",
             "---\n\
              name: interlinked-worker\n\
              description: Disjoint file-lease implementation worker executing scoped slices under backpressure.\n\
@@ -876,7 +877,7 @@ fn emit_claude_agents(repo_root: &Path, force: bool) -> Result<(), CoreError> {
              Record completion via `interlinked tasks done --id <id> --target .` and report modified files and evidence.\n",
         ),
         (
-            ".claude/agents/interlinked-verifier.md",
+            ".agents/agents/interlinked-verifier.md",
             "---\n\
              name: interlinked-verifier\n\
              description: Fresh-context Two-Stage Gatekeeper verifier auditing spec compliance and quality read-only.\n\
@@ -898,7 +899,7 @@ fn emit_claude_agents(repo_root: &Path, force: bool) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn emit_claude_commands(repo_root: &Path, force: bool) -> Result<(), CoreError> {
+fn emit_agent_commands(repo_root: &Path, force: bool) -> Result<(), CoreError> {
     let specs: &[(&str, &str, &str, &str)] = &[
         (
             "orchestrate",
@@ -945,7 +946,7 @@ fn emit_claude_commands(repo_root: &Path, force: bool) -> Result<(), CoreError> 
     ];
 
     for &(cmd_name, skill_name, cli_args, desc) in specs {
-        let rel = format!(".claude/commands/{cmd_name}.md");
+        let rel = format!(".agents/commands/{cmd_name}.md");
         let dest = canonicalize_confined(repo_root, Path::new(&rel))?;
         if !dest.is_file() || force {
             let body = format!(

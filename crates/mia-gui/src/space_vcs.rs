@@ -479,6 +479,15 @@ impl VcsStore {
     }
 }
 
+/// Physical column-header height above the GitKraken-style commit graph.
+pub const VCS_GRAPH_HEADER_PX: i32 = 22;
+/// Physical WIP row height pinned above commit history.
+pub const VCS_WIP_ROW_PX: i32 = 22;
+/// Physical Branch/Tag column width sitting left of the graph.
+pub const VCS_BRANCH_COL_PX: i32 = 132;
+/// Physical graph column width holding colored lanes and commit nodes.
+pub const VCS_GRAPH_COL_PX: i32 = 108;
+
 /// Layout parameters for [`emit_lane_dag_quads`].
 #[derive(Debug, Clone, Copy)]
 pub struct LaneDagRenderConfig {
@@ -495,11 +504,21 @@ impl LaneDagRenderConfig {
         Self {
             viewport_px,
             row_height_px: 22.0,
-            lane_pitch_px: 12.0,
-            max_visible_lanes: 16,
+            lane_pitch_px: 14.0,
+            max_visible_lanes: 6,
             z_base,
         }
     }
+}
+
+/// Graph viewport sitting under the column header and WIP row, right of Branch/Tag.
+#[must_use]
+pub fn vcs_graph_viewport(main_rect: [i32; 4]) -> [i32; 4] {
+    let [rx, ry, rw, rh] = main_rect;
+    let branch_w = VCS_BRANCH_COL_PX.min((rw / 3).max(48));
+    let graph_w = VCS_GRAPH_COL_PX.min((rw - branch_w).max(24));
+    let top = VCS_GRAPH_HEADER_PX + VCS_WIP_ROW_PX;
+    [rx + branch_w, ry + top, graph_w, (rh - top).max(0)]
 }
 
 /// GPU-quad Lane DAG emitter converting `drongo_graph::RowLaneSlice`s into hardware SDF
@@ -538,6 +557,8 @@ fn emit_single_lane_row(
 ) {
     let vx_f = cfg.viewport_px[0] as f32;
     let mut has_overflow = false;
+    let mut first_vis: Option<usize> = None;
+    let mut last_vis: Option<usize> = None;
 
     for (col_idx, &(target, color_idx)) in slice.active_cols.iter().enumerate() {
         if target == HOLE_TARGET {
@@ -547,7 +568,9 @@ fn emit_single_lane_row(
             has_overflow = true;
             continue;
         }
-        let lane_x = vx_f + 8.0 + (col_idx as f32) * cfg.lane_pitch_px;
+        first_vis = Some(first_vis.map_or(col_idx, |v| v.min(col_idx)));
+        last_vis = Some(last_vis.map_or(col_idx, |v| v.max(col_idx)));
+        let lane_x = vx_f + 10.0 + (col_idx as f32) * cfg.lane_pitch_px;
         quads.push(UberPrimitiveInstance {
             bounds_px: [lane_x, row_y, 3.0, cfg.row_height_px],
             clip_px: clip,
@@ -560,20 +583,38 @@ fn emit_single_lane_row(
         });
     }
 
+    if let (Some(first), Some(last)) = (first_vis, last_vis)
+        && last > first
+    {
+        let x0 = vx_f + 10.0 + (first as f32) * cfg.lane_pitch_px;
+        let x1 = vx_f + 13.0 + (last as f32) * cfg.lane_pitch_px;
+        let join_y = row_y + (cfg.row_height_px - 2.0) * 0.5;
+        quads.push(UberPrimitiveInstance {
+            bounds_px: [x0, join_y, (x1 - x0).max(3.0), 2.0],
+            clip_px: clip,
+            param_a: [1.0; 4],
+            param_b: [0.0; 4],
+            color_fill: 0x8B93_A7FF,
+            color_alt: 0x8B93_A7FF,
+            kind_tex_flags: PrimKind::RoundedQuad as u32,
+            z_order: cfg.z_base,
+        });
+    }
+
     let effective_col = slice.commit_col.min(max_lanes);
     let commit_color = slice
         .active_cols
         .get(slice.commit_col)
         .map_or(1, |&(_, c)| c);
     let node_x = vx_f + 5.5 + (effective_col as f32) * cfg.lane_pitch_px;
-    let node_y = row_y + (cfg.row_height_px - 8.0) * 0.5;
+    let node_y = row_y + (cfg.row_height_px - 12.0) * 0.5;
     quads.push(UberPrimitiveInstance {
-        bounds_px: [node_x, node_y, 8.0, 8.0],
+        bounds_px: [node_x, node_y, 12.0, 12.0],
         clip_px: clip,
-        param_a: [4.0; 4],
-        param_b: [1.0; 4],
+        param_a: [6.0; 4],
+        param_b: [0.0; 4],
         color_fill: lane_palette_rgba(commit_color),
-        color_alt: 0xFFFF_FFFF,
+        color_alt: lane_palette_rgba(commit_color),
         kind_tex_flags: PrimKind::RoundedQuad as u32,
         z_order: cfg.z_base + 1,
     });
@@ -595,20 +636,19 @@ fn emit_single_lane_row(
 
 const fn lane_palette_rgba(color_idx: u8) -> u32 {
     match color_idx & 7 {
-        0 => 0x61AF_EFFF,
-        1 => 0x98C3_79FF,
-        2 => 0xE5C0_7BFF,
-        3 => 0xC678_DDFF,
-        4 => 0x56B6_C2FF,
-        5 => 0xE06C_75FF,
-        6 => 0xD19A_66FF,
-        _ => 0x7DC4_FFFF,
+        0 => 0x3DCC_C7FF,
+        1 => 0x7C6B_F2FF,
+        2 => 0xF0A0_5AFF,
+        3 => 0x4C9A_FFFF,
+        4 => 0x5DCA_A5FF,
+        5 => 0xE06C_9FFF,
+        6 => 0xE5C0_7BFF,
+        _ => 0x61AF_EFFF,
     }
 }
 
 impl VcsStore {
-    /// Emits `SpaceVcs` foreground quads and glyphs (GPU-quad Lane DAG, branch/commit status
-    /// headers, symbol diff labels, and DAW Layer `[M][S]` pills with layer names).
+    /// Emits `SpaceVcs` foreground quads (GPU-quad Lane DAG and WIP node).
     pub fn emit_vcs_primitives(
         &self,
         rect_px: [i32; 4],
@@ -619,8 +659,7 @@ impl VcsStore {
         self.emit_vcs_primitives_with_atlas(rect_px, z_base, &mut local_atlas, None, out_alpha);
     }
 
-    /// Emits `SpaceVcs` Lane DAG quads, branch/commit status headers, symbol diff labels, and
-    /// DAW layer names backed by the caller's shared [`FontAtlas`].
+    /// Emits `SpaceVcs` Lane DAG quads in the GitKraken-style graph column.
     pub fn emit_vcs_primitives_with_atlas(
         &self,
         rect_px: [i32; 4],
@@ -629,11 +668,14 @@ impl VcsStore {
         ttf: Option<&TtfFont>,
         out_alpha: &mut Vec<UberPrimitiveInstance>,
     ) {
-        let [rx, ry, rw, rh] = rect_px;
+        let [_rx, _ry, rw, rh] = rect_px;
         if rw <= 8 || rh <= 8 {
             return;
         }
-        let cfg = LaneDagRenderConfig::default_in(rect_px, z_base);
+        emit_vcs_main_glyphs(rect_px, z_base, atlas, ttf, out_alpha);
+        emit_wip_graph_node(rect_px, z_base, out_alpha);
+        let graph_rect = vcs_graph_viewport(rect_px);
+        let cfg = LaneDagRenderConfig::default_in(graph_rect, z_base);
         if self.state.visible_lanes.is_empty() {
             let fallback = [
                 RowLaneSlice {
@@ -652,190 +694,84 @@ impl VcsStore {
             let top = (self.state.top_row as usize).min(self.state.visible_lanes.len());
             out_alpha.extend(emit_lane_dag_quads(&self.state.visible_lanes[top..], &cfg));
         }
-
-        let pill_w = 72.0f32.min(((rw / 3).max(28)) as f32);
-        let text_x = (rx + 42).min(rx + rw - 8) as f32;
-        let text_w = ((rx + rw) as f32 - text_x - pill_w - 10.0).max(24.0);
-        let text_clip = [text_x, ry as f32, text_w, vh_f32(rh)];
-
-        let status_header = format!(
-            "HEAD main r{} +{} !{}",
-            self.state.top_row,
-            self.state.clean_merged_count,
-            self.state.superposition_cards.len()
-        );
-        let _ = atlas.shape_text_run(
-            ttf,
-            &status_header,
-            GlyphRunSpec {
-                origin_px: [text_x, (ry + 5) as f32],
-                font_size_px: 8.5,
-                color_rgba: 0xE5C0_7BFF,
-                clip_px: text_clip,
-                z_order: z_base + 3,
-                subpixel: true,
-            },
-            out_alpha,
-        );
-
-        let max_rows = (((rh - 26) / 18).max(1)) as usize;
-        for (idx, (label, color)) in collect_vcs_diff_labels(&self.state, max_rows)
-            .into_iter()
-            .enumerate()
-        {
-            let row_y = (ry + 24 + (idx as i32) * 18) as f32;
-            let _ = atlas.shape_text_run(
-                ttf,
-                &label,
-                GlyphRunSpec {
-                    origin_px: [text_x, row_y],
-                    font_size_px: 8.5,
-                    color_rgba: color,
-                    clip_px: text_clip,
-                    z_order: z_base + 3,
-                    subpixel: true,
-                },
-                out_alpha,
-            );
-        }
-
-        emit_daw_layer_pills(&self.state, rect_px, pill_w, z_base, atlas, ttf, out_alpha);
     }
 }
 
-fn collect_vcs_diff_labels(state: &VcsState, max_rows: usize) -> Vec<(String, u32)> {
-    let mut labels = Vec::with_capacity(max_rows.min(8));
-    for card in &state.superposition_cards {
-        if labels.len() >= max_rows {
-            return labels;
-        }
-        labels.push((
-            format!(
-                "! fork sym#{:04x} ({}v)",
-                card.symbol_id.0 & 0xFFFF,
-                card.variants.len()
-            ),
-            0xE06C_75FF,
-        ));
-    }
-    for portal in &state.move_portals {
-        if labels.len() >= max_rows {
-            return labels;
-        }
-        labels.push((
-            format!("> {}->{}", portal.old_name, portal.new_name),
-            0x56B6_C2FF,
-        ));
-    }
-    for layer in state.layers.iter().filter(|l| !l.muted) {
-        for sym_id in layer.deltas.keys() {
-            if labels.len() >= max_rows {
-                return labels;
-            }
-            labels.push((
-                format!("~ {}:sym#{:04x}", layer.name, sym_id.0 & 0xFFFF),
-                0x98C3_79FF,
-            ));
-        }
-    }
-    if labels.is_empty() {
-        labels.push(("~ HEAD:sym#0000 clean".to_string(), 0xABB2_BFFF));
-    }
-    labels
-}
-
-fn emit_daw_layer_pills(
-    state: &VcsState,
+fn emit_vcs_main_glyphs(
     rect_px: [i32; 4],
-    pill_w: f32,
     z_base: u32,
     atlas: &mut FontAtlas,
     ttf: Option<&TtfFont>,
     out_alpha: &mut Vec<UberPrimitiveInstance>,
 ) {
     let [rx, ry, rw, rh] = rect_px;
-    let clip = [rx as f32, ry as f32, rw as f32, vh_f32(rh)];
-    let pill_x = ((rx + rw) as f32 - pill_w - 6.0).max((rx + 4) as f32);
-
-    if state.layers.is_empty() {
-        let pill_y = (ry + 6) as f32;
-        out_alpha.push(make_vcs_pill(
-            [pill_x, pill_y, pill_w, 15.0],
-            clip,
-            0x3238_44FF,
-            z_base + 2,
-        ));
+    let clip = [rx as f32, ry as f32, rw as f32, rh as f32];
+    let [gx, _, _, _] = vcs_graph_viewport(rect_px);
+    let header_y = (ry + 6) as f32;
+    let wip_y = (ry + VCS_GRAPH_HEADER_PX + 5) as f32;
+    let graph_w = VCS_GRAPH_COL_PX.min((rw / 2).max(24));
+    let msg_x = (gx + graph_w) as f32;
+    let runs = [
+        ((rx + 8) as f32, header_y, "BRANCH / TAG"),
+        (gx as f32 + 4.0, header_y, "GRAPH"),
+        (msg_x + 8.0, header_y, "COMMIT MESSAGE"),
+        ((rx + 8) as f32, wip_y, "WIP"),
+        (msg_x + 8.0, wip_y, "working tree"),
+    ];
+    for (x, y, text) in runs {
         let _ = atlas.shape_text_run(
             ttf,
-            "L:work",
+            text,
             GlyphRunSpec {
-                origin_px: [pill_x + 4.0, pill_y + 2.5],
-                font_size_px: 8.0,
-                color_rgba: 0xD8DE_E9FF,
-                clip_px: [pill_x, pill_y, (pill_w - 2.0).max(4.0), 15.0],
-                z_order: z_base + 4,
+                origin_px: [x, y],
+                font_size_px: 8.5,
+                color_rgba: 0x8B93_A7FF,
+                clip_px: clip,
+                z_order: z_base + 3,
                 subpixel: true,
             },
             out_alpha,
         );
+    }
+}
+
+fn emit_wip_graph_node(
+    main_rect: [i32; 4],
+    z_base: u32,
+    out_alpha: &mut Vec<UberPrimitiveInstance>,
+) {
+    let [gx, _gy, gw, gh] = vcs_graph_viewport(main_rect);
+    if gw <= 8 || gh <= 4 {
         return;
     }
-
-    for (idx, layer) in state.layers.iter().take(4).enumerate() {
-        let pill_y = (ry + 6 + (idx as i32) * 20) as f32;
-        if pill_y + 15.0 > (ry + rh) as f32 {
-            break;
-        }
-        let (pill_color, ink_color, prefix) = if layer.muted {
-            (0x3238_44FF, 0xABB2_BFFF, "M:")
-        } else if layer.solo {
-            (0xE5C0_7BFF, 0x1115_1CFF, "S:")
-        } else {
-            (0x98C3_79FF, 0x1115_1CFF, "L:")
-        };
-        out_alpha.push(make_vcs_pill(
-            [pill_x, pill_y, pill_w, 15.0],
-            clip,
-            pill_color,
-            z_base + 2,
-        ));
-        let tag = format!("{prefix}{}", layer.name);
-        let _ = atlas.shape_text_run(
-            ttf,
-            &tag,
-            GlyphRunSpec {
-                origin_px: [pill_x + 4.0, pill_y + 2.5],
-                font_size_px: 8.0,
-                color_rgba: ink_color,
-                clip_px: [pill_x, pill_y, (pill_w - 2.0).max(4.0), 15.0],
-                z_order: z_base + 4,
-                subpixel: true,
-            },
-            out_alpha,
-        );
-    }
-}
-
-fn make_vcs_pill(
-    bounds_px: [f32; 4],
-    clip_px: [f32; 4],
-    color_fill: u32,
-    z_order: u32,
-) -> UberPrimitiveInstance {
-    UberPrimitiveInstance {
-        bounds_px,
-        clip_px,
-        param_a: [4.0; 4],
-        param_b: [0.0; 4],
-        color_fill,
-        color_alt: color_fill,
+    let clip = [
+        main_rect[0] as f32,
+        main_rect[1] as f32,
+        main_rect[2] as f32,
+        main_rect[3] as f32,
+    ];
+    let node_x = (gx as f32) + 5.5;
+    let node_y = (main_rect[1] + VCS_GRAPH_HEADER_PX) as f32 + 5.0;
+    out_alpha.push(UberPrimitiveInstance {
+        bounds_px: [node_x, node_y, 12.0, 12.0],
+        clip_px: clip,
+        param_a: [6.0; 4],
+        param_b: [1.5; 4],
+        color_fill: 0x2124_2CFF,
+        color_alt: 0x8B93_A7FF,
         kind_tex_flags: PrimKind::RoundedQuad as u32,
-        z_order,
-    }
-}
-
-const fn vh_f32(rh: i32) -> f32 {
-    rh as f32
+        z_order: z_base + 1,
+    });
+    out_alpha.push(UberPrimitiveInstance {
+        bounds_px: [(gx as f32) + 10.0, node_y + 12.0, 3.0, 10.0],
+        clip_px: clip,
+        param_a: [1.5; 4],
+        param_b: [0.0; 4],
+        color_fill: 0x3DCC_C7FF,
+        color_alt: 0x3DCC_C7FF,
+        kind_tex_flags: PrimKind::RoundedQuad as u32,
+        z_order: z_base,
+    });
 }
 
 #[cfg(test)]
@@ -972,7 +908,7 @@ mod tests {
             z_base: 10,
         };
         let quads = emit_lane_dag_quads(&[slice], &cfg);
-        // 8 visible lane quads + 1 commit badge + 1 coalesced overflow rail == 10 quads (NOT 501)!
-        assert_eq!(quads.len(), 10);
+        // 8 visible lane quads + 1 merge join + 1 commit badge + 1 coalesced overflow rail == 11.
+        assert_eq!(quads.len(), 11);
     }
 }
