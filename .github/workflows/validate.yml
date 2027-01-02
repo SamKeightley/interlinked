@@ -85,4 +85,27 @@ jobs:
         run: rustup target add wasm32-wasip1
 
       - name: Build Ring-B crates for wasm32-wasip1
-        run: cargo build --locked --target wasm32-wasip1 --release -p interlinked-core -p interlinked-policy -p interlinked-jit -p interlinked-gates -p drongo-syntax -p drongo-graph -p interlinked-base -p mia-ui
+        run: cargo build --locked --target wasm32-wasip1 --release -p interlinked-core -p interlinked-policy -p interlinked-jit -p interlinked-gates -p drongo-syntax -p drongo-graph -p interlinked-base -p mia-ui -p interlinked-model -p interlinked-dispatch -p interlinked-pm -p interlinked-dsp -p interlinked-extensions -p interlinked-cad-solve
+
+  ring2-firewall:
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check Ring-2 formatting
+        run: cargo fmt --manifest-path ring2/Cargo.toml --all -- --check
+
+      - name: Run Ring-2 Clippy
+        run: cargo clippy --manifest-path ring2/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Run Ring-2 workspace tests
+        run: cargo test --manifest-path ring2/Cargo.toml --workspace
