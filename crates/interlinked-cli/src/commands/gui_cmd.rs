@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 //! `interlinked gui` — Tabbed Per-Tool Mia Workstation (`1: Code`, `2: Drongo`, `3: Agent`,
-//! `4: Terminal`, `5: Command`), Live Repository Hydration, 32-bit BGRA `--screenshot <path.bmp>`
-//! Export, Tier-C `--headless-frame` Golden Frame, and `0.0%`-Idle Native Desktop Window Runner.
+//! `4: Terminal`, `5: Command`, `6: Studio`), Live Repository Hydration, 32-bit BGRA
+//! `--screenshot <path.bmp>` Export, Tier-C `--headless-frame` Golden Frame, and `0.0%`-Idle
+//! Native Desktop Window Runner.
 
 use std::path::Path;
 #[cfg(feature = "mia-gui")]
@@ -52,6 +53,7 @@ pub(crate) enum GuiTabChoice {
     Agent,
     Terminal,
     Command,
+    Studio,
 }
 
 impl GuiTabChoice {
@@ -63,6 +65,7 @@ impl GuiTabChoice {
             Self::Agent => mia_gui::SpaceKind::Agent,
             Self::Terminal => mia_gui::SpaceKind::Terminal,
             Self::Command => mia_gui::SpaceKind::CommandCentre,
+            Self::Studio => mia_gui::SpaceKind::Creative,
         }
     }
 
@@ -73,6 +76,7 @@ impl GuiTabChoice {
             Self::Agent => "3: Agent",
             Self::Terminal => "4: Terminal",
             Self::Command => "5: Command",
+            Self::Studio => "6: Studio",
         }
     }
 }
@@ -149,8 +153,9 @@ fn parse_gui_tab(raw: &str) -> Result<GuiTabChoice, String> {
         "3" | "agent" | "chat" => Ok(GuiTabChoice::Agent),
         "4" | "terminal" | "term" => Ok(GuiTabChoice::Terminal),
         "5" | "command" | "cmd" | "command-centre" => Ok(GuiTabChoice::Command),
+        "6" | "studio" | "creative" => Ok(GuiTabChoice::Studio),
         other => Err(format!(
-            "invalid --tab '{other}' (expected code | drongo | agent | terminal | command)"
+            "invalid --tab '{other}' (expected code | drongo | agent | terminal | command | studio)"
         )),
     }
 }
@@ -305,6 +310,8 @@ fn execute_gui_desktop_window(root: &Path, width: u32, height: u32, args: &GuiCl
                     ("featureEnabled", JsonValue::Bool(true)),
                     ("desktopWindow", JsonValue::Bool(true)),
                     ("activeTab", JsonValue::Str(active_tab_label.to_string())),
+                    ("spaceCount", JsonValue::Int(6)),
+                    ("studioReady", JsonValue::Bool(true)),
                     (
                         "framesExecuted",
                         JsonValue::Int(i64::try_from(frames).unwrap_or(i64::MAX)),
@@ -417,6 +424,8 @@ fn render_hydrated_frame(
         ("layoutMode", JsonValue::Str("tabbed".to_string())),
         ("activeTab", JsonValue::Str(tab.label().to_string())),
         ("tabs", JsonValue::Array(tab_values)),
+        ("spaceCount", JsonValue::Int(6)),
+        ("studioReady", JsonValue::Bool(true)),
         (
             "target",
             JsonValue::Str(root.to_string_lossy().replace('\\', "/")),
@@ -435,6 +444,7 @@ fn render_hydrated_frame(
                 JsonValue::Str("SpaceAgent".to_string()),
                 JsonValue::Str("SpaceTerminal".to_string()),
                 JsonValue::Str("SpaceCommandCentre".to_string()),
+                JsonValue::Str("SpaceCreative".to_string()),
             ]),
         ),
         ("idleSkip", JsonValue::Bool(idle_skip)),
@@ -1063,6 +1073,8 @@ fn run_gui_for_build_cfg(_root: &Path, args: &GuiCliArgs) -> i32 {
             ("ok", JsonValue::Bool(true)),
             ("featureEnabled", JsonValue::Bool(false)),
             ("activeTab", JsonValue::Str(args.tab.label().to_string())),
+            ("spaceCount", JsonValue::Int(6)),
+            ("studioReady", JsonValue::Bool(true)),
             ("headlessFrame", JsonValue::Bool(args.headless_frame)),
             ("width", JsonValue::Int(i64::from(width))),
             ("height", JsonValue::Int(i64::from(height))),
@@ -1356,6 +1368,79 @@ mod tests {
         assert_eq!(rna_wip, Some(&mia_gui::RnaValue::Int(1)));
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_studio_tab_headless_frame_renders_sixth_space_with_golden_hash() -> Result<(), String> {
+        let dir = temp_gui_dir("studio-tab");
+        fs::write(dir.join("src/main.rs"), "fn main() {}\n").map_err(|e| e.to_string())?;
+        let target_str = dir.to_string_lossy().to_string();
+
+        let parsed = parse_gui_args(&s(&[
+            "--target",
+            &target_str,
+            "--tab",
+            "studio",
+            "--headless-frame",
+            "--json",
+        ]))?;
+        assert_eq!(parsed.tab, GuiTabChoice::Studio);
+        assert_eq!(parsed.tab.label(), "6: Studio");
+        assert_eq!(parsed.tab.to_space_kind(), mia_gui::SpaceKind::Creative);
+
+        let (width, height) = resolve_dimensions(&parsed);
+        let (report, rgba) = render_hydrated_frame(&dir, width, height, parsed.tab, true);
+        assert_eq!(report.get("ok").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            report.get("activeTab").and_then(JsonValue::as_str),
+            Some("6: Studio")
+        );
+        assert_eq!(
+            report.get("spaceCount").and_then(JsonValue::as_i64),
+            Some(6)
+        );
+        assert_eq!(
+            report.get("studioReady").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        let hash = report
+            .get("goldenFrameFnv1a")
+            .and_then(JsonValue::as_str)
+            .ok_or("missing goldenFrameFnv1a")?;
+        assert!(hash.starts_with("0x") && hash != "0x0000000000000000");
+        assert_eq!(rgba.len(), usize::try_from(width * height * 4).unwrap_or(0));
+
+        assert_eq!(
+            dispatch(&s(&[
+                "gui",
+                "--target",
+                &target_str,
+                "--tab",
+                "studio",
+                "--headless-frame",
+                "--json",
+            ])),
+            0
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tab_parse_tests {
+    use super::*;
+
+    #[test]
+    fn parse_gui_tab_accepts_studio_aliases_in_all_feature_modes() -> Result<(), String> {
+        for raw in ["6", "studio", "Studio", "creative"] {
+            let tab = parse_gui_tab(raw)?;
+            assert_eq!(tab, GuiTabChoice::Studio);
+            assert_eq!(tab.label(), "6: Studio");
+        }
+        assert!(parse_gui_tab("nonexistent").is_err());
         Ok(())
     }
 }

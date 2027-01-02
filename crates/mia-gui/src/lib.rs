@@ -50,7 +50,7 @@ pub use space_command_centre::{
     CommandCentreController, CommandCentrePmView, CommandCentreSeamPlugin,
     SpaceCommandCentrePlugin, emit_pm_summary_quads,
 };
-pub use space_creative::{CreativeStrokeTx, CreativeViewportState};
+pub use space_creative::{CreativeStrokeTx, CreativeStudioTool, CreativeViewportState};
 pub use space_editor::{
     CallConeSlotKey, ColumnarProjector, ConeExcerpt, DiagSeverity, DiagnosticSpan,
     EditRouteOutcome, EditorSelection, LspRequestAnchor, ScrollPin, SelectionSet, SkinProfile,
@@ -678,5 +678,188 @@ mod tests {
                 .dispatch_clipboard_transfer(new_epoch, 32)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn all_six_tabs_render_distinct_non_zero_golden_hashes_and_fit_720px() {
+        use std::collections::BTreeSet;
+
+        use mia_gpu::{WindowConfig, WindowEvent, run_headless_window};
+
+        use crate::app_runner::overlays::{TOOL_TABS, tab_button_rect_px};
+
+        // Confirm all 6 tab rectangles fit cleanly inside a 720px viewport without clipping.
+        let (top_h, _, _) = WorkstationShell::bar_layout_px([720, 360], 1.0);
+        assert_eq!(TOOL_TABS.len(), 6);
+        let mut prev_right = 0i32;
+        for idx in 0..TOOL_TABS.len() {
+            let [rx, _ry, rw, _rh] = tab_button_rect_px(idx, top_h, 1.0);
+            assert!(rx >= prev_right);
+            assert!(rx + rw <= 720);
+            prev_right = rx + rw;
+        }
+
+        let mut app = WorkstationApp::new_tabbed([720, 360]);
+        let mut hashes = BTreeSet::new();
+        for &(kind, _label, _accent) in &TOOL_TABS {
+            app.switch_tab(kind);
+            let redraw = vec![vec![WindowEvent::RedrawRequested]];
+            let report = run_headless_window(
+                WindowConfig {
+                    title: format!("tab-golden-{kind:?}"),
+                    width: 720,
+                    height: 360,
+                    max_frames: None,
+                },
+                &redraw,
+                |events, presenter, _| app.handle_window_step(events, presenter),
+            );
+            assert_eq!(report.presents_submitted, 1);
+            let fnv = UiEngine::golden_frame_fnv1a(app.framebuffer_rgba8());
+            assert_ne!(fnv, 0, "expected non-zero golden hash for {kind:?}");
+            assert!(
+                hashes.insert(fnv),
+                "expected distinct golden hash for {kind:?}"
+            );
+        }
+        assert_eq!(hashes.len(), 6);
+    }
+
+    #[test]
+    fn creative_space_shortcuts_and_hardware_esc_share_kill_switch_work() {
+        use mia_gpu::{KeyCode, ModifiersState, WindowConfig, WindowEvent, run_headless_window};
+
+        let none = ModifiersState::default();
+        let ctrl = ModifiersState { ctrl: true, ..none };
+        let mut app = WorkstationApp::new_tabbed([1280, 720]);
+
+        // 1. Ctrl+6 switches to SpaceKind::Creative (6: Studio), then exercise all shortcuts.
+        let creative_steps = vec![
+            vec![WindowEvent::Key {
+                code: KeyCode::Char('6'),
+                pressed: true,
+                modifiers: ctrl,
+            }],
+            vec![
+                WindowEvent::Key {
+                    code: KeyCode::Right,
+                    pressed: true,
+                    modifiers: none,
+                },
+                WindowEvent::Key {
+                    code: KeyCode::Down,
+                    pressed: true,
+                    modifiers: none,
+                },
+            ],
+            vec![WindowEvent::Key {
+                code: KeyCode::Char('z'),
+                pressed: true,
+                modifiers: ctrl,
+            }],
+            vec![WindowEvent::Key {
+                code: KeyCode::Char('y'),
+                pressed: true,
+                modifiers: ctrl,
+            }],
+            vec![
+                WindowEvent::Key {
+                    code: KeyCode::Char(']'),
+                    pressed: true,
+                    modifiers: none,
+                },
+                WindowEvent::Key {
+                    code: KeyCode::Char(']'),
+                    pressed: true,
+                    modifiers: none,
+                },
+                WindowEvent::Key {
+                    code: KeyCode::Char('['),
+                    pressed: true,
+                    modifiers: none,
+                },
+            ],
+            vec![
+                WindowEvent::Key {
+                    code: KeyCode::Char('s'),
+                    pressed: true,
+                    modifiers: ctrl,
+                },
+                WindowEvent::Key {
+                    code: KeyCode::Tab,
+                    pressed: true,
+                    modifiers: none,
+                },
+            ],
+        ];
+        let _ = run_headless_window(
+            WindowConfig {
+                title: "creative-shortcuts".to_owned(),
+                width: 1280,
+                height: 720,
+                max_frames: None,
+            },
+            &creative_steps,
+            |events, presenter, _| app.handle_window_step(events, presenter),
+        );
+
+        assert_eq!(app.focused_space(), SpaceKind::Creative);
+        assert_eq!(app.shell.creative.canvas_offset(), (2.0, 2.0));
+        assert_eq!(app.shell.creative.playhead_frame(), Some(1));
+        assert!(app.shell.creative.is_clean());
+        assert_eq!(
+            app.shell.creative.active_tool,
+            CreativeStudioTool::ColorCmsProof
+        );
+        let hash_before_share = blake3_hash(app.framebuffer_rgba8());
+
+        // 2. Live URSDP Share toggle + hardware Esc kill switch revokes immediately.
+        assert!(app.toggle_live_share());
+        assert!(app.share_active);
+        assert!(!app.share_kill_switch_revoked);
+        let _ = run_headless_window(
+            WindowConfig {
+                title: "share-on".to_owned(),
+                width: 1280,
+                height: 720,
+                max_frames: None,
+            },
+            &[vec![WindowEvent::RedrawRequested]],
+            |events, presenter, _| app.handle_window_step(events, presenter),
+        );
+        let hash_share_on = blake3_hash(app.framebuffer_rgba8());
+        assert_ne!(hash_share_on, hash_before_share);
+
+        let esc_step = vec![vec![WindowEvent::Key {
+            code: KeyCode::Escape,
+            pressed: true,
+            modifiers: none,
+        }]];
+        let esc_report = run_headless_window(
+            WindowConfig {
+                title: "share-kill".to_owned(),
+                width: 1280,
+                height: 720,
+                max_frames: None,
+            },
+            &esc_step,
+            |events, presenter, _| app.handle_window_step(events, presenter),
+        );
+        assert_eq!(esc_report.presents_submitted, 1);
+        assert!(!app.share_active);
+        assert!(app.share_kill_switch_revoked);
+        assert!(app.status_banner.contains("REVOKED"));
+        let hash_share_revoked = blake3_hash(app.framebuffer_rgba8());
+        assert_ne!(hash_share_revoked, hash_share_on);
+
+        // 3. CommandCentreController helpers mutate & emit ND_COMMAND_CENTRE.
+        let idea_res = app.capture_command_idea(
+            "Studio Launch",
+            "Wire 6th tab",
+            vec!["studio".to_owned()],
+            1_000,
+        );
+        assert!(idea_res.is_ok());
+        assert!(!app.shell.bus.is_empty());
     }
 }

@@ -1,7 +1,11 @@
-//! Declarative [`UiBuilder`] legible tool-tabbed HUD & 5-Space overlay builders for [`super::WorkstationApp`].
+//! Declarative [`UiBuilder`] legible tool-tabbed HUD & 6-Space overlay builders for [`super::WorkstationApp`].
 
 use mia_ui::{BoxSpec, Sizing, Style, TextInputResponse, UiBuilder, VisualStyle};
 
+use super::creative_overlay::{
+    emit_creative_hud_overlay, emit_creative_nav_labels, emit_share_status_badge,
+    share_badge_reserve_logical,
+};
 use super::{STARTER_EDITOR_PATH, STARTER_EDITOR_SOURCE};
 use crate::planar_mesh::{AreaId, RegionSlot, ScreenOverrideMode, SpaceKind};
 use crate::shell::WorkstationShell;
@@ -9,9 +13,9 @@ use crate::space_agent::{AgentMode, QuickAskEphemeralReceipt, SpacePart, WorkerT
 use crate::space_vcs::{VCS_BRANCH_COL_PX, VCS_GRAPH_COL_PX, VCS_GRAPH_HEADER_PX, VCS_WIP_ROW_PX};
 
 const TAB_START_LOGICAL_X: f32 = 8.0;
-const TAB_WIDTH_LOGICAL: f32 = 124.0;
+const TAB_WIDTH_LOGICAL: f32 = 96.0;
 const TAB_HEIGHT_LOGICAL: f32 = 22.0;
-const TAB_GAP_LOGICAL: f32 = 6.0;
+const TAB_GAP_LOGICAL: f32 = 4.0;
 const TAB_TOP_PAD_LOGICAL: f32 = 3.0;
 
 /// Physical pixel row height matching [`crate::space_vcs::LaneDagRenderConfig::default_in`] (`22.0 px`).
@@ -22,13 +26,14 @@ pub(crate) const EDITOR_NAV_MAX_FILES: usize = 8;
 const EDITOR_NAV_HEADER_Y_LOGICAL: f32 = 22.0;
 const EDITOR_NAV_ROW_STRIDE_LOGICAL: f32 = 19.0;
 
-/// Canonical 5-tab tool order across the top workstation tab strip.
-pub const TOOL_TABS: [(SpaceKind, &str, u32); 5] = [
+/// Canonical 6-tab tool order across the top workstation tab strip.
+pub const TOOL_TABS: [(SpaceKind, &str, u32); 6] = [
     (SpaceKind::Editor, "1: Code", 0x61AF_EFFF),
     (SpaceKind::Vcs, "2: Drongo", 0x3DCC_C7FF),
     (SpaceKind::Agent, "3: Agent", 0xC678_DDFF),
     (SpaceKind::Terminal, "4: Terminal", 0xE5C0_7BFF),
     (SpaceKind::CommandCentre, "5: Command", 0x56B6_C2FF),
+    (SpaceKind::Creative, "6: Studio", 0x98C3_79FF),
 ];
 
 /// Returns the human-readable tab title for `kind`.
@@ -40,6 +45,7 @@ pub const fn tool_tab_title(kind: SpaceKind) -> &'static str {
         SpaceKind::Agent => "3: Agent",
         SpaceKind::Terminal => "4: Terminal",
         SpaceKind::CommandCentre => "5: Command",
+        SpaceKind::Creative => "6: Studio",
     }
 }
 
@@ -157,6 +163,8 @@ pub(super) struct OverlayBuildCtx<'a> {
     pub(super) prompt_draft: &'a mut String,
     pub(super) focused_area: AreaId,
     pub(super) show_quick_ask_hud: bool,
+    pub(super) share_active: bool,
+    pub(super) share_kill_switch_revoked: bool,
     pub(super) last_quick_ask: Option<&'a QuickAskEphemeralReceipt>,
     pub(super) ime_caret_out: &'a mut [i32; 4],
     pub(super) viewport_px: [u32; 2],
@@ -219,14 +227,14 @@ pub(super) fn sanitize_ascii_line(raw: &str, max_chars: usize) -> String {
 /// Computes the maximum single-line character budget that comfortably fits inside `logical_w`
 /// after subtracting `pad_x`, leaving a clean margin before the right edge.
 #[must_use]
-fn max_chars_for_width(logical_w: f32, font_size_px: f32, pad_x: f32) -> usize {
+pub(super) fn max_chars_for_width(logical_w: f32, font_size_px: f32, pad_x: f32) -> usize {
     let char_adv = (font_size_px * 0.58).max(4.0);
     let usable = (logical_w - pad_x).max(0.0);
     (usable / char_adv).floor() as usize
 }
 
 /// Emits a strictly single-line clipped row so text never soft-wraps or overlaps sibling rows.
-fn single_line_row(
+pub(super) fn single_line_row(
     ui: &mut UiBuilder<'_>,
     row_height_logical: f32,
     text: &str,
@@ -245,7 +253,7 @@ fn single_line_row(
     );
 }
 
-fn place_at_px_rect(
+pub(super) fn place_at_px_rect(
     ui: &mut UiBuilder<'_>,
     key: &str,
     rect_px: [i32; 4],
@@ -282,9 +290,15 @@ fn render_top_bar_overlay(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rec
     let tabs_span_w = TAB_START_LOGICAL_X
         + (TOOL_TABS.len() as f32) * TAB_WIDTH_LOGICAL
         + ((TOOL_TABS.len() - 1) as f32) * TAB_GAP_LOGICAL;
-    let right_budget = max_chars_for_width(bar_logical_w - tabs_span_w, 12.0, 28.0);
-    let full_hint = format!("{}  |  Ctrl+1..5 / Tab  |  Alt+/ Quick-Ask", ctx.repo_title);
-    let right_hint = sanitize_ascii_line(&full_hint, right_budget);
+    let share_reserve =
+        share_badge_reserve_logical(ctx.share_active, ctx.share_kill_switch_revoked);
+    let right_budget = max_chars_for_width(bar_logical_w - tabs_span_w - share_reserve, 11.5, 24.0);
+    let full_hint = format!("{}  |  Ctrl+1..6 / Tab  |  Alt+/ Quick-Ask", ctx.repo_title);
+    let right_hint = if right_budget >= 8 {
+        sanitize_ascii_line(&full_hint, right_budget)
+    } else {
+        String::new()
+    };
 
     place_at_px_rect(
         ui,
@@ -301,7 +315,7 @@ fn render_top_bar_overlay(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rec
             row_spec.pad = [
                 TAB_START_LOGICAL_X,
                 TAB_TOP_PAD_LOGICAL,
-                16.0,
+                8.0,
                 TAB_TOP_PAD_LOGICAL,
             ];
             ui.row(row_spec, |ui| {
@@ -310,8 +324,9 @@ fn render_top_bar_overlay(ui: &mut UiBuilder<'_>, ctx: &OverlayBuildCtx<'_>, rec
                 }
                 ui.spacer();
                 if !right_hint.is_empty() {
-                    ui.label_styled(&right_hint, 12.0, 0x8AAD_F4FF);
+                    ui.label_styled(&right_hint, 11.5, 0x8AAD_F4FF);
                 }
+                emit_share_status_badge(ui, ctx.share_active, ctx.share_kill_switch_revoked);
             });
         },
     );
@@ -332,14 +347,14 @@ fn emit_tool_tab_pill(
     let style = Style {
         layout: BoxSpec::row()
             .fixed(TAB_WIDTH_LOGICAL, TAB_HEIGHT_LOGICAL)
-            .pad_xy(10.0, 3.0)
+            .pad_xy(6.0, 3.0)
             .align_center()
             .clipped(true, true),
         visual: VisualStyle::solid(bg).radius(5.0).border(bw, border),
     };
     let key = format!("tool_tab_{idx}");
     ui.panel(&key, style, |ui| {
-        ui.label_styled(label, 13.0, text_col);
+        ui.label_styled(label, 12.0, text_col);
     });
 }
 
@@ -444,6 +459,7 @@ fn render_area_header(
         SpaceKind::Agent => ("AGENT CHAT", 0xC678_DDFF),
         SpaceKind::Terminal => ("TERMINAL", 0xE5C0_7BFF),
         SpaceKind::CommandCentre => ("COMMAND CENTRE", 0x56B6_C2FF),
+        SpaceKind::Creative => ("ARTCRAFT STUDIO", 0x98C3_79FF),
     };
     let hdr_logical_w = (rect_px[2] as f32) / ctx.scale;
     let reserved_chars = badge.len() + focus_tag.len() + 6;
@@ -498,6 +514,18 @@ fn area_header_detail(ctx: &OverlayBuildCtx<'_>, aid: AreaId, kind: SpaceKind) -
         },
         SpaceKind::Terminal => "Integrated VT500 Shell & Subprocess Stream".to_owned(),
         SpaceKind::CommandCentre => "Workspace Command Centre".to_owned(),
+        SpaceKind::Creative => {
+            let frame = ctx.shell.creative.playhead_frame().unwrap_or(0);
+            let save = if ctx.shell.creative.is_clean() {
+                "CLEAN"
+            } else {
+                "DIRTY"
+            };
+            format!(
+                "{}  |  Frame {frame}  |  [{save}]",
+                ctx.shell.creative.active_tool.label()
+            )
+        }
     }
 }
 
@@ -563,6 +591,7 @@ fn render_area_nav(
                     SpaceKind::Agent => emit_agent_nav_labels(ui, ctx.shell, nav_chars),
                     SpaceKind::Terminal => emit_terminal_nav_labels(ui, ctx.shell, aid),
                     SpaceKind::CommandCentre => emit_command_nav_labels(ui, ctx.shell, nav_chars),
+                    SpaceKind::Creative => emit_creative_nav_labels(ui, ctx.shell, nav_chars),
                 },
             );
         },
@@ -837,6 +866,9 @@ fn render_area_main(
                     emit_command_centre_main(ui, shell, repo_title, rect_px, scale);
                 },
             );
+        }
+        SpaceKind::Creative => {
+            emit_creative_hud_overlay(ui, ctx.shell, &key, rect_px, scale);
         }
     }
 }
@@ -1538,6 +1570,18 @@ fn render_area_footer(
         }
         SpaceKind::CommandCentre => {
             "SpaceCommandCentre Plugin Slot  |  NotifierMask::ND_COMMAND_CENTRE".to_owned()
+        }
+        SpaceKind::Creative => {
+            let frame = ctx.shell.creative.playhead_frame().unwrap_or(0);
+            let save = if ctx.shell.creative.is_clean() {
+                "CLEAN"
+            } else {
+                "DIRTY"
+            };
+            format!(
+                "Tool: {}  |  Frame: {frame}  |  Save: {save}  |  Tab/Arrows/[]/Ctrl+S",
+                ctx.shell.creative.active_tool.label()
+            )
         }
     };
     let budget = max_chars_for_width((rect_px[2] as f32) / ctx.scale, 12.0, 28.0);

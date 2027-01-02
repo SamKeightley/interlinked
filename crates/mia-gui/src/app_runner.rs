@@ -1,16 +1,19 @@
 //! Interactive [`WorkstationApp`] event controller driving [`WorkstationShell`] with dedicated
-//! per-tool tabs (`1: Code`, `2: Drongo`, `3: Agent`, `4: Terminal`, `5: Command`) or multi-pane
-//! planar splits across [`mia_gpu::run_desktop_window`] and [`mia_gpu::run_headless_window`]
-//! with `0.0%` idle CPU sleep (`UIG-01`).
+//! per-tool tabs (`1: Code`, `2: Drongo`, `3: Agent`, `4: Terminal`, `5: Command`, `6: Studio`)
+//! or multi-pane planar splits across [`mia_gpu::run_desktop_window`] and
+//! [`mia_gpu::run_headless_window`] with `0.0%` idle CPU sleep (`UIG-01`).
 
+mod creative_overlay;
 pub mod overlays;
 
 use std::collections::BTreeMap;
 
 use drongo_graph::{CommitTopology, LaneCheckpoints, LayerTrack, SymbolDelta};
 use drongo_syntax::SymbolId;
+use interlinked_core::PrefixedId;
 use interlinked_cortex::PrimitiveSet;
 use interlinked_crypto::blake3_hash;
+use interlinked_pm::PmError;
 use mia_gpu::{
     DamageRect, FramePresenter, ImeCandidateRect, KeyCode, ModifiersState, MouseButton,
     NullRhiBackend, UberPrimitiveInstance, WindowControlFlow, WindowEvent,
@@ -34,6 +37,7 @@ use crate::space_agent::{
     QuickAskEphemeralReceipt, SpaceAgentState, SpacePart, TurnSeq, WalEventDelta, WorkSpec,
     WorkSpecId,
 };
+use crate::space_command_centre::CommandCentreController;
 use crate::space_terminal::TerminalSession;
 use crate::space_vcs::{PreparedVcsFacts, VcsMsg};
 
@@ -65,6 +69,9 @@ pub struct WorkstationApp {
     overlay_ui: UiEngine,
     pub rhi: NullRhiBackend,
     pub dispatch_bridge: WorkstationDispatchBridge,
+    pub command_controller: CommandCentreController,
+    pub share_active: bool,
+    pub share_kill_switch_revoked: bool,
     pub focused_area: AreaId,
     pub splitter_drag: Option<SplitterDragState>,
     pub show_quick_ask_hud: bool,
@@ -127,7 +134,7 @@ impl WorkstationApp {
             shell,
             clamped_vp,
             (root_area, root_area, root_area, root_area),
-            "Ready -- Tabbed Workstation [1:Code | 2:Drongo | 3:Agent | 4:Terminal | 5:Command]"
+            "Ready -- Tabbed Workstation [1:Code | 2:Drongo | 3:Agent | 4:Terminal | 5:Command | 6:Studio]"
                 .to_owned(),
         )
     }
@@ -183,6 +190,9 @@ impl WorkstationApp {
             dispatch_bridge: WorkstationDispatchBridge::new(blake3_hash(
                 b"mia-gui-local-workstation",
             )),
+            command_controller: CommandCentreController::default(),
+            share_active: false,
+            share_kill_switch_revoked: false,
             focused_area,
             splitter_drag: None,
             show_quick_ask_hud: false,
@@ -296,7 +306,7 @@ impl WorkstationApp {
         true
     }
 
-    /// Cycles forward (`reverse = false`) or backward (`reverse = true`) through the 5 tool tabs.
+    /// Cycles forward (`reverse = false`) or backward (`reverse = true`) through the 6 tool tabs.
     pub fn cycle_tab(&mut self, reverse: bool) {
         let current = self.focused_space();
         let cur_idx = TOOL_TABS
@@ -309,6 +319,76 @@ impl WorkstationApp {
             (cur_idx + 1) % TOOL_TABS.len()
         };
         self.switch_tab(TOOL_TABS[next_idx].0);
+    }
+
+    /// Toggles the URSDP Live Share session indicator and returns the new active state.
+    pub fn toggle_live_share(&mut self) -> bool {
+        self.share_active = !self.share_active;
+        if self.share_active {
+            self.share_kill_switch_revoked = false;
+            self.status_banner =
+                "URSDP Live Share ACTIVE (press hardware Esc to revoke immediately)".to_owned();
+        } else {
+            self.status_banner = "URSDP Live Share stopped".to_owned();
+        }
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_WORKSPACE,
+            action: NotifierAction::PropertyMutated,
+            target: None,
+        });
+        self.overlay_dirty = true;
+        self.force_full_damage = true;
+        self.share_active
+    }
+
+    /// Immediately revokes an active URSDP Live Share session via the hardware `Esc` kill switch.
+    pub fn trigger_hardware_esc_kill_switch(&mut self) -> bool {
+        if !self.share_active {
+            return false;
+        }
+        self.share_active = false;
+        self.share_kill_switch_revoked = true;
+        self.status_banner = "HARDWARE ESC KILL SWITCH: URSDP Live Share REVOKED".to_owned();
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_WORKSPACE,
+            action: NotifierAction::GateChanged,
+            target: None,
+        });
+        self.overlay_dirty = true;
+        self.force_full_damage = true;
+        true
+    }
+
+    /// Captures a new idea in [`Self::command_controller`] and emits `NotifierMask::ND_COMMAND_CENTRE`.
+    pub fn capture_command_idea(
+        &mut self,
+        title: &str,
+        summary: &str,
+        tags: Vec<String>,
+        timestamp_ms: u64,
+    ) -> Result<PrefixedId, PmError> {
+        let id = self
+            .command_controller
+            .capture_idea(title, summary, tags, timestamp_ms)?;
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_COMMAND_CENTRE,
+            action: NotifierAction::Edited,
+            target: None,
+        });
+        self.overlay_dirty = true;
+        Ok(id)
+    }
+
+    /// Toggles `id` in [`Self::command_controller`]'s `FocusQueue` and emits `NotifierMask::ND_COMMAND_CENTRE`.
+    pub fn toggle_command_focus_item(&mut self, id: &PrefixedId) -> Result<bool, PmError> {
+        let focused = self.command_controller.toggle_focus_item(id)?;
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_COMMAND_CENTRE,
+            action: NotifierAction::PropertyMutated,
+            target: None,
+        });
+        self.overlay_dirty = true;
+        Ok(focused)
     }
 
     /// Returns `true` if a live piped [`TerminalSession`] is already attached to `area_id`.
@@ -608,7 +688,10 @@ impl WorkstationApp {
                     self.overlay_dirty = true;
                 }
             }
-            SpaceKind::Agent | SpaceKind::Terminal | SpaceKind::CommandCentre => {}
+            SpaceKind::Agent
+            | SpaceKind::Terminal
+            | SpaceKind::CommandCentre
+            | SpaceKind::Creative => {}
         }
     }
 
@@ -647,7 +730,10 @@ impl WorkstationApp {
                 self.overlay_dirty = true;
             }
             SpaceKind::Vcs => self.scroll_vcs_lanes(lines),
-            SpaceKind::Agent | SpaceKind::Terminal | SpaceKind::CommandCentre => {}
+            SpaceKind::Agent
+            | SpaceKind::Terminal
+            | SpaceKind::CommandCentre
+            | SpaceKind::Creative => {}
         }
     }
 
@@ -711,6 +797,10 @@ impl WorkstationApp {
             self.toggle_quick_ask_hud();
             return;
         }
+        if modifiers.ctrl && matches!(code, KeyCode::Char('s' | 'S')) && !modifiers.alt {
+            self.handle_save_chord();
+            return;
+        }
         if modifiers.ctrl && matches!(code, KeyCode::Char('z' | 'Z' | 'y' | 'Y')) {
             self.handle_undo_redo_chord(code, modifiers.shift);
             return;
@@ -719,6 +809,10 @@ impl WorkstationApp {
     }
 
     fn handle_escape_key(&mut self) {
+        if self.share_active {
+            let _ = self.trigger_hardware_esc_kill_switch();
+            return;
+        }
         if self.show_quick_ask_hud {
             self.show_quick_ask_hud = false;
             self.status_banner = "Quick-Ask HUD closed (0 WAL mutations)".to_owned();
@@ -726,6 +820,19 @@ impl WorkstationApp {
             self.force_full_damage = true;
         } else if self.splitter_drag.take().is_some() {
             self.status_banner = "Cancelled splitter drag".to_owned();
+            self.overlay_dirty = true;
+        }
+    }
+
+    fn handle_save_chord(&mut self) {
+        if self.focused_space() == SpaceKind::Creative {
+            self.shell.creative.mark_clean();
+            self.shell.emit_notifier(Notifier {
+                mask: NotifierMask::ND_CREATIVE,
+                action: NotifierAction::Saved,
+                target: None,
+            });
+            self.status_banner = "SpaceCreative saved (clean epoch set)".to_owned();
             self.overlay_dirty = true;
         }
     }
@@ -752,7 +859,21 @@ impl WorkstationApp {
 
     fn handle_undo_redo_chord(&mut self, code: KeyCode, shift: bool) {
         let is_redo = shift || matches!(code, KeyCode::Char('y' | 'Y'));
-        let ok = if is_redo {
+        let ok = if self.focused_space() == SpaceKind::Creative {
+            let applied = if is_redo {
+                self.shell.creative.redo()
+            } else {
+                self.shell.creative.undo()
+            };
+            if applied {
+                self.shell.emit_notifier(Notifier {
+                    mask: NotifierMask::ND_CREATIVE,
+                    action: NotifierAction::Edited,
+                    target: None,
+                });
+            }
+            applied
+        } else if is_redo {
             self.shell.redo()
         } else {
             self.shell.undo()
@@ -770,12 +891,67 @@ impl WorkstationApp {
         if modifiers.ctrl || modifiers.alt || modifiers.meta {
             return;
         }
+        if !self.show_quick_ask_hud
+            && self.focused_space() == SpaceKind::Creative
+            && self.handle_creative_key(code, modifiers.shift)
+        {
+            return;
+        }
         match code {
             KeyCode::Tab => self.overlay_ui.press_tab(modifiers.shift),
             KeyCode::Backspace => self.on_backspace(),
             KeyCode::Enter => self.on_enter(),
             _ => {}
         }
+    }
+
+    fn handle_creative_key(&mut self, code: KeyCode, shift: bool) -> bool {
+        let nudge_step = if shift { 10.0 } else { 2.0 };
+        let frame_step = if shift { 10 } else { 1 };
+        match code {
+            KeyCode::Left => self.nudge_creative(-nudge_step, 0.0),
+            KeyCode::Right => self.nudge_creative(nudge_step, 0.0),
+            KeyCode::Up => self.nudge_creative(0.0, -nudge_step),
+            KeyCode::Down => self.nudge_creative(0.0, nudge_step),
+            KeyCode::Char('[') => self.step_creative_frames(-frame_step),
+            KeyCode::Char(']') => self.step_creative_frames(frame_step),
+            KeyCode::Tab => {
+                let next_tool = self.shell.creative.cycle_tool();
+                self.shell.emit_notifier(Notifier {
+                    mask: NotifierMask::ND_CREATIVE,
+                    action: NotifierAction::SelectionChanged,
+                    target: None,
+                });
+                self.status_banner = format!("Studio Tool -> {}", next_tool.label());
+                self.overlay_dirty = true;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn nudge_creative(&mut self, dx: f64, dy: f64) {
+        self.shell.creative.apply_nudge(dx, dy);
+        let (ox, oy) = self.shell.creative.canvas_offset();
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_CREATIVE,
+            action: NotifierAction::Edited,
+            target: None,
+        });
+        self.status_banner = format!("Studio nudge -> ({ox:.1}, {oy:.1})");
+        self.overlay_dirty = true;
+    }
+
+    fn step_creative_frames(&mut self, delta_frames: i64) {
+        let _ = self.shell.creative.step_frames(delta_frames);
+        let frame = self.shell.creative.playhead_frame().unwrap_or(0);
+        self.shell.emit_notifier(Notifier {
+            mask: NotifierMask::ND_CREATIVE,
+            action: NotifierAction::SelectionChanged,
+            target: None,
+        });
+        self.status_banner = format!("Studio playhead -> Frame {frame}");
+        self.overlay_dirty = true;
     }
 
     fn is_ui_text_input_focused(&self) -> bool {
@@ -810,7 +986,7 @@ impl WorkstationApp {
                 }
             }
             SpaceKind::Terminal => self.forward_terminal_input(text.as_bytes()),
-            SpaceKind::Vcs | SpaceKind::Agent | SpaceKind::CommandCentre => {}
+            SpaceKind::Vcs | SpaceKind::Agent | SpaceKind::CommandCentre | SpaceKind::Creative => {}
         }
     }
 
@@ -836,7 +1012,7 @@ impl WorkstationApp {
                 }
             }
             SpaceKind::Terminal => self.forward_terminal_input(&[0x08]),
-            SpaceKind::Vcs | SpaceKind::Agent | SpaceKind::CommandCentre => {}
+            SpaceKind::Vcs | SpaceKind::Agent | SpaceKind::CommandCentre | SpaceKind::Creative => {}
         }
     }
 
@@ -860,7 +1036,7 @@ impl WorkstationApp {
                 }
             }
             SpaceKind::Terminal => self.forward_terminal_input(b"\r\n"),
-            SpaceKind::Vcs | SpaceKind::CommandCentre => {}
+            SpaceKind::Vcs | SpaceKind::CommandCentre | SpaceKind::Creative => {}
         }
     }
 
@@ -1123,6 +1299,8 @@ impl WorkstationApp {
             prompt_draft: &mut self.prompt_draft,
             focused_area: self.focused_area,
             show_quick_ask_hud: self.show_quick_ask_hud,
+            share_active: self.share_active,
+            share_kill_switch_revoked: self.share_kill_switch_revoked,
             last_quick_ask: self.last_quick_ask.as_ref(),
             ime_caret_out: &mut self.last_ime_caret_px,
             viewport_px: self.viewport_px,
@@ -1142,6 +1320,7 @@ const fn digit_to_tool_tab(code: KeyCode) -> Option<SpaceKind> {
         KeyCode::Char('3') => Some(SpaceKind::Agent),
         KeyCode::Char('4') => Some(SpaceKind::Terminal),
         KeyCode::Char('5') => Some(SpaceKind::CommandCentre),
+        KeyCode::Char('6') => Some(SpaceKind::Creative),
         _ => None,
     }
 }

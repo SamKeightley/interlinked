@@ -79,7 +79,9 @@ impl ToolsetId {
             | "interlinked_fault_localize"
             | "interlinked_query_symbol_contract"
             | "interlinked_submit_ast_patch" => Self::Drongo,
-            "interlinked_get_shard" | "interlinked_transition" => Self::Cortex,
+            "interlinked_get_shard" | "interlinked_transition" | "interlinked_knowledge" => {
+                Self::Cortex
+            }
             "interlinked_get_rule" | "interlinked_list_packs" | "interlinked_catalog" => {
                 Self::Catalog
             }
@@ -424,12 +426,9 @@ pub(super) fn dispatch_meta_tool(
         "interlinked_enable_toolset" => {
             GatewayToolDispatch::Handled(handle_enable_toolset_call(req_id, args, gateway))
         }
-        "interlinked_find_tools" => GatewayToolDispatch::Handled(handle_find_tools_call(
-            req_id,
-            args,
-            full_catalog,
-            gateway,
-        )),
+        "interlinked_find_tools" | "interlinked_search_tools" => GatewayToolDispatch::Handled(
+            handle_find_tools_call(req_id, args, full_catalog, gateway),
+        ),
         "interlinked_describe_tool" => GatewayToolDispatch::Handled(handle_describe_tool_call(
             req_id,
             args,
@@ -669,6 +668,7 @@ fn handle_call_tool_meta(
         "interlinked_list_toolsets"
             | "interlinked_enable_toolset"
             | "interlinked_find_tools"
+            | "interlinked_search_tools"
             | "interlinked_describe_tool"
     ) {
         return dispatch_meta_tool(req_id, Some(&inner_params_val), full_catalog, gateway);
@@ -1026,6 +1026,10 @@ mod tests {
             ToolsetId::Cortex
         );
         assert_eq!(
+            ToolsetId::classify_tool_name("interlinked_knowledge"),
+            ToolsetId::Cortex
+        );
+        assert_eq!(
             ToolsetId::classify_tool_name("interlinked_list_packs"),
             ToolsetId::Catalog
         );
@@ -1052,7 +1056,7 @@ mod tests {
         .unwrap();
         let list_sc = structured_result(&list_resp);
         assert_eq!(list_sc.get("enabledCount"), Some(&JsonValue::Int(1)));
-        assert_eq!(list_sc.get("totalTools"), Some(&JsonValue::Int(23)));
+        assert_eq!(list_sc.get("totalTools"), Some(&JsonValue::Int(24)));
 
         let en1 = handle_rpc_request_with_gateway(
             &rpc_tool_call(2, "interlinked_enable_toolset", r#"{"toolset":"drongo"}"#),

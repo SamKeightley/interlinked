@@ -8,10 +8,15 @@
 
 pub mod circuit;
 pub mod client;
+pub mod distiller_service;
 
 pub use circuit::{CircuitBreaker, CircuitState, DEFAULT_COOLDOWN_MS, DEFAULT_FAILURE_THRESHOLD};
 pub use client::{
     BrainError, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_SLM_TIMEOUT_MS, LocalSlmClient, LocalSlmConfig,
+};
+pub use distiller_service::{
+    DEFAULT_MAX_PROMPT_BYTES, DEFAULT_MAX_PROMPT_FACTS, DistillationAnswer, DistillationSource,
+    SlmDistillerService,
 };
 
 /// Returns the canonical crate identifier for the Ring-2 local SLM brain crate.

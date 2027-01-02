@@ -21,6 +21,7 @@ use crate::rna_notifier::{
 };
 use crate::space_agent::{AgentMode, SpaceAgentState, SpacePart};
 use crate::space_command_centre::SpaceCommandCentrePlugin;
+use crate::space_creative::CreativeViewportState;
 use crate::space_editor::SpaceEditorState;
 use crate::space_terminal::SpaceTerminalState;
 use crate::space_vcs::VcsStore;
@@ -66,6 +67,7 @@ pub struct WorkstationShell {
     terminals: BTreeMap<AreaId, SpaceTerminalState>,
     pub vcs: VcsStore,
     pub agent: SpaceAgentState,
+    pub creative: CreativeViewportState,
     plugins: BTreeMap<SpaceKind, Box<dyn SpacePlugin>>,
     virtual_track: Option<VirtualTrack>,
     dirty_areas: BTreeMap<AreaId, DirtyMask>,
@@ -106,6 +108,7 @@ impl WorkstationShell {
             terminals: BTreeMap::new(),
             vcs: VcsStore::new(),
             agent: SpaceAgentState::default(),
+            creative: CreativeViewportState::default(),
             plugins,
             virtual_track: None,
             dirty_areas,
@@ -462,6 +465,7 @@ impl WorkstationShell {
             SpaceKind::Agent => NotifierMask::ND_AGENT | NotifierMask::ND_CORTEX,
             SpaceKind::Terminal => NotifierMask::ND_TERMINAL,
             SpaceKind::CommandCentre => NotifierMask::ND_COMMAND_CENTRE | NotifierMask::ND_CORTEX,
+            SpaceKind::Creative => NotifierMask::ND_CREATIVE | NotifierMask::ND_CORTEX,
         }
     }
 
@@ -567,8 +571,56 @@ impl WorkstationShell {
                 self.agent.emit_agent_primitives(rect_px, z_base, out_alpha);
                 self.emit_agent_shell_overlay_glyphs(rect_px, z_base, atlas, ttf, out_alpha);
             }
+            SpaceKind::Creative => {
+                self.creative
+                    .emit_creative_quads(rect_px, z_base, out_alpha);
+                self.emit_creative_shell_overlay_glyphs(rect_px, z_base, atlas, ttf, out_alpha);
+            }
             SpaceKind::CommandCentre => {}
         }
+    }
+
+    fn emit_creative_shell_overlay_glyphs(
+        &self,
+        rect_px: [i32; 4],
+        z_base: u32,
+        atlas: &mut FontAtlas,
+        ttf: Option<&TtfFont>,
+        out_alpha: &mut Vec<UberPrimitiveInstance>,
+    ) {
+        let [rx, ry, rw, rh] = rect_px;
+        if rw <= 16 || rh <= 16 {
+            return;
+        }
+        let clip = [
+            (rx + 8) as f32,
+            (ry + 6) as f32,
+            (rw - 16).max(8) as f32,
+            18.0,
+        ];
+        let frame = self.creative.playhead_frame().unwrap_or(0);
+        let save_tag = if self.creative.is_clean() {
+            "CLEAN"
+        } else {
+            "DIRTY"
+        };
+        let label = format!(
+            "STUDIO: {} | F{frame} | {save_tag}",
+            self.creative.active_tool.label()
+        );
+        let _ = atlas.shape_text_run(
+            ttf,
+            &label,
+            GlyphRunSpec {
+                origin_px: [(rx + 12) as f32, (ry + 9) as f32],
+                font_size_px: 8.5,
+                color_rgba: 0xECEF_F4FF,
+                clip_px: clip,
+                z_order: z_base + 4,
+                subpixel: true,
+            },
+            out_alpha,
+        );
     }
 
     fn emit_agent_shell_overlay_glyphs(
@@ -701,6 +753,16 @@ fn build_workstation_chrome(
                     space_accent_rgba(SpaceKind::CommandCentre),
                 );
             }
+            if active_spaces.contains(&SpaceKind::Creative) {
+                emit_space_strip_tab(
+                    ui,
+                    "tab_studio",
+                    "6:STUDIO",
+                    primary_space == SpaceKind::Creative,
+                    true,
+                    space_accent_rgba(SpaceKind::Creative),
+                );
+            }
             ui.spacer();
             ui.label_styled(agent_mode_badge(agent_mode), 8.5, 0xE5C0_7BFF);
         });
@@ -824,6 +886,7 @@ const fn space_short_badge(kind: SpaceKind) -> &'static str {
         SpaceKind::Agent => "3:AGENT",
         SpaceKind::Terminal => "4:TERM",
         SpaceKind::CommandCentre => "5:CMD",
+        SpaceKind::Creative => "6:STUDIO",
     }
 }
 
@@ -875,20 +938,23 @@ const fn region_bg_rgba(kind: SpaceKind, slot: RegionSlot) -> u32 {
             RegionSlot::Footer => 0x181B_22FF,
             RegionSlot::Main | RegionSlot::HudOverlay => 0x2124_2CFF,
         },
-        SpaceKind::Editor | SpaceKind::Agent | SpaceKind::Terminal | SpaceKind::CommandCentre => {
-            match slot {
-                RegionSlot::Header | RegionSlot::ToolHeader => 0x1D21_2AFF,
-                RegionSlot::Navigation | RegionSlot::Inspector => 0x191D_25FF,
-                RegionSlot::Footer => 0x171A_22FF,
-                RegionSlot::Main | RegionSlot::HudOverlay => match kind {
-                    SpaceKind::Editor => 0x2025_30FF,
-                    SpaceKind::Agent => 0x1E21_2EFF,
-                    SpaceKind::Terminal => 0x1115_1CFF,
-                    SpaceKind::CommandCentre => 0x1B24_2AFF,
-                    SpaceKind::Vcs => 0x2124_2CFF,
-                },
-            }
-        }
+        SpaceKind::Editor
+        | SpaceKind::Agent
+        | SpaceKind::Terminal
+        | SpaceKind::CommandCentre
+        | SpaceKind::Creative => match slot {
+            RegionSlot::Header | RegionSlot::ToolHeader => 0x1D21_2AFF,
+            RegionSlot::Navigation | RegionSlot::Inspector => 0x191D_25FF,
+            RegionSlot::Footer => 0x171A_22FF,
+            RegionSlot::Main | RegionSlot::HudOverlay => match kind {
+                SpaceKind::Editor => 0x2025_30FF,
+                SpaceKind::Agent => 0x1E21_2EFF,
+                SpaceKind::Terminal => 0x1115_1CFF,
+                SpaceKind::CommandCentre => 0x1B24_2AFF,
+                SpaceKind::Creative => 0x1B22_28FF,
+                SpaceKind::Vcs => 0x2124_2CFF,
+            },
+        },
     }
 }
 
@@ -899,6 +965,7 @@ const fn space_accent_rgba(kind: SpaceKind) -> u32 {
         SpaceKind::Agent => 0xC678_DDFF,
         SpaceKind::Terminal => 0xE5C0_7BFF,
         SpaceKind::CommandCentre => 0x56B6_C2FF,
+        SpaceKind::Creative => 0x98C3_79FF,
     }
 }
 

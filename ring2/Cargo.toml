@@ -25,3 +25,6 @@ todo = "deny"
 dbg_macro = "deny"
 redundant_clone = "deny"
 cognitive_complexity = "deny"
+
+[profile.dev.package.interlinked-crypto]
+opt-level = 2

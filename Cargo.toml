@@ -51,10 +51,14 @@ drongo-mesh = { path = "crates/drongo-mesh" }
 drongo-syntax = { path = "crates/drongo-syntax" }
 interlinked-base = { path = "crates/interlinked-base" }
 interlinked-broker = { path = "crates/interlinked-broker" }
+interlinked-cad-solve = { path = "crates/interlinked-cad-solve" }
+interlinked-codec-indd = { path = "crates/interlinked-codec-indd" }
 interlinked-core = { path = "crates/interlinked-core" }
 interlinked-cortex = { path = "crates/interlinked-cortex" }
+interlinked-creative-core = { path = "crates/interlinked-creative-core" }
 interlinked-crypto = { path = "crates/interlinked-crypto" }
 interlinked-dispatch = { path = "crates/interlinked-dispatch" }
+interlinked-dsp = { path = "crates/interlinked-dsp" }
 interlinked-gates = { path = "crates/interlinked-gates" }
 interlinked-identity = { path = "crates/interlinked-identity" }
 interlinked-jit = { path = "crates/interlinked-jit" }

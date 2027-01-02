@@ -11,8 +11,8 @@ use interlinked_core::hotspot_scanner::{lexical_branch_density, score_hotspot};
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::util::{canonicalize_confined, resolve_git_common_dir};
 use interlinked_cortex::{
-    CortexSnapshot, FactKind, RelationalSecuritySummary, SecSeverity, analyze_live_edit,
-    path_hash64, summarize_symbol_security, verify_call_cone_scrutiny,
+    CortexSnapshot, FactKind, RelationalSecuritySummary, RepoKnowledgeGraph, SecSeverity,
+    analyze_live_edit, path_hash64, summarize_symbol_security, verify_call_cone_scrutiny,
 };
 
 pub(crate) use super::acp_proxy::cmd_acp_proxy;
@@ -450,6 +450,7 @@ fn build_symbol_hover_json(root: &Path, rel_path: &str, sym: &SymbolNode) -> Jso
         hex_lower(&sym.body_hash),
     );
     append_cortex_hover_context(root, rel_path, sym, &mut markdown);
+    append_repo_knowledge_hover_context(root, rel_path, sym, &mut markdown);
 
     j_obj([(
         "contents",
@@ -458,6 +459,50 @@ fn build_symbol_hover_json(root: &Path, rel_path: &str, sym: &SymbolNode) -> Jso
             ("value", JsonValue::Str(markdown)),
         ]),
     )])
+}
+
+const LSP_KNOWLEDGE_HOVER_MAX_HITS: usize = 2;
+const LSP_KNOWLEDGE_HOVER_MAX_TOKENS: usize = 160;
+
+fn append_repo_knowledge_hover_context(
+    root: &Path,
+    rel_path: &str,
+    sym: &SymbolNode,
+    markdown: &mut String,
+) {
+    let knowledge_path = root.join(".agents").join("repo_knowledge.json");
+    if !knowledge_path.is_file() {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(&knowledge_path) else {
+        return;
+    };
+    let Ok(val) = parse_json(&raw) else {
+        return;
+    };
+    let Ok(graph) = RepoKnowledgeGraph::from_json(&val) else {
+        return;
+    };
+
+    let query = format!("{rel_path} {}", sym.name);
+    let hits = graph.query_hybrid(
+        &query,
+        LSP_KNOWLEDGE_HOVER_MAX_HITS,
+        LSP_KNOWLEDGE_HOVER_MAX_TOKENS,
+    );
+    if hits.is_empty() {
+        return;
+    }
+
+    markdown.push_str("\n- **Repo Knowledge:**");
+    for hit in hits {
+        markdown.push_str(&format!(
+            "\n  - `[{}]` `{}`: {}",
+            hit.kind.as_str(),
+            hit.subject_path,
+            hit.summary
+        ));
+    }
 }
 
 fn append_cortex_hover_context(
@@ -633,5 +678,88 @@ mod tests {
         assert!(out.contains("Avoid non-constant-time token compare"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lsp_hover_appends_repo_knowledge_when_present_and_skips_when_absent() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!(
+            "interlinked-lsp-knowledge-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".agents")).map_err(|e| e.to_string())?;
+
+        let src = "pub fn verify_session_token(tok: &str) -> bool {\n    !tok.is_empty()\n}\n";
+        let open = parse_json(&format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///src/auth.rs","text":"{}"}}}}}}"#,
+            src.replace('\n', "\\n")
+        ))
+        .map_err(|e| e.to_string())?;
+        let hover = parse_json(
+            r#"{"jsonrpc":"2.0","id":11,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///src/auth.rs"},"position":{"line":0,"character":7}}}"#,
+        )
+        .map_err(|e| e.to_string())?;
+
+        // 1. Without .agents/repo_knowledge.json: clean hover, zero writes, no knowledge section.
+        let mut state = LspServerState::new(dir.clone());
+        let _ = handle_lsp_message(&mut state, &open);
+        let before = handle_lsp_message(&mut state, &hover)[0].to_compact_string();
+        assert!(!before.contains("Repo Knowledge"));
+        assert!(!dir.join(".agents/repo_knowledge.json").exists());
+
+        // 2. With .agents/repo_knowledge.json: top-2 active facts bounded to <= 160 tokens appear.
+        let mut graph = RepoKnowledgeGraph::new();
+        graph.ingest_fact(
+            interlinked_cortex::DistilledFactKind::BugRootCause,
+            "src/auth.rs",
+            [0x11; 32],
+            1,
+            "verify_session_token must reject empty bearer tokens",
+        );
+        graph.ingest_fact(
+            interlinked_cortex::DistilledFactKind::ConversationLesson,
+            "src/auth.rs",
+            [0x11; 32],
+            1,
+            "Keep verify_session_token constant-time on HMAC compare",
+        );
+        graph.ingest_fact(
+            interlinked_cortex::DistilledFactKind::HotFilePattern,
+            "src/auth.rs",
+            [0x11; 32],
+            1,
+            "Third lower-ranked note should be capped by top-2 limit",
+        );
+        let knowledge_path = dir.join(".agents/repo_knowledge.json");
+        let serialized = graph.to_json().to_pretty_string();
+        fs::write(&knowledge_path, &serialized).map_err(|e| e.to_string())?;
+
+        let after_resp = &handle_lsp_message(&mut state, &hover)[0];
+        let md = after_resp
+            .get("result")
+            .and_then(|r| r.get("contents"))
+            .and_then(|c| c.get("value"))
+            .and_then(JsonValue::as_str)
+            .ok_or("missing hover markdown value")?;
+        assert!(md.contains("Repo Knowledge"));
+        let knowledge_section = md
+            .split("- **Repo Knowledge:**")
+            .nth(1)
+            .ok_or("missing Repo Knowledge section")?;
+        let bullet_count = knowledge_section
+            .lines()
+            .filter(|l| l.trim_start().starts_with("- `["))
+            .count();
+        assert_eq!(bullet_count, 2);
+        // Verify hover remained strictly read-only on disk.
+        let disk_after = fs::read_to_string(&knowledge_path).map_err(|e| e.to_string())?;
+        assert_eq!(disk_after, serialized);
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }
