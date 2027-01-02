@@ -98,6 +98,37 @@ impl JsonValue {
         self.as_object().and_then(|m| m.get(key))
     }
 
+    /// Forward-compatible merge: recursively merges `patch` into `self` while
+    /// preserving every unknown key in `self` not present in `patch`.
+    ///
+    /// When both `self` and `patch` are arrays of objects carrying an `"id"`,
+    /// `"role"`, or `"name"` string key, matching elements are recursively
+    /// merged (preserving unknown fields), unmatched sibling items from `self`
+    /// are kept, and new items from `patch` are appended. For non-keyed arrays
+    /// or mismatched types, `patch` replaces `self`.
+    pub fn merge_preserving_unknown(&self, patch: &JsonValue) -> JsonValue {
+        match (self, patch) {
+            (Self::Object(base), Self::Object(overlay)) => {
+                let mut merged = base.clone();
+                for (key, patch_val) in overlay {
+                    let next = match merged.get(key) {
+                        Some(existing) => existing.merge_preserving_unknown(patch_val),
+                        None => patch_val.clone(),
+                    };
+                    merged.insert(key.clone(), next);
+                }
+                Self::Object(merged)
+            }
+            (Self::Array(base_items), Self::Array(patch_items)) => {
+                match merge_keyed_arrays(base_items, patch_items) {
+                    Some(merged) => Self::Array(merged),
+                    None => patch.clone(),
+                }
+            }
+            _ => patch.clone(),
+        }
+    }
+
     pub fn to_compact_string(&self) -> String {
         let mut out = String::new();
         self.write_json(&mut out, false, 0);
@@ -176,6 +207,44 @@ impl JsonValue {
             }
         }
     }
+}
+
+fn array_item_key(value: &JsonValue) -> Option<(&'static str, &str)> {
+    let obj = value.as_object()?;
+    for field in ["id", "role", "name"] {
+        if let Some(val) = obj.get(field).and_then(JsonValue::as_str) {
+            return Some((field, val));
+        }
+    }
+    None
+}
+
+fn merge_keyed_arrays(
+    base_items: &[JsonValue],
+    patch_items: &[JsonValue],
+) -> Option<Vec<JsonValue>> {
+    if base_items.is_empty()
+        || !base_items.iter().all(|item| array_item_key(item).is_some())
+        || !patch_items
+            .iter()
+            .all(|item| array_item_key(item).is_some())
+    {
+        return None;
+    }
+
+    let mut merged = base_items.to_vec();
+    for patch_item in patch_items {
+        let patch_key = array_item_key(patch_item)?;
+        if let Some(existing) = merged
+            .iter_mut()
+            .find(|item| array_item_key(item) == Some(patch_key))
+        {
+            *existing = existing.merge_preserving_unknown(patch_item);
+        } else {
+            merged.push(patch_item.clone());
+        }
+    }
+    Some(merged)
 }
 
 fn push_indent(out: &mut String, spaces: usize) {
@@ -575,5 +644,133 @@ mod tests {
         let deep = "[".repeat(100) + &"]".repeat(100);
         assert!(parse_json(&deep).is_err());
         assert!(parse_json("{\"a\":1} trailing").is_err());
+    }
+
+    #[test]
+    fn merge_preserving_unknown_keeps_nested_unknown_keys() -> Result<(), CoreError> {
+        let base = parse_json(
+            r#"{
+                "schema_version": 2,
+                "future_flag": true,
+                "nested": {
+                    "known": "old",
+                    "unknown_nested": {"deep": [1, 2, 3]}
+                }
+            }"#,
+        )?;
+        let patch = parse_json(
+            r#"{
+                "schema_version": 3,
+                "nested": {
+                    "known": "new",
+                    "added": 42
+                }
+            }"#,
+        )?;
+
+        let merged = base.merge_preserving_unknown(&patch);
+        let expected = parse_json(
+            r#"{
+                "schema_version": 3,
+                "future_flag": true,
+                "nested": {
+                    "known": "new",
+                    "added": 42,
+                    "unknown_nested": {"deep": [1, 2, 3]}
+                }
+            }"#,
+        )?;
+        assert_eq!(merged, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn merge_preserving_unknown_merges_arrays_by_id_role_and_name() -> Result<(), CoreError> {
+        let base = parse_json(
+            r#"{
+                "by_id": [
+                    {"id": "a", "count": 1, "future_ext": "keep-a"},
+                    {"id": "b", "count": 2, "future_ext": "keep-b"}
+                ],
+                "by_role": [
+                    {"role": "reviewer", "strict": false, "custom_policy": {"tier": 3}},
+                    {"role": "auditor", "strict": true}
+                ],
+                "by_name": [
+                    {"name": "fmt", "enabled": true, "args": ["--check"]},
+                    {"name": "future_gate", "enabled": true}
+                ]
+            }"#,
+        )?;
+        let patch = parse_json(
+            r#"{
+                "by_id": [
+                    {"id": "a", "count": 10},
+                    {"id": "c", "count": 3}
+                ],
+                "by_role": [
+                    {"role": "reviewer", "strict": true}
+                ],
+                "by_name": [
+                    {"name": "fmt", "enabled": false},
+                    {"name": "clippy", "enabled": true}
+                ]
+            }"#,
+        )?;
+
+        let merged = base.merge_preserving_unknown(&patch);
+        let expected = parse_json(
+            r#"{
+                "by_id": [
+                    {"id": "a", "count": 10, "future_ext": "keep-a"},
+                    {"id": "b", "count": 2, "future_ext": "keep-b"},
+                    {"id": "c", "count": 3}
+                ],
+                "by_role": [
+                    {"role": "reviewer", "strict": true, "custom_policy": {"tier": 3}},
+                    {"role": "auditor", "strict": true}
+                ],
+                "by_name": [
+                    {"name": "fmt", "enabled": false, "args": ["--check"]},
+                    {"name": "future_gate", "enabled": true},
+                    {"name": "clippy", "enabled": true}
+                ]
+            }"#,
+        )?;
+        assert_eq!(merged, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn merge_preserving_unknown_replaces_scalars_non_keyed_arrays_and_mismatched_types()
+    -> Result<(), CoreError> {
+        let base = parse_json(
+            r#"{
+                "scalar_num": 1,
+                "scalar_str": "old",
+                "tags": ["alpha", "beta"],
+                "mismatched": {"unknown": true},
+                "cleared": "present"
+            }"#,
+        )?;
+        let patch = parse_json(
+            r#"{
+                "scalar_num": 99,
+                "scalar_str": "new",
+                "tags": ["gamma"],
+                "mismatched": [1, 2],
+                "cleared": null
+            }"#,
+        )?;
+
+        let merged = base.merge_preserving_unknown(&patch);
+        assert_eq!(merged, patch);
+
+        // Top-level scalar replacement
+        assert_eq!(
+            JsonValue::Int(1).merge_preserving_unknown(&JsonValue::Bool(true)),
+            JsonValue::Bool(true)
+        );
+        Ok(())
     }
 }

@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aead;
+pub mod catalog_trust;
 pub mod ed25519;
 pub mod hashes;
 pub mod kdf;
@@ -18,6 +19,11 @@ use std::fmt;
 pub use aead::{
     chacha20_poly1305_open, chacha20_poly1305_open_in_place, chacha20_poly1305_seal,
     chacha20_poly1305_try_seal_in_place, ct_eq,
+};
+pub use catalog_trust::{
+    CATALOG_DELEGATION_DOMAIN, CATALOG_ENVELOPE_DOMAIN, CatalogAssetEntry, CatalogKeyRole,
+    CatalogTrustError, KeyRotationDelegation, SignedCatalogEnvelope, delegate_ci_key,
+    sign_catalog_envelope, verify_asset_bytes, verify_catalog_envelope,
 };
 pub use ed25519::{
     X25519_LOW_ORDER_POINTS, ed25519_public_key, ed25519_sign, ed25519_verify,

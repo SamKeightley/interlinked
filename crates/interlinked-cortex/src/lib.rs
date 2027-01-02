@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bandit;
+pub mod cascade;
 pub mod compositional_sec;
 pub mod connascence;
 pub mod coordinator;
@@ -24,6 +25,11 @@ use interlinked_core::CoreError;
 pub use bandit::{
     DIM, GAMMA_DEN, GAMMA_NUM, LinUcbBandit, PeerBanditDelta, Q64_ONE, RewardMode,
     encode_context_features, q64_mul,
+};
+pub use cascade::{
+    BudgetAccount, CascadeDecision, CascadeError, DEFAULT_LOCAL_SLM_SETTLE_PERMILLE,
+    KillSwitchMask, MicroUsd, ModelTier, NanoUsd, TierEstimate, WorkItemState,
+    evaluate_confidence_cascade,
 };
 pub use compositional_sec::{
     CapabilityPin, ErrorOracleClass, GrammarTag, RelationalSecuritySummary, ScrutinyAxis,
