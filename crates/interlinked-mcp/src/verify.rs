@@ -246,6 +246,9 @@ pub fn run_verify_filtered(
         warnings.append(&mut file_warnings);
     }
 
+    let living_drifts = crate::living_spec::scan_living_specs(repo_root, &active_files);
+    crate::living_spec::apply_living_spec_policy(cfg, &living_drifts, &mut errors, &mut warnings);
+
     let mut scanned_files = active_files.len();
     if has_agents_hub && !active_files.iter().any(|s| s == "AGENTS.md") {
         scanned_files += 1;
