@@ -6,13 +6,18 @@ use std::path::{Path, PathBuf};
 use interlinked_core::fs_walk::{list_repo_files, read_utf8_bounded_single_open};
 use interlinked_core::json::{JsonValue, parse_json};
 use interlinked_core::util::canonicalize_confined;
-use interlinked_cortex::{CondensedSkillArtifact, RepoKnowledgeGraph, RetrievalHit};
+use interlinked_cortex::{
+    CondensedSkillArtifact, RepoKnowledgeGraph, RetrievalHit, SkillProvisioner,
+};
 
 use super::diff_oracle::ToolCallError;
+use super::provision::provisioned_skill_to_json;
 
 const DEFAULT_MAX_TOKENS: usize = 600;
 const MAX_ALLOWED_TOKENS: usize = 16_384;
 const DEFAULT_MIN_OCCURRENCES: u32 = 2;
+const DEFAULT_MAX_SKILLS: usize = 4;
+const MAX_ALLOWED_SKILLS: usize = 25;
 const MAX_QUERY_HITS: usize = 24;
 const MAX_CACHE_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SCAN_FILES: usize = 64;
@@ -37,6 +42,9 @@ struct KnowledgeArgs {
     max_tokens: usize,
     distill_preview: bool,
     min_occurrences: u32,
+    include_provisioned_skills: bool,
+    paths: Vec<String>,
+    max_skills: usize,
 }
 
 pub(super) fn tool_knowledge(
@@ -78,68 +86,51 @@ pub(super) fn tool_knowledge(
         );
     }
 
+    if parsed.include_provisioned_skills {
+        let provisioner = SkillProvisioner::from_embedded_catalog();
+        let catalog_skill_count = provisioner.skill_count();
+        let ctx = graph.provision_with_skills(
+            &parsed.query,
+            &parsed.paths,
+            &provisioner,
+            parsed.max_tokens,
+            parsed.max_skills,
+        );
+        let mut prov_obj = BTreeMap::new();
+        prov_obj.insert(
+            "skills".to_string(),
+            JsonValue::Array(ctx.skills.iter().map(provisioned_skill_to_json).collect()),
+        );
+        prov_obj.insert("total_tokens".to_string(), usize_to_json(ctx.total_tokens));
+        prov_obj.insert(
+            "dropped_for_budget".to_string(),
+            usize_to_json(ctx.dropped_for_budget),
+        );
+        prov_obj.insert(
+            "catalog_skill_count".to_string(),
+            usize_to_json(catalog_skill_count),
+        );
+        root.insert(
+            "provisioned_skills".to_string(),
+            JsonValue::Object(prov_obj),
+        );
+    }
+
     Ok(JsonValue::Object(root))
 }
 
 fn parse_knowledge_args(args: Option<&JsonValue>) -> Result<KnowledgeArgs, ToolCallError> {
-    let target = match args.and_then(|a| a.get("target")) {
-        None | Some(JsonValue::Null) => ".".to_string(),
-        Some(val) => {
-            let raw = val.as_str().ok_or_else(|| {
-                ToolCallError::InvalidParams("Invalid 'target': expected string path.".to_string())
-            })?;
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                ".".to_string()
-            } else {
-                trimmed.to_string()
-            }
-        }
-    };
-
-    let query = match args.and_then(|a| a.get("query")) {
-        None | Some(JsonValue::Null) => String::new(),
-        Some(val) => val
-            .as_str()
-            .ok_or_else(|| {
-                ToolCallError::InvalidParams("Invalid 'query': expected string.".to_string())
-            })?
-            .to_string(),
-    };
-
-    let max_tokens = match args.and_then(|a| a.get("max_tokens")) {
-        None | Some(JsonValue::Null) => DEFAULT_MAX_TOKENS,
-        Some(val) => val
-            .as_i64()
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|&n| n >= 1)
-            .map(|n| n.min(MAX_ALLOWED_TOKENS))
-            .ok_or_else(|| {
-                ToolCallError::InvalidParams(
-                    "Invalid 'max_tokens': expected integer >= 1.".to_string(),
-                )
-            })?,
-    };
-
-    let distill_preview = match args.and_then(|a| a.get("distill_preview")) {
-        None | Some(JsonValue::Null) => false,
-        Some(val) => val.as_bool().ok_or_else(|| {
-            ToolCallError::InvalidParams("Invalid 'distill_preview': expected boolean.".to_string())
-        })?,
-    };
-
-    let min_occurrences = match args.and_then(|a| a.get("min_occurrences")) {
-        None | Some(JsonValue::Null) => DEFAULT_MIN_OCCURRENCES,
-        Some(val) => val
-            .as_i64()
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|&n| n >= 1)
-            .ok_or_else(|| {
-                ToolCallError::InvalidParams(
-                    "Invalid 'min_occurrences': expected integer >= 1.".to_string(),
-                )
-            })?,
-    };
+    let target = parse_target_arg(args)?;
+    let query = parse_optional_str(args, "query")?;
+    let max_tokens =
+        parse_bounded_positive_usize(args, "max_tokens", DEFAULT_MAX_TOKENS, MAX_ALLOWED_TOKENS)?;
+    let distill_preview = parse_optional_bool(args, "distill_preview", false)?;
+    let min_occurrences = parse_positive_u32(args, "min_occurrences", DEFAULT_MIN_OCCURRENCES)?;
+    let include_provisioned_skills =
+        parse_optional_bool(args, "include_provisioned_skills", false)?;
+    let paths = parse_paths_arg(args)?;
+    let max_skills =
+        parse_bounded_non_neg_usize(args, "max_skills", DEFAULT_MAX_SKILLS, MAX_ALLOWED_SKILLS)?;
 
     Ok(KnowledgeArgs {
         target,
@@ -147,7 +138,128 @@ fn parse_knowledge_args(args: Option<&JsonValue>) -> Result<KnowledgeArgs, ToolC
         max_tokens,
         distill_preview,
         min_occurrences,
+        include_provisioned_skills,
+        paths,
+        max_skills,
     })
+}
+
+fn parse_target_arg(args: Option<&JsonValue>) -> Result<String, ToolCallError> {
+    match args.and_then(|a| a.get("target")) {
+        None | Some(JsonValue::Null) => Ok(".".to_string()),
+        Some(val) => {
+            let raw = val.as_str().ok_or_else(|| {
+                ToolCallError::InvalidParams("Invalid 'target': expected string path.".to_string())
+            })?;
+            let trimmed = raw.trim();
+            Ok(if trimmed.is_empty() {
+                ".".to_string()
+            } else {
+                trimmed.to_string()
+            })
+        }
+    }
+}
+
+fn parse_optional_str(args: Option<&JsonValue>, key: &str) -> Result<String, ToolCallError> {
+    match args.and_then(|a| a.get(key)) {
+        None | Some(JsonValue::Null) => Ok(String::new()),
+        Some(val) => val.as_str().map(str::to_string).ok_or_else(|| {
+            ToolCallError::InvalidParams(format!("Invalid '{key}': expected string."))
+        }),
+    }
+}
+
+fn parse_optional_bool(
+    args: Option<&JsonValue>,
+    key: &str,
+    default: bool,
+) -> Result<bool, ToolCallError> {
+    match args.and_then(|a| a.get(key)) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(val) => val.as_bool().ok_or_else(|| {
+            ToolCallError::InvalidParams(format!("Invalid '{key}': expected boolean."))
+        }),
+    }
+}
+
+fn parse_bounded_positive_usize(
+    args: Option<&JsonValue>,
+    key: &str,
+    default: usize,
+    max_val: usize,
+) -> Result<usize, ToolCallError> {
+    match args.and_then(|a| a.get(key)) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(val) => val
+            .as_i64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n >= 1)
+            .map(|n| n.min(max_val))
+            .ok_or_else(|| {
+                ToolCallError::InvalidParams(format!("Invalid '{key}': expected integer >= 1."))
+            }),
+    }
+}
+
+fn parse_bounded_non_neg_usize(
+    args: Option<&JsonValue>,
+    key: &str,
+    default: usize,
+    max_val: usize,
+) -> Result<usize, ToolCallError> {
+    match args.and_then(|a| a.get(key)) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(val) => val
+            .as_i64()
+            .and_then(|n| usize::try_from(n).ok())
+            .map(|n| n.min(max_val))
+            .ok_or_else(|| {
+                ToolCallError::InvalidParams(format!(
+                    "Invalid '{key}': expected non-negative integer."
+                ))
+            }),
+    }
+}
+
+fn parse_positive_u32(
+    args: Option<&JsonValue>,
+    key: &str,
+    default: u32,
+) -> Result<u32, ToolCallError> {
+    match args.and_then(|a| a.get(key)) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(val) => val
+            .as_i64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n >= 1)
+            .ok_or_else(|| {
+                ToolCallError::InvalidParams(format!("Invalid '{key}': expected integer >= 1."))
+            }),
+    }
+}
+
+fn parse_paths_arg(args: Option<&JsonValue>) -> Result<Vec<String>, ToolCallError> {
+    match args.and_then(|a| a.get("paths")) {
+        None | Some(JsonValue::Null) => Ok(Vec::new()),
+        Some(val) => {
+            let arr = val.as_array().ok_or_else(|| {
+                ToolCallError::InvalidParams(
+                    "Invalid 'paths': expected array of strings.".to_string(),
+                )
+            })?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item.as_str().ok_or_else(|| {
+                    ToolCallError::InvalidParams(
+                        "Invalid 'paths': every entry must be a string.".to_string(),
+                    )
+                })?;
+                out.push(s.to_string());
+            }
+            Ok(out)
+        }
+    }
 }
 
 pub(super) fn resolve_confined_target_dir(
@@ -530,6 +642,118 @@ mod tests {
         let escape_resp = handle_rpc_request(&escape_req, dir.path(), &reg)
             .ok_or_else(|| "expected escape error response".to_string())?;
         assert!(escape_resp.get("error").is_some());
+
+        Ok(())
+    }
+
+    #[test]
+    fn knowledge_tool_with_include_provisioned_skills_returns_hits_and_ranked_skills_within_budget()
+    -> Result<(), String> {
+        let dir = TempRepo::new("unified-provision")?;
+        let reg = test_registry();
+
+        let mut graph = RepoKnowledgeGraph::new();
+        for epoch in 1..=3 {
+            graph.ingest_fact(
+                DistilledFactKind::BugRootCause,
+                "crates/crypto/src/kem.rs",
+                [0x55; 32],
+                epoch,
+                "Enforce constant-time ML-KEM rejection path for tampered ciphertexts",
+            );
+        }
+        graph.ingest_fact(
+            DistilledFactKind::ArchitectureDecision,
+            "crates/crypto/src/lib.rs",
+            [0x66; 32],
+            4,
+            "Use pure Rust ML-KEM and ML-DSA primitives with zero unsafe code",
+        );
+
+        let agents_dir = dir.path().join(".agents");
+        fs::create_dir_all(&agents_dir).map_err(|e| format!("mkdir .agents: {e}"))?;
+        fs::write(
+            agents_dir.join("repo_knowledge.json"),
+            graph.to_json().to_pretty_string(),
+        )
+        .map_err(|e| format!("write cache: {e}"))?;
+
+        let req = build_tool_call(
+            1,
+            "interlinked_knowledge",
+            r#"{"query":"rust crypto pqc ML-KEM","paths":["crates/crypto/src/kem.rs"],"max_tokens":1100,"include_provisioned_skills":true,"max_skills":4}"#,
+        )?;
+        let resp = handle_rpc_request(&req, dir.path(), &reg)
+            .ok_or_else(|| "expected JSON-RPC response".to_string())?;
+        let sc = extract_structured(&resp)?;
+
+        assert_eq!(sc.get("loaded_from_cache"), Some(&JsonValue::Bool(true)));
+        let hits = sc
+            .get("hits")
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| "missing hits array".to_string())?;
+        assert!(hits.iter().any(|h| {
+            h.get("summary")
+                .and_then(JsonValue::as_str)
+                .is_some_and(|s| s.contains("ML-KEM"))
+        }));
+        let hit_tokens = sc
+            .get("hit_tokens")
+            .and_then(JsonValue::as_i64)
+            .ok_or_else(|| "missing hit_tokens".to_string())?;
+        assert!(hit_tokens <= 1_100);
+
+        let prov = sc
+            .get("provisioned_skills")
+            .ok_or_else(|| "missing provisioned_skills object".to_string())?;
+        let catalog_count = prov
+            .get("catalog_skill_count")
+            .and_then(JsonValue::as_i64)
+            .ok_or_else(|| "missing catalog_skill_count".to_string())?;
+        assert!(catalog_count > 50);
+
+        let total_tokens = prov
+            .get("total_tokens")
+            .and_then(JsonValue::as_i64)
+            .ok_or_else(|| "missing provisioned total_tokens".to_string())?;
+        assert!(total_tokens <= 1_100);
+        assert!(
+            prov.get("dropped_for_budget")
+                .and_then(JsonValue::as_i64)
+                .is_some_and(|n| n >= 0)
+        );
+
+        let skills = prov
+            .get("skills")
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| "missing provisioned skills array".to_string())?;
+        assert!(!skills.is_empty());
+        assert!(skills.len() <= 4);
+        assert!(
+            skills
+                .iter()
+                .any(|s| s.get("source").and_then(JsonValue::as_str) == Some("condensed")),
+            "expected condensed distilled skill in provisioned_skills"
+        );
+        assert!(
+            skills.iter().any(|s| {
+                s.get("source")
+                    .and_then(JsonValue::as_str)
+                    .is_some_and(|src| src.starts_with("templates/"))
+            }),
+            "expected embedded catalog skill in provisioned_skills"
+        );
+
+        // Default include_provisioned_skills=false omits provisioned_skills.
+        let default_req = build_tool_call(
+            2,
+            "interlinked_knowledge",
+            r#"{"query":"ML-KEM","max_tokens":400}"#,
+        )?;
+        let default_resp = handle_rpc_request(&default_req, dir.path(), &reg)
+            .ok_or_else(|| "expected default JSON-RPC response".to_string())?;
+        let default_sc = extract_structured(&default_resp)?;
+        assert!(default_sc.get("provisioned_skills").is_none());
 
         Ok(())
     }

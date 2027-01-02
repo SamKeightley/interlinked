@@ -11,6 +11,8 @@ use interlinked_crypto::{blake3_hash, sha256_bytes};
 #[path = "repo_learner_distill.rs"]
 mod distill;
 
+pub use distill::GitCommitInput;
+
 use crate::CortexError;
 use crate::token_budget::estimate_bpe_tokens;
 
