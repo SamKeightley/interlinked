@@ -16,7 +16,10 @@ pub use header::{
     DUAL_MASTER_BYTES, INDD_DOCUMENT_MAGIC, INDD_GUID, InddEndian, InddMasterHeader,
     MASTER_PAGE_BYTES, encode_master_page, parse_master_page, select_active_master_page,
 };
-pub use idml_xml::{emit_idml_designmap, emit_idml_story_xml, escape_xml};
+pub use idml_xml::{
+    IDML_CLEAN_MIMETYPE, emit_idml_container_xml, emit_idml_designmap, emit_idml_package_manifest,
+    emit_idml_story_xml, escape_xml, sanitize_story_filename_id,
+};
 
 /// Returns the canonical crate identifier.
 pub const fn crate_id() -> &'static str {

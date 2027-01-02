@@ -6,12 +6,14 @@
 //!   fail-closed redaction with `BLAKE3` proof digest.
 //! - [`bezier_path`]: Bounded cubic-to-quadratic de Casteljau subdivision (`mia-ui` Slug
 //!   bridge), polygon winding numbers, and miter-limited polyline offsetting.
+//! - [`svg_emit`]: Bounded SVG path parser, Slug quadratic flattener, and XML-safe SVG emitter.
 
 #![forbid(unsafe_code)]
 
 pub mod bezier_path;
 pub mod color_cms;
 pub mod pdf_cos;
+pub mod svg_emit;
 
 use std::fmt;
 
@@ -27,6 +29,10 @@ pub use pdf_cos::{
     CosDoc, CosObj, PdfGlyphSpan, RedactionBox, append_incremental_update,
     redact_and_verify_fail_closed, verify_no_redaction_residue,
 };
+pub use svg_emit::{
+    MAX_SVG_PATH_COMMANDS, SvgPathCommand, emit_svg_document_from_quads, flatten_svg_path_to_quads,
+    parse_svg_path_bounded,
+};
 
 /// Returns the canonical crate identifier.
 #[must_use]
@@ -34,7 +40,7 @@ pub const fn crate_id() -> &'static str {
     "interlinked-creative-core"
 }
 
-/// Error type across color profile parsing and fail-closed PDF redaction.
+/// Error type across color profile parsing, fail-closed PDF redaction, and SVG path parsing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CreativeError {
     IccTooShort { actual: usize, min: usize },
@@ -42,6 +48,7 @@ pub enum CreativeError {
     IccUnsupportedVersion { major: u8, minor: u8 },
     InvalidRedactionBox { page: u32 },
     RedactionResidueDetected { page: u32, span_index: usize },
+    InvalidSvgPath(String),
 }
 
 impl fmt::Display for CreativeError {
@@ -73,6 +80,9 @@ impl fmt::Display for CreativeError {
                     f,
                     "Fail-closed redaction violation: residue span {span_index} on page {page}"
                 )
+            }
+            Self::InvalidSvgPath(reason) => {
+                write!(f, "Invalid SVG path: {reason}")
             }
         }
     }
@@ -113,6 +123,11 @@ mod tests {
             }
             .to_string()
             .is_empty()
+        );
+        assert!(
+            CreativeError::InvalidSvgPath("bad token".to_string())
+                .to_string()
+                .contains("bad token")
         );
         assert_ne!(ColorSpace::Srgb, ColorSpace::OkLch);
     }
