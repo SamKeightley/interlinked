@@ -79,6 +79,95 @@ pub fn render_view_html(node: &ViewNode) -> String {
     out
 }
 
+fn escape_js_string(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\'' => out.push_str("\\'"),
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+const SOVEREIGN_FORGE_CSS: &str = concat!(
+    ":root{color-scheme:dark;--bg:#0d1117;--panel:#161b22;--border:#30363d;",
+    "--fg:#e6edf3;--muted:#8b949e;--accent:#58a6ff;--danger:#f85149;--ok:#3fb950;}",
+    "*{box-sizing:border-box;}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);",
+    "font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}",
+    "#il-root{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:12px;}",
+    ".il-container{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px;}",
+    ".il-container>h2{margin:0 0 8px;font-size:15px;color:var(--accent);}",
+    ".il-text{margin:4px 0;color:var(--fg);}.il-badge{display:inline-block;margin:0 6px 6px 0;",
+    "padding:2px 8px;border-radius:999px;border:1px solid var(--border);font-size:12px;}",
+    ".il-badge[data-il-tone=\"ok\"]{border-color:var(--ok);color:var(--ok);}",
+    ".il-badge[data-il-tone=\"danger\"]{border-color:var(--danger);color:var(--danger);}",
+    ".il-action{margin:4px 6px 4px 0;padding:6px 10px;border-radius:6px;cursor:pointer;",
+    "background:#21262d;color:var(--fg);border:1px solid var(--border);font:inherit;}",
+    ".il-action:hover:not(:disabled){border-color:var(--accent);}",
+    ".il-action:disabled{opacity:.45;cursor:not-allowed;}",
+    ".il-split{display:flex;gap:10px;}.il-split[data-il-axis=\"vertical\"]{flex-direction:column;}",
+    ".il-pane{flex:1;min-width:0;}.il-viewport{display:block;max-width:100%;",
+    "background:#010409;border:1px solid var(--border);border-radius:6px;margin-top:8px;}"
+);
+
+/// Renders a complete self-contained HTML5 document wrapping [`render_view_html`] inside
+/// `<main id="il-root">`, paired with dark Sovereign Forge styling, delegated `[data-il-route]`
+/// `POST /action/<route>` dispatch, and live `EventSource` (`event: view`) refresh.
+///
+/// Strictly escapes `page_title`, `events_path` (for both HTML attribute and JavaScript string
+/// contexts), and every [`ViewNode`] field to prevent XSS or `<script>` breakout.
+#[must_use]
+pub fn render_view_document_html(node: &ViewNode, page_title: &str, events_path: &str) -> String {
+    let escaped_title = escape_html(page_title);
+    let escaped_events_attr = escape_html(events_path);
+    let escaped_events_js = escape_js_string(events_path);
+    let body_html = render_view_html(node);
+
+    let mut out = String::with_capacity(body_html.len() + SOVEREIGN_FORGE_CSS.len() + 1024);
+    let _ = write!(
+        out,
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<title>{escaped_title}</title><style>{SOVEREIGN_FORGE_CSS}</style></head>\
+<body><main id=\"il-root\" data-il-events=\"{escaped_events_attr}\">{body_html}</main>\
+<script>(function(){{\
+const root=document.getElementById('il-root');\
+const eventsPath=\"{escaped_events_js}\";\
+async function refreshRoot(){{\
+try{{const res=await fetch('/',{{headers:{{'Accept':'text/html'}}}});\
+if(!res.ok||!root)return;\
+const html=await res.text();\
+const doc=new DOMParser().parseFromString(html,'text/html');\
+const next=doc.getElementById('il-root');\
+root.innerHTML=next?next.innerHTML:html;}}catch(_){{}}}}\
+if(root){{root.addEventListener('click',async function(ev){{\
+const btn=ev.target&&ev.target.closest?ev.target.closest('[data-il-route]'):null;\
+if(!btn||btn.disabled)return;\
+const route=btn.getAttribute('data-il-route');\
+if(!route)return;\
+try{{await fetch('/action/'+route,{{method:'POST',headers:{{'Content-Type':'application/json'}},body:'{{}}'}});\
+await refreshRoot();}}catch(_){{}}}});}}\
+if(typeof EventSource!=='undefined'&&eventsPath){{\
+const es=new EventSource(eventsPath);\
+es.addEventListener('view',function(){{refreshRoot();}});}}\
+}})();</script></body></html>"
+    );
+    out
+}
+
 fn write_view_html(node: &ViewNode, out: &mut String) {
     match node {
         ViewNode::Container {
@@ -916,6 +1005,63 @@ mod tests {
         assert!(html.contains("data-il-route=\"do&quot; data-x=&#x27;1&#x27;\""));
         assert!(html.contains("disabled"));
         assert!(html.contains("data-il-frame-hash=\"ab&quot;cd\""));
+    }
+
+    #[test]
+    fn render_view_document_html_emits_html5_sse_and_delegated_actions() {
+        let model = CounterModel {
+            title: "Sovereign Forge".to_string(),
+            count: 3,
+            status_tone: "ok".to_string(),
+        };
+        let view = project_counter(&model);
+        let doc = render_view_document_html(&view, "Forge Console", "/events");
+
+        assert!(doc.starts_with("<!DOCTYPE html><html lang=\"en\">"));
+        assert!(doc.ends_with("</body></html>"));
+        assert!(doc.contains("<title>Forge Console</title>"));
+        assert!(doc.contains("<main id=\"il-root\" data-il-events=\"/events\">"));
+        assert!(doc.contains("data-il-route=\"counter/inc\""));
+        assert!(doc.contains("fetch('/action/'+route"));
+        assert!(doc.contains("new EventSource(eventsPath)"));
+        assert!(doc.contains("addEventListener('view'"));
+        assert!(doc.contains("const eventsPath=\"/events\";"));
+        assert_eq!(doc.matches("</script>").count(), 1);
+    }
+
+    #[test]
+    fn render_view_document_html_escapes_xss_in_title_events_path_and_view_node() {
+        let xss = "</script><img src=x onerror=1>";
+        let hostile_events =
+            "/events?\";alert('pwn')\\\n\r\u{2028}\u{2029}</script><img src=x onerror=1>";
+        let hostile_view = ViewNode::Container {
+            id: format!("root-{xss}"),
+            title: xss.to_string(),
+            children: vec![
+                ViewNode::Text {
+                    value: xss.to_string(),
+                },
+                ViewNode::ActionButton {
+                    label: xss.to_string(),
+                    route: format!("act/{xss}"),
+                    enabled: true,
+                },
+            ],
+        };
+
+        let doc = render_view_document_html(&hostile_view, xss, hostile_events);
+
+        assert!(doc.starts_with("<!DOCTYPE html>"));
+        assert!(doc.contains("EventSource"));
+        assert!(doc.contains("data-il-route="));
+        // Only the single legitimate closing script tag may appear in the entire document.
+        assert_eq!(doc.matches("</script>").count(), 1);
+        assert!(!doc.contains("<img src=x"));
+        assert!(!doc.contains("<img "));
+        assert!(doc.contains("<title>&lt;/script&gt;&lt;img src=x onerror=1&gt;</title>"));
+        assert!(doc.contains(
+            "const eventsPath=\"/events?\\\";alert(\\'pwn\\')\\\\\\n\\r\\u2028\\u2029\\u003c/script\\u003e\\u003cimg src=x onerror=1\\u003e\";"
+        ));
     }
 
     #[test]

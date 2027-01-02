@@ -160,7 +160,9 @@ fn parse_provision_args(args: Option<&JsonValue>) -> Result<ProvisionArgs, ToolC
     })
 }
 
-fn load_cached_graph_opt(target_dir: &Path) -> Result<Option<RepoKnowledgeGraph>, ToolCallError> {
+pub(super) fn load_cached_graph_opt(
+    target_dir: &Path,
+) -> Result<Option<RepoKnowledgeGraph>, ToolCallError> {
     let cache_path = target_dir.join(REPO_KNOWLEDGE_REL);
     if !cache_path.is_file() {
         return Ok(None);

@@ -10,6 +10,7 @@ pub mod compositional_sec;
 pub mod connascence;
 pub mod coordinator;
 pub mod dream_consolidation;
+pub mod harness_planner;
 pub mod live_sec_analyzer;
 pub mod primitives_dag;
 pub mod quotient;
@@ -53,6 +54,9 @@ pub use dream_consolidation::{
     DEFAULT_DREAM_MIN_HOURS, DEFAULT_DREAM_MIN_SESSIONS, DreamCheckpointState,
     DreamConsolidationLease, build_validated_pattern_capsule, has_memory_writes_in_turn,
     normalize_relative_dates_to_utc,
+};
+pub use harness_planner::{
+    HarnessTaskPlan, RiskSurface, TaskTier, VerificationGate, build_harness_plan,
 };
 pub use live_sec_analyzer::{SecDiagnostic, SecSeverity, TaintSourceKind, analyze_live_edit};
 pub use primitives_dag::{

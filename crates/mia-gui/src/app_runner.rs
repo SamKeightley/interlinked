@@ -61,6 +61,14 @@ pub struct SplitterDragState {
     pub orientation: SplitOrientation,
 }
 
+/// Queued host-executed VCS mutation emitted by interactive [`WorkstationApp`] controls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingVcsAction {
+    StagePath(String),
+    UnstagePath(String),
+    CommitStaged { message: String },
+}
+
 /// Complete interactive workstation application controller coupling [`WorkstationShell`],
 /// separate retained shell/overlay [`UiEngine`] trees, clickable top-bar tool tabs,
 /// keyboard/pointer/IME routing, Quick-Ask `CacheReadEphemeral` HUD, and live piped
@@ -89,6 +97,8 @@ pub struct WorkstationApp {
     pub vcs_remote_branches: Vec<String>,
     pub vcs_unstaged: Vec<String>,
     pub vcs_staged: Vec<String>,
+    pub vcs_commit_draft: String,
+    pending_vcs_action: Option<PendingVcsAction>,
     pub viewport_px: [u32; 2],
     pub scale_factor: f32,
     pub vcs_area: AreaId,
@@ -212,6 +222,8 @@ impl WorkstationApp {
             vcs_remote_branches: vec!["origin/main".to_owned()],
             vcs_unstaged: Vec::new(),
             vcs_staged: Vec::new(),
+            vcs_commit_draft: String::new(),
+            pending_vcs_action: None,
             viewport_px,
             scale_factor: 1.0,
             vcs_area,

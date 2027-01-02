@@ -1,4 +1,4 @@
-//! MCP Tools (`tools/list` & `tools/call` — 19 ambient + 6 deferred deterministic tools).
+//! MCP Tools (`tools/list` & `tools/call` — 19 ambient + 7 deferred deterministic tools).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,6 +27,7 @@ use crate::{distill, doctor, map, scan, verify};
 use super::diff_oracle::{ToolCallError, tool_check_diff};
 use super::framing::{pack_description_from_item, rpc_error, rpc_ok};
 use super::knowledge::tool_knowledge;
+use super::plan_tool::tool_plan_task;
 use super::provision::tool_provision_skills;
 
 const DEFAULT_MAP_MAX_FILES: usize = 50;
@@ -380,6 +381,13 @@ pub(super) fn build_deferred_tools() -> Vec<JsonValue> {
             true,
             false,
         ),
+        deferred_tool_spec_annotated(
+            "interlinked_plan_task",
+            "Classify a task into Tier-1/2/3 rigor, detect risk surfaces, emit verification gates, and provision token-budgeted skills and repo facts.",
+            plan_task_schema(),
+            true,
+            false,
+        ),
     ]
 }
 
@@ -465,6 +473,7 @@ pub(super) fn handle_tools_call(
         }
         "interlinked_knowledge" => tool_knowledge(repo_root, args),
         "interlinked_provision_skills" => tool_provision_skills(repo_root, args),
+        "interlinked_plan_task" => tool_plan_task(repo_root, args),
         _ => return rpc_error(req_id, -32602, &format!("Unknown tool: {name}")),
     };
 
@@ -1385,6 +1394,65 @@ fn provision_skills_schema() -> JsonValue {
     JsonValue::Object(schema)
 }
 
+fn plan_task_schema() -> JsonValue {
+    let mut path_item = BTreeMap::new();
+    path_item.insert("type".to_string(), JsonValue::Str("string".to_string()));
+
+    let mut paths_prop = BTreeMap::new();
+    paths_prop.insert("type".to_string(), JsonValue::Str("array".to_string()));
+    paths_prop.insert("items".to_string(), JsonValue::Object(path_item));
+    paths_prop.insert(
+        "description".to_string(),
+        JsonValue::Str("Optional touched repository-relative file paths.".to_string()),
+    );
+
+    let mut task_prop = BTreeMap::new();
+    task_prop.insert("type".to_string(), JsonValue::Str("string".to_string()));
+    task_prop.insert(
+        "description".to_string(),
+        JsonValue::Str("Required non-empty engineering task description.".to_string()),
+    );
+
+    let mut target_prop = BTreeMap::new();
+    target_prop.insert("type".to_string(), JsonValue::Str("string".to_string()));
+    target_prop.insert(
+        "description".to_string(),
+        JsonValue::Str("Optional confined repo-relative directory path (default '.').".to_string()),
+    );
+
+    let mut max_tokens_prop = BTreeMap::new();
+    max_tokens_prop.insert("type".to_string(), JsonValue::Str("integer".to_string()));
+    max_tokens_prop.insert(
+        "description".to_string(),
+        JsonValue::Str(
+            "Maximum BPE token budget for provisioned context (default 1200).".to_string(),
+        ),
+    );
+
+    let mut max_skills_prop = BTreeMap::new();
+    max_skills_prop.insert("type".to_string(), JsonValue::Str("integer".to_string()));
+    max_skills_prop.insert(
+        "description".to_string(),
+        JsonValue::Str("Maximum skills to provision (default 5).".to_string()),
+    );
+
+    let mut props = BTreeMap::new();
+    props.insert("task".to_string(), JsonValue::Object(task_prop));
+    props.insert("paths".to_string(), JsonValue::Object(paths_prop));
+    props.insert("target".to_string(), JsonValue::Object(target_prop));
+    props.insert("max_tokens".to_string(), JsonValue::Object(max_tokens_prop));
+    props.insert("max_skills".to_string(), JsonValue::Object(max_skills_prop));
+
+    let mut schema = BTreeMap::new();
+    schema.insert("type".to_string(), JsonValue::Str("object".to_string()));
+    schema.insert("properties".to_string(), JsonValue::Object(props));
+    schema.insert(
+        "required".to_string(),
+        JsonValue::Array(vec![JsonValue::Str("task".to_string())]),
+    );
+    JsonValue::Object(schema)
+}
+
 fn map_drongo_tool_err(err: DrongoToolError) -> ToolCallError {
     match err {
         DrongoToolError::InvalidParams(msg) => ToolCallError::InvalidParams(msg),
@@ -1425,7 +1493,7 @@ mod tests {
     use super::*;
 
     const EXPECTED_TOOL_COUNT: usize = 19;
-    const EXPECTED_DEFERRED_TOOL_COUNT: usize = 6;
+    const EXPECTED_DEFERRED_TOOL_COUNT: usize = 7;
     const MCP_CATALOG_AMBIENT_TOKEN_CEILING: usize = 3_000;
     const MCP_PER_TOOL_DESCRIPTION_CEILING: usize = 180;
 
@@ -1478,6 +1546,7 @@ mod tests {
         check_tool_annotations(&deferred, "interlinked_transition", false, false);
         check_tool_annotations(&deferred, "interlinked_knowledge", true, false);
         check_tool_annotations(&deferred, "interlinked_provision_skills", true, false);
+        check_tool_annotations(&deferred, "interlinked_plan_task", true, false);
     }
 
     fn check_tool_annotations(
