@@ -1,6 +1,6 @@
 # Interlinked & Stria Implementation Plan
 
-Phased rollout originally grounded in `stkeigh/interlinked` `main` (`dccc0c0`, v21.3.0) and the three canonical Drive archives.
+Phased rollout originally grounded in `stkeights/interlinked` `main` (`dccc0c0`, v21.3.0) and the three canonical Drive archives.
 
 > **Status note (`4afbb8a`):** Historical baseline snapshot — superseded by `main` commit `4afbb8a`, which implements Phases 1–6 across 22 zero-dependency crates (with Stria renamed to Drongo in `57eab0e` / `4afbb8a`). Live catalog counts are 40 core items, 19 stacks, 44 domains, and 23 presets. Phase 7 Command Centre remains deferred.
 

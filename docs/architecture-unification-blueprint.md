@@ -83,11 +83,11 @@ This document captures the comparative technical evaluation, verified SPDX licen
 7. **`drongo-git` (5,212 LOC) bypassed by `git` CLI subprocesses** across `gui_cmd`, `hotspot_scanner`, `fs_walk`.
 8. **`SpaceCommandCentre` static rects** (`living_spec.rs` upgraded to real `drongo-syntax` `ContractHash` on `feat/unify-core-seams`).
 9. **`AgentGrant` enforcement & `bridge serve` `/token` + SSE delta stream** unwired.
-10. **Stale `origin` remote (`stkeigh/interlinked.git` vs `stkeights/interlinked`), 15 hardcoded slugs, and blocked GitHub Actions CI.**
+10. **Blocked GitHub Actions CI** (remote `origin` and 15 hardcoded slugs migrated from legacy `stkeigh` owner slug to `stkeights/interlinked`).
 
 ### Pending Type-1 One-Way Door Approvals (Before Wave 2 Execution)
 1. **License:** `AGPL-3.0-only` workstation + permissive Ring-1/`agentdir` vs. `AGPL-3.0-or-later` clean-room only.
 2. **Dependency Topology:** Ring-1 zero-dep + Ring-2 GPUI (`desktop/`) split vs. workspace-wide external crates.
 3. **Standalone Repo Creation:** Create public `stkeights/agentdir` (`MIT OR Apache-2.0`) now vs. incubate in-tree first.
-4. **Remote Slug Migration:** Repoint `origin` and 15 hardcoded slugs from `stkeigh/interlinked` to `stkeights/interlinked`.
+4. **Remote Slug Migration (Completed):** Repointed `origin` and 15 hardcoded slugs from legacy `stkeigh` owner slug to `stkeights/interlinked`.
 5. **PQ Wire Format Upgrade:** Port XCR full-wire `HybridKeyBundle` + constant-time Barrett `ML-KEM-768` + `SLH-DSA-256s` into `interlinked-crypto`.

@@ -2,7 +2,7 @@
 
 - **Source Conversation:** [Streamlining Agent Workflows](https://gemini.google.com/app/b78157846c722449) (7 Turns, 2026-12-29)
 - **Notebook Container:** `Interlinked` Gemini Notebook (`d83b5169-3432-441a-9ca9-4373f2383068`)
-- **Primary Repository:** [stkeigh/interlinked](https://github.com/stkeigh/interlinked)
+- **Primary Repository:** [stkeights/interlinked](https://github.com/stkeights/interlinked)
 - **Companion Workspace Specifications:** [00-workspace-overview-and-roadmap.md](./00-workspace-overview-and-roadmap.md) | [01-interlinked-v22-architecture.md](./01-interlinked-v22-architecture.md) | [01-git-native-shared-cortex-architecture.md](./01-git-native-shared-cortex-architecture.md) | [03-stria-vcs-specification.md](./03-stria-vcs-specification.md) | [05-neogit-mesh-native-vcs-notes.md](./05-neogit-mesh-native-vcs-notes.md) | [06-site-implementation-plan.md](./06-site-implementation-plan.md) | [08-chat-deployment-postures-and-local-bridge.md](./08-chat-deployment-postures-and-local-bridge.md) | [09-chat-specializations-and-stria-mesh-deep-dives.md](./09-chat-specializations-and-stria-mesh-deep-dives.md)
 
 ---
@@ -505,7 +505,7 @@ Developers routinely pay `$20–$200/month` for frontier AI subscriptions (ChatG
 
 ## 7. Modular Crate Architecture & Reconciliation with Live `Interlinked v21.3` / `v22`
 
-Conversation 1 Turn 7 factors the sovereign identity and compute stack into four modular `#![forbid(unsafe_code)]` crates (with OS DPAPI/TPM FFI isolated to a thin platform keyring boundary), which map cleanly onto the live `stkeigh/interlinked` `v21.3.0` / `v22` workspace and [06-site-implementation-plan.md](./06-site-implementation-plan.md):
+Conversation 1 Turn 7 factors the sovereign identity and compute stack into four modular `#![forbid(unsafe_code)]` crates (with OS DPAPI/TPM FFI isolated to a thin platform keyring boundary), which map cleanly onto the live `stkeights/interlinked` `v21.3.0` / `v22` workspace and [06-site-implementation-plan.md](./06-site-implementation-plan.md):
 
 | Chat 1 Logical Crate / Artifact | Core Responsibility | Canonical Workspace Alignment (`v21.3+` / `v22` / `Stria`) |
 | :--- | :--- | :--- |
