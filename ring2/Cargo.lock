@@ -3,12 +3,92 @@
 version = 4
 
 [[package]]
+name = "drongo-cas"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "drongo-graph"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-syntax",
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "drongo-mesh"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "interlinked-crypto",
+ "interlinked-identity",
+ "interlinked-mesh-auth",
+ "interlinked-sandbox",
+]
+
+[[package]]
+name = "drongo-syntax"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "interlinked-brain"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-cortex",
+]
+
+[[package]]
+name = "interlinked-compositor-core"
+version = "21.3.0"
+dependencies = [
+ "interlinked-model",
+ "interlinked-surface-proto",
+ "mia-gpu",
+]
+
+[[package]]
 name = "interlinked-core"
 version = "21.3.0"
 
 [[package]]
+name = "interlinked-cortex"
+version = "21.3.0"
+dependencies = [
+ "drongo-graph",
+ "drongo-syntax",
+ "interlinked-core",
+ "interlinked-crypto",
+ "interlinked-gates",
+ "interlinked-jit",
+]
+
+[[package]]
 name = "interlinked-crypto"
 version = "21.3.0"
+
+[[package]]
+name = "interlinked-dispatch"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-identity",
+ "interlinked-model",
+ "interlinked-policy",
+]
+
+[[package]]
+name = "interlinked-gates"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+]
 
 [[package]]
 name = "interlinked-helper-host"
@@ -19,8 +99,89 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-identity"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
+
+[[package]]
+name = "interlinked-jit"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+]
+
+[[package]]
+name = "interlinked-mesh-auth"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-crypto",
+ "interlinked-identity",
+]
+
+[[package]]
+name = "interlinked-model"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+]
+
+[[package]]
+name = "interlinked-platform-adapters"
+version = "21.3.0"
+dependencies = [
+ "interlinked-compositor-core",
+ "interlinked-helper-host",
+ "interlinked-model",
+ "interlinked-surface-proto",
+ "mia-gpu",
+ "mia-ui",
+]
+
+[[package]]
+name = "interlinked-policy"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+]
+
+[[package]]
 name = "interlinked-ring2-shell"
 version = "21.3.0"
 dependencies = [
  "interlinked-core",
+]
+
+[[package]]
+name = "interlinked-sandbox"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+]
+
+[[package]]
+name = "interlinked-surface-proto"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-mesh",
+ "interlinked-crypto",
+ "interlinked-dispatch",
+ "interlinked-mesh-auth",
+ "interlinked-model",
+ "mia-gpu",
+ "mia-ui",
+]
+
+[[package]]
+name = "mia-gpu"
+version = "21.3.0"
+
+[[package]]
+name = "mia-ui"
+version = "21.3.0"
+dependencies = [
+ "mia-gpu",
 ]

@@ -1,0 +1,13 @@
+[package]
+name = "interlinked-brain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+interlinked-core = { path = "../../../crates/interlinked-core" }
+interlinked-cortex = { path = "../../../crates/interlinked-cortex" }
+
+[lints]
+workspace = true

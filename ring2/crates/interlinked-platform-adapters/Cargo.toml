@@ -1,0 +1,17 @@
+[package]
+name = "interlinked-platform-adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+interlinked-compositor-core = { path = "../../../crates/interlinked-compositor-core" }
+interlinked-helper-host = { path = "../interlinked-helper-host" }
+interlinked-model = { path = "../../../crates/interlinked-model" }
+interlinked-surface-proto = { path = "../../../crates/interlinked-surface-proto" }
+mia-gpu = { path = "../../../crates/mia-gpu" }
+mia-ui = { path = "../../../crates/mia-ui" }
+
+[lints]
+workspace = true

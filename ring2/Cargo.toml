@@ -1,8 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/interlinked-ring2-shell",
+    "crates/interlinked-brain",
     "crates/interlinked-helper-host",
+    "crates/interlinked-platform-adapters",
+    "crates/interlinked-ring2-shell",
 ]
 
 [workspace.package]
