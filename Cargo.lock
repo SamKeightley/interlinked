@@ -137,6 +137,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-extensions"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-crypto",
+]
+
+[[package]]
 name = "interlinked-gates"
 version = "21.3.0"
 dependencies = [

@@ -7,6 +7,18 @@ name = "interlinked-core"
 version = "21.3.0"
 
 [[package]]
+name = "interlinked-crypto"
+version = "21.3.0"
+
+[[package]]
+name = "interlinked-helper-host"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-crypto",
+]
+
+[[package]]
 name = "interlinked-ring2-shell"
 version = "21.3.0"
 dependencies = [

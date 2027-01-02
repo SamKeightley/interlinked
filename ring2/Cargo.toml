@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/interlinked-ring2-shell",
+    "crates/interlinked-helper-host",
 ]
 
 [workspace.package]

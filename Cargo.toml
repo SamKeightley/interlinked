@@ -15,6 +15,7 @@ members = [
     "crates/interlinked-cortex",
     "crates/interlinked-crypto",
     "crates/interlinked-dispatch",
+    "crates/interlinked-extensions",
     "crates/interlinked-gates",
     "crates/interlinked-identity",
     "crates/interlinked-jit",
@@ -46,6 +47,7 @@ interlinked-broker = { path = "crates/interlinked-broker" }
 interlinked-core = { path = "crates/interlinked-core" }
 interlinked-cortex = { path = "crates/interlinked-cortex" }
 interlinked-crypto = { path = "crates/interlinked-crypto" }
+interlinked-dispatch = { path = "crates/interlinked-dispatch" }
 interlinked-gates = { path = "crates/interlinked-gates" }
 interlinked-identity = { path = "crates/interlinked-identity" }
 interlinked-jit = { path = "crates/interlinked-jit" }
