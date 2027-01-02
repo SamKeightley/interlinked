@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod dtn;
+pub mod fragments;
 pub mod gossip;
 pub mod stun_dht;
 pub mod transport;
@@ -16,6 +17,14 @@ pub mod wire;
 use std::fmt;
 
 pub use dtn::{DtnBundle, DtnLocator, DtnObjectEntry};
+pub use fragments::{
+    FRAG_AUTH_MAGIC, FRAG_CHUNK_BYTES, FRAG_HEADER_LEN, FRAG_MAGIC, FRAG_REPLAY_WINDOW_IDS,
+    FragReplayWindow, FragmentCookies, MAX_DATAGRAM_BYTES, MAX_FRAGMENTED_PACKET_BYTES,
+    MAX_FRAGMENTS, MAX_PENDING_PER_PEER, ParsedFragment, REASSEMBLY_TIMEOUT, Reassembler,
+    ReassemblyTier, canonical_peer_addr, compute_frag_mac, derive_xqf3_directional_keys,
+    fragment_packet_xqf2, fragment_packet_xqf3, is_unicast_peer, parse_fragment,
+    verify_authenticated_fragment,
+};
 pub use gossip::{
     EAGER_GOSSIP_FANOUT, GossipHeartbeat, GossipSketchTracker, PagedSketch, SKETCH_PAGE_IDS,
     compute_homomorphic_fp, derive_link_siphash_keys,
@@ -53,7 +62,12 @@ pub enum MeshError {
     MissingStunMappedAddress,
     InvalidChannelTag(u8),
     MalformedFrame(&'static str),
+    PacketTooLarge {
+        len: usize,
+        max: usize,
+    },
     SessionDecryptionFailed,
+    SessionGuard(String),
     BackgroundQueueFull {
         buffered_bytes: usize,
         max_bytes: usize,
@@ -90,9 +104,13 @@ impl fmt::Display for MeshError {
             ),
             Self::InvalidChannelTag(tag) => write!(f, "Unknown WireFrame ChannelTag: 0x{tag:02x}"),
             Self::MalformedFrame(msg) => write!(f, "Malformed mesh frame: {msg}"),
+            Self::PacketTooLarge { len, max } => {
+                write!(f, "Packet of {len} B exceeds {max} B transport limit")
+            }
             Self::SessionDecryptionFailed => {
                 f.write_str("ChaCha20-Poly1305 session WireFrame authentication failed")
             }
+            Self::SessionGuard(msg) => write!(f, "Session guard rejected packet: {msg}"),
             Self::BackgroundQueueFull {
                 buffered_bytes,
                 max_bytes,

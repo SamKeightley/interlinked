@@ -2,16 +2,19 @@
 //! and [`HandshakePacketV4`] post-quantum Noise-style mutual session key agreement.
 
 use std::fmt;
+use std::time::Instant;
 
 use interlinked_crypto::{
     AgilePeerIdentity, AgilePeerKeypair, HYBRID_KEM_CT_BYTES, HYBRID_KEM_PK_BYTES,
     HYBRID_SIG_BYTES, HYBRID_SIGN_PK_BYTES, HybridKemCiphertext, HybridKemPublicKey,
-    HybridSignPublicKey, HybridSignature, blake3_hash, blake3_keyed, chacha20_poly1305_open,
-    chacha20_poly1305_seal, ct_eq, hkdf_sha256, zeroize_slice,
+    HybridSignPublicKey, HybridSignature, SessionCipher, blake3_hash, blake3_keyed,
+    chacha20_poly1305_open, chacha20_poly1305_seal, ct_eq, hkdf_sha256, zeroize_slice,
 };
 use interlinked_identity::{DeviceDelegation, IdentityNode};
 
 use crate::MeshAuthError;
+use crate::session::Session;
+use crate::session_machine::SessionRekeyPolicy;
 
 /// RFC 9000 §8.1 QUIC `3x` pre-validation anti-amplification multiplier.
 pub const QUIC_AMPLIFICATION_FACTOR: u64 = 3;
@@ -467,6 +470,26 @@ impl EstablishedSession {
         }
         Ok(())
     }
+
+    /// Consumes this negotiated handshake result into a live [`Session`] governed by
+    /// [`SessionRekeyPolicy::default`] with deterministic `75%..=90%` jittered soft-rekey
+    /// seeded from `transcript_hash`.
+    #[must_use]
+    pub fn into_live_session(self, now: Instant) -> Session {
+        self.into_live_session_with_policy(SessionRekeyPolicy::default(), now)
+    }
+
+    /// Consumes this negotiated handshake result into a live [`Session`] governed by `policy`
+    /// with deterministic `75%..=90%` jittered soft-rekey seeded from `transcript_hash`.
+    #[must_use]
+    pub fn into_live_session_with_policy(
+        self,
+        policy: SessionRekeyPolicy,
+        now: Instant,
+    ) -> Session {
+        let cipher = SessionCipher::new(self.transcript_hash, self.tx_key, self.rx_key);
+        Session::new_with_jitter(cipher, policy, now, self.transcript_hash)
+    }
 }
 
 fn compute_server_transcript(
@@ -897,5 +920,13 @@ mod tests {
         assert_ne!(client_session.tx_key, client_session.rx_key);
         assert_eq!(client_session.peer_sign_pub, server_kp.identity().sign_pub);
         assert_eq!(server_session.peer_sign_pub, client_kp.identity().sign_pub);
+
+        let t0 = Instant::now();
+        let mut client_live = client_session.into_live_session(t0);
+        let mut server_live = server_session.into_live_session(t0);
+        let c2s = client_live.seal(b"hello-server", t0).unwrap();
+        assert_eq!(server_live.open(&c2s, t0).unwrap(), b"hello-server");
+        let s2c = server_live.seal(b"hello-client", t0).unwrap();
+        assert_eq!(client_live.open(&s2c, t0).unwrap(), b"hello-client");
     }
 }

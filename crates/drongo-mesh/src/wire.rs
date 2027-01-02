@@ -3,12 +3,13 @@
 //! real-time frames always preempt `P2 BulkCas` backfill (`DRG-05`).
 
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use interlinked_crypto::{
     AgilePeerIdentity, AgilePeerKeypair, HYBRID_SIG_BYTES, HYBRID_SIGN_PK_BYTES,
     HybridSignPublicKey, HybridSignature, chacha20_poly1305_open, chacha20_poly1305_seal,
 };
-use interlinked_mesh_auth::EstablishedSession;
+use interlinked_mesh_auth::{EstablishedSession, Session, SessionOpenError};
 
 use crate::MeshError;
 
@@ -323,6 +324,33 @@ impl WireFrame {
             return Err(MeshError::MalformedFrame("channel tag mismatch"));
         }
         Ok(frame)
+    }
+
+    /// Encrypts and authenticates this [`WireFrame`] through a live [`Session`], automatically
+    /// allocating monotonic nonces, enforcing idle/rekey limits, and purging any expired prior
+    /// epoch cipher.
+    pub fn seal_session(&self, session: &mut Session, now: Instant) -> Result<Vec<u8>, MeshError> {
+        session
+            .seal(&self.encode(), now)
+            .map_err(|err| MeshError::SessionGuard(err.to_string()))
+    }
+
+    /// Authenticates, anti-replay checks (1,024-packet sliding window + 5s dual-cipher overlap
+    /// rekey grace), decrypts, and decodes a [`WireFrame`] from a live [`Session`].
+    pub fn open_session(
+        packet: &[u8],
+        session: &mut Session,
+        now: Instant,
+    ) -> Result<Self, MeshError> {
+        let plain = session.open(packet, now).map_err(|err| match err {
+            SessionOpenError::AeadAuthFailed => MeshError::SessionDecryptionFailed,
+            SessionOpenError::MalformedPacket => {
+                MeshError::MalformedFrame("malformed session packet")
+            }
+            SessionOpenError::Guard(g) => MeshError::SessionGuard(g.to_string()),
+            other => MeshError::SessionGuard(other.to_string()),
+        })?;
+        Self::decode(&plain)
     }
 }
 
