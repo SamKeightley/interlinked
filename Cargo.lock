@@ -140,7 +140,6 @@ dependencies = [
 name = "interlinked-extensions"
 version = "21.3.0"
 dependencies = [
- "interlinked-core",
  "interlinked-crypto",
 ]
 
@@ -212,6 +211,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-surface-proto"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-mesh",
+ "interlinked-crypto",
+ "interlinked-dispatch",
+ "interlinked-mesh-auth",
+ "interlinked-model",
+ "mia-gpu",
+ "mia-ui",
+]
+
+[[package]]
 name = "mia-gpu"
 version = "21.3.0"
 
@@ -224,9 +237,12 @@ dependencies = [
  "drongo-syntax",
  "interlinked-base",
  "interlinked-broker",
+ "interlinked-core",
  "interlinked-cortex",
  "interlinked-crypto",
+ "interlinked-dispatch",
  "interlinked-identity",
+ "interlinked-model",
  "mia-gpu",
  "mia-ui",
 ]

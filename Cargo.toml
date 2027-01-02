@@ -24,6 +24,7 @@ members = [
     "crates/interlinked-model",
     "crates/interlinked-policy",
     "crates/interlinked-sandbox",
+    "crates/interlinked-surface-proto",
     "crates/mia-gpu",
     "crates/mia-gui",
     "crates/mia-ui",

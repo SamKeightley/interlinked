@@ -64,6 +64,7 @@ exceptions = [
     { allow = ["AGPL-3.0-only"], crate = "interlinked-model" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-policy" },
     { allow = ["AGPL-3.0-only"], crate = "interlinked-sandbox" },
+    { allow = ["AGPL-3.0-only"], crate = "interlinked-surface-proto" },
     # mia-* workspace crates
     { allow = ["AGPL-3.0-only"], crate = "mia-gpu" },
     { allow = ["AGPL-3.0-only"], crate = "mia-gui" },
