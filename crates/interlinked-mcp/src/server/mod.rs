@@ -181,6 +181,65 @@ pub fn serve_stdio(repo_root: &Path, registry: &Registry) -> Result<(), CoreErro
     )
 }
 
+/// Runs the MCP server loop over stdio in compact progressive-gateway mode (4-tool
+/// meta-catalog + dynamic toolsets + 80 KiB `interlinked://evidence/` spill store).
+pub fn serve_stdio_compact(repo_root: &Path, registry: &Registry) -> Result<(), CoreError> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    serve_io_compact(
+        BufReader::new(stdin.lock()),
+        stdout.lock(),
+        repo_root,
+        registry,
+    )
+}
+
+/// Runs the compact progressive-gateway MCP loop over arbitrary reader/writer streams.
+pub fn serve_io_compact<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    repo_root: &Path,
+    registry: &Registry,
+) -> Result<(), CoreError> {
+    let mut gateway = ProgressiveGateway::new();
+    let mut spill_store = EvidenceSpillStore::new();
+    while let Some((framing, payload)) = read_next_frame(&mut reader)? {
+        let response = match parse_json(&payload) {
+            Ok(mut req) => {
+                if req.get("method").and_then(JsonValue::as_str) == Some("tools/list")
+                    && let Some(obj) = req.as_object_mut()
+                {
+                    let params = obj
+                        .entry("params".to_string())
+                        .or_insert_with(JsonValue::object);
+                    if let Some(p_obj) = params.as_object_mut() {
+                        p_obj
+                            .entry("compact".to_string())
+                            .or_insert(JsonValue::Bool(true));
+                    }
+                }
+                handle_rpc_request_with_gateway(
+                    &req,
+                    repo_root,
+                    registry,
+                    &mut gateway,
+                    &mut spill_store,
+                )
+            }
+            Err(err) => Some(rpc_error(
+                JsonValue::Null,
+                -32700,
+                &format!("Parse error: {err}"),
+            )),
+        };
+
+        if let Some(resp) = response {
+            write_frame(&mut writer, framing, &resp)?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs the MCP server loop over arbitrary buffered reader/writer streams.
 pub fn serve_io<R: BufRead, W: Write>(
     mut reader: R,
