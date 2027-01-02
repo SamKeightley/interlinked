@@ -1,6 +1,6 @@
 # **Interlinked v22 — Latent Primitives, Ingestion Quotient, Simplex Repo Cortex & Editor Strategy**
 
-Target Repository: [stkeigh/interlinked](https://github.com/stkeigh/interlinked)  
+Target Repository: [stkeights/interlinked](https://github.com/stkeights/interlinked)  
 Companion Symbiotic VCS Engine: Stria (.git/stria/ and standalone .stria/)  
 Architecture Baseline: Zero-dependency pure-Rust workspace (#![forbid(unsafe_code)] across logic crates; OS FFI isolated to sandbox/fs HAL) + < 100-line Hub-and-Spoke AGENTS.md.
 
@@ -261,7 +261,7 @@ Across the late-2026 ecosystem, editor-agent architecture has split cleanly acro
 
 ## **9.1 Live Repository Alignment & Non-Negotiable Build Constraints (v21.1.0 Baseline)**
 
-Every v22 module is engineered directly against the live stkeigh/interlinked pure-Rust workspace constraints:
+Every v22 module is engineered directly against the live stkeights/interlinked pure-Rust workspace constraints:
 
   - **100% Pure-Rust Zero-Python Gate:** .github/workflows/validate.yml rejects tracked \*.py files. Accordingly, the skill quotient compiler, retroactive catalog auditor, LinUCB bandit, commit replay engine, LSP server, and ACP proxy ship strictly as native Rust 2024 crates and interlinked CLI subcommands (zero external crates, zero Python scripts).
   - **Workspace Lint & Complexity Envelope:** Every new logic crate inherits `[lints] workspace = true` (edition = "2024", style_edition = "2024", unsafe_code = "forbid", unwrap_used = "deny", expect_used = "deny", panic = "deny", todo = "deny", dbg_macro = "deny", redundant_clone = "deny", cognitive_complexity <= 20 in clippy.toml, <= 100 columns in rustfmt.toml, and < 1,800 lines per .rs file).

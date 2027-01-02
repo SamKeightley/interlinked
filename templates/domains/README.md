@@ -2,7 +2,7 @@
 
 Domain packs add specialized engineering standards and on-demand skills for orthogonal engineering traits **without bloating root `AGENTS.md`**. Install only the packs matching your repository's real traits—either during initial bootstrap or incrementally on Day N via `BOOTSTRAP.md` (**Add Pack Mode**).
 
-## Included Domain Packs (37 Packs)
+## Included Domain Packs (44 Packs)
 
 ### Application, Web, Mobile, AI & Delivery Engineering
 
@@ -26,6 +26,11 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | `devops-release` | Containers, Hermetic Builds, SLSA & Releases | Rule + `cicd-and-build-hardening`, `release-and-supply-chain`, `dependency-upgrade` | [`devops-release/pack.json`](./devops-release/pack.json) |
 | `cloud-iac-and-finops` | Cloud IaC, Kubernetes & FinOps | Rule + `iac-and-finops-audit` skill | [`cloud-iac-and-finops/pack.json`](./cloud-iac-and-finops/pack.json) |
 | `privacy-and-compliance` | Privacy, PII Minimization, Erasure & Audit Trails | Rule + `privacy-audit` skill | [`privacy-and-compliance/pack.json`](./privacy-and-compliance/pack.json) |
+| `saas-integrations-and-nhi` | Single-Writer SaaS Sync & Non-Human Identity | Skill: `webhook-sync-and-authority` | [`saas-integrations-and-nhi/pack.json`](./saas-integrations-and-nhi/pack.json) |
+| `product-metrics-and-ai-evals` | Semantic KPIs, Cohort Conservation & AI Eval Funnels | Skill: `semantic-kpi-and-eval-funnel` | [`product-metrics-and-ai-evals/pack.json`](./product-metrics-and-ai-evals/pack.json) |
+| `browser-extensions-and-sandboxes` | Manifest V3 WebExtensions & Cross-World Sandboxes | Skill: `mv3-ephemeral-and-ipc-security` | [`browser-extensions-and-sandboxes/pack.json`](./browser-extensions-and-sandboxes/pack.json) |
+| `security-threat-modeling` | STRIDE Threat Modeling & Multi-Tenant Isolation | Skill: `stride-trust-boundaries` | [`security-threat-modeling/pack.json`](./security-threat-modeling/pack.json) |
+| `engineering-governance-and-risk` | Hotspot Economics, ADR Falsification & Governance | Skill: `hotspot-and-adr-governance` | [`engineering-governance-and-risk/pack.json`](./engineering-governance-and-risk/pack.json) |
 
 ### High-Assurance Systems, Embedded, Numerical & Formal Foundations
 
@@ -50,6 +55,8 @@ Domain packs add specialized engineering standards and on-demand skills for orth
 | `kernel-and-driver-engineering` | OS Kernels, Drivers, eBPF, DMA, LKMM/RCU & Arm Barriers | Rule + `kernel-and-driver-audit` skill | [`kernel-and-driver-engineering/pack.json`](./kernel-and-driver-engineering/pack.json) |
 | `virtualization-and-sandboxing` | Hypervisors, VirtIO, MicroVMs & OS Sandboxing | Rule + `sandbox-and-vmm-audit` skill | [`virtualization-and-sandboxing/pack.json`](./virtualization-and-sandboxing/pack.json) |
 | `compiler-and-toolchain-internals` | Compiler IR/Poison/Provenance, Target C-ABI, Inline `asm` & Linker/CFI | Rule + `compiler-and-abi-audit` skill | [`compiler-and-toolchain-internals/pack.json`](./compiler-and-toolchain-internals/pack.json) |
+| `distributed-consensus-and-state` | Distributed Consensus, CALM & Causal State | Skill: `consensus-and-consistency` | [`distributed-consensus-and-state/pack.json`](./distributed-consensus-and-state/pack.json) |
+| `algorithms-and-capacity-modeling` | Algorithms, Queue Physics & Capacity Modeling | Skill: `complexity-and-queue-sizing` | [`algorithms-and-capacity-modeling/pack.json`](./algorithms-and-capacity-modeling/pack.json) |
 
 ## How to Register a New Domain Pack
 

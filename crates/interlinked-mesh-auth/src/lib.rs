@@ -6,6 +6,9 @@
 pub mod handshake;
 pub mod jwt_crypto;
 pub mod openpubkey;
+pub mod retry_cookie;
+pub mod session;
+pub mod session_machine;
 
 use std::fmt;
 
@@ -20,6 +23,19 @@ pub use openpubkey::{
     OpenPubkeyAttestation, ParsedJwt, PkceS256Pair, VerifiedOpkPrincipal, base64url_decode,
     base64url_encode, compute_opk_nonce, derive_pkce_s256, parse_jwt, salted_principal_commitment,
     verify_openpubkey_attestation, verify_pkce_s256,
+};
+pub use retry_cookie::{COOKIE_ROTATION_WINDOW, StatelessCookieGuard, compute_addr_cookie};
+pub use session::{SESSION_REKEY_GRACE_MS, Session, SessionOpenError, SessionRekeyError};
+pub use session_machine::{
+    DEFAULT_BAN_DURATION_MS, DEFAULT_BAN_SCORE_THRESHOLD, DEFAULT_MAX_PENALTY_ENTRIES,
+    DEFAULT_MAX_PREAUTH_ENTRIES, DEFAULT_REKEY_AGE_MS, DEFAULT_REKEY_PACKET_LIMIT,
+    DEFAULT_SESSION_IDLE_TIMEOUT_MS, IpSubnetBucket, MAX_ESTABLISHED_SESSIONS,
+    MAX_INBOUND_SESSIONS, MAX_INBOUND_SESSIONS_PER_SUBNET, MAX_OUTBOUND_SESSIONS_PER_SUBNET,
+    MAX_PEER_SESSIONS_PER_SUBNET, MAX_SESSIONS_PER_IP, MisbehaviorVerdict,
+    OUTBOUND_SESSION_RESERVE, PREAUTH_AMPLIFICATION, PREAUTH_ZERO_RECEIVE_COOKIE_MAX,
+    PeerAdmissionConfig, PeerAdmissionTable, PeerAdmitError, PeerAdmitOutcome, PeerDirection,
+    PreauthByteCount, PreauthSend, RekeyReason, SESSION_REPLAY_WINDOW_PACKETS, SessionGuardError,
+    SessionNonceGuard, SessionRekeyPolicy, canonical_peer_addr, is_unicast_peer,
 };
 
 /// Returns the canonical crate identifier.

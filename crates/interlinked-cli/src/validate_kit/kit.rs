@@ -321,7 +321,47 @@ fn validate_all_packs(
             }
         }
     }
+    validate_pack_readme_listings(kit_root, manifest, errors);
     packs_checked
+}
+
+fn validate_pack_readme_listings(kit_root: &Path, manifest: &JsonValue, errors: &mut Vec<String>) {
+    for (readme_rel, group, heading_prefix) in [
+        ("templates/stacks/README.md", "packs", "Included Packs ("),
+        (
+            "templates/domains/README.md",
+            "domains",
+            "Included Domain Packs (",
+        ),
+    ] {
+        let readme_path = kit_root.join(readme_rel);
+        if !readme_path.is_file() {
+            continue;
+        }
+        let Ok(readme) = fs::read_to_string(&readme_path) else {
+            errors.push(format!("Unreadable pack catalog {readme_rel}"));
+            continue;
+        };
+        let Some(entries) = manifest.get(group).and_then(JsonValue::as_array) else {
+            continue;
+        };
+        let expected = entries.len();
+        if !readme.contains(&format!("{heading_prefix}{expected} Packs)")) {
+            errors.push(format!(
+                "{readme_rel} heading must list {expected} packs to match manifest['{group}']"
+            ));
+        }
+        for entry in entries {
+            let Some(id) = entry.get("id").and_then(JsonValue::as_str) else {
+                continue;
+            };
+            if !readme.contains(&format!("`{id}`")) {
+                errors.push(format!(
+                    "{readme_rel} is missing pack id `{id}` from manifest['{group}']"
+                ));
+            }
+        }
+    }
 }
 
 fn validate_agents_line_budgets(kit_root: &Path, errors: &mut Vec<String>) {

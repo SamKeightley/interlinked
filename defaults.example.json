@@ -1,9 +1,5 @@
 {
-  "shims": [
-    "claude",
-    "cursor",
-    "copilot"
-  ],
+  "shims": [],
   "gitPolicy": "pr-first-zero-ai-trailers",
   "posture": "standard",
   "multiAgentDefault": false,

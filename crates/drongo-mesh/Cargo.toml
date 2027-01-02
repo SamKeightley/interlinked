@@ -9,6 +9,7 @@ publish.workspace = true
 interlinked-crypto.workspace = true
 interlinked-identity.workspace = true
 interlinked-mesh-auth.workspace = true
+interlinked-sandbox.workspace = true
 drongo-cas.workspace = true
 
 [lints]

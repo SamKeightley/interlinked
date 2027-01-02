@@ -505,13 +505,39 @@ fn collect_replay_commits(root: &Path) -> Vec<ReplayCommit> {
     build_worktree_fallback_commit(root)
 }
 
-fn try_load_git_replay_commits(root: &Path) -> Option<Vec<ReplayCommit>> {
-    let out = Command::new("git")
-        .arg("-C")
+fn hermetic_git_cmd(root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_SSH_COMMAND",
+    ] {
+        cmd.env_remove(var);
+    }
+    cmd.arg("-C")
         .arg(root)
         .args([
             "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
             "core.quotepath=false",
+        ])
+        .stdin(Stdio::null());
+    cmd
+}
+
+fn try_load_git_replay_commits(root: &Path) -> Option<Vec<ReplayCommit>> {
+    let out = hermetic_git_cmd(root)
+        .args([
             "log",
             "--reverse",
             "-n",
@@ -519,7 +545,6 @@ fn try_load_git_replay_commits(root: &Path) -> Option<Vec<ReplayCommit>> {
             "--pretty=format:COMMIT:%H|%ae|%ct|%s",
             "--name-only",
         ])
-        .stdin(Stdio::null())
         .output()
         .ok()?;
     if !out.status.success() {
@@ -533,38 +558,57 @@ fn try_load_git_replay_commits(root: &Path) -> Option<Vec<ReplayCommit>> {
 
 fn parse_git_replay_stream(root: &Path, log_text: &str) -> Vec<ReplayCommit> {
     let mut commits: Vec<ReplayCommit> = Vec::new();
+    let mut current_hex = String::new();
     for raw_line in log_text.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
             continue;
         }
         if let Some(header) = line.strip_prefix("COMMIT:") {
-            commits.push(parse_commit_header(header));
+            let (hex_oid, commit) = parse_commit_header(header);
+            current_hex = hex_oid;
+            commits.push(commit);
         } else if let Some(last) = commits.last_mut() {
-            let src = read_utf8_bounded_single_open(&root.join(line), MAX_SOURCE_READ_BYTES);
+            let src = read_git_blob_at_commit(root, &current_hex, line);
             last.changed_files.push((line.to_string(), src));
         }
     }
     commits
 }
 
-fn parse_commit_header(header: &str) -> ReplayCommit {
+fn read_git_blob_at_commit(root: &Path, commit_hex: &str, rel_path: &str) -> Option<String> {
+    if commit_hex.is_empty() || rel_path.contains("..") {
+        return None;
+    }
+    let spec = format!("{commit_hex}:{rel_path}");
+    let out = hermetic_git_cmd(root)
+        .args(["cat-file", "-p", &spec])
+        .output()
+        .ok()?;
+    if !out.status.success() || (out.stdout.len() as u64) > MAX_SOURCE_READ_BYTES {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+fn parse_commit_header(header: &str) -> (String, ReplayCommit) {
     let mut parts = header.splitn(4, '|');
-    let hex_oid = parts.next().unwrap_or("");
+    let hex_oid = parts.next().unwrap_or("").trim().to_string();
     let author = parts.next().unwrap_or("unknown").to_string();
     let secs = parts
         .next()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
     let message = parts.next().unwrap_or("").to_string();
-    let oid = GitOid20::from_hex(hex_oid).map_or([0u8; 20], |g| g.0);
-    ReplayCommit {
+    let oid = GitOid20::from_hex(&hex_oid).map_or([0u8; 20], |g| g.0);
+    let commit = ReplayCommit {
         oid,
         author,
         unix_ms: secs.saturating_mul(1_000),
         message,
         changed_files: Vec::new(),
-    }
+    };
+    (hex_oid, commit)
 }
 
 fn build_worktree_fallback_commit(root: &Path) -> Vec<ReplayCommit> {
@@ -596,9 +640,15 @@ fn cortex_sync(root: &Path, explicit_note: Option<&str>) -> Result<JsonValue, St
     };
 
     let note_paths = collect_peer_note_paths(&cortex_path, explicit_note)?;
+    let mut merged_notes = 0usize;
     for np in &note_paths {
         let note = load_peer_note_file(np)?;
         snapshot.merge_peer_note(&note);
+        merged_notes += 1;
+    }
+    for note in load_git_peer_notes(root) {
+        snapshot.merge_peer_note(&note);
+        merged_notes += 1;
     }
 
     snapshot
@@ -609,7 +659,7 @@ fn cortex_sync(root: &Path, explicit_note: Option<&str>) -> Result<JsonValue, St
     Ok(j_obj([
         ("ok", JsonValue::Bool(true)),
         ("magic", JsonValue::Str("ILCX".to_string())),
-        ("mergedNotes", j_usize(note_paths.len())),
+        ("mergedNotes", j_usize(merged_notes)),
         ("commitEpoch", JsonValue::Int(epoch)),
         ("banditCount", j_usize(snapshot.bandits.len())),
         ("connascenceCount", j_usize(snapshot.connascence.len())),
@@ -619,6 +669,80 @@ fn cortex_sync(root: &Path, explicit_note: Option<&str>) -> Result<JsonValue, St
             JsonValue::Str(cortex_path.to_string_lossy().replace('\\', "/")),
         ),
     ]))
+}
+
+fn load_git_peer_notes(root: &Path) -> Vec<PeerNoteEnvelope> {
+    let Ok(out) = hermetic_git_cmd(root)
+        .args([
+            "for-each-ref",
+            "--format=%(objecttype) %(objectname)",
+            "refs/notes/interlinked/peers",
+        ])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let mut notes = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(obj_type), Some(oid)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if obj_type == "blob"
+            && let Some(note) = read_git_peer_note_blob(root, oid)
+        {
+            notes.push(note);
+        } else if obj_type == "commit" {
+            collect_commit_tree_peer_notes(root, oid, &mut notes);
+        }
+    }
+    notes
+}
+
+fn collect_commit_tree_peer_notes(
+    root: &Path,
+    commit_oid: &str,
+    out_notes: &mut Vec<PeerNoteEnvelope>,
+) {
+    let Ok(ls) = hermetic_git_cmd(root)
+        .args(["ls-tree", "-r", "--format=%(objectname)", commit_oid])
+        .output()
+    else {
+        return;
+    };
+    if !ls.status.success() {
+        return;
+    }
+    for blob_oid in String::from_utf8_lossy(&ls.stdout).lines().take(64) {
+        let oid = blob_oid.trim();
+        if !oid.is_empty()
+            && let Some(note) = read_git_peer_note_blob(root, oid)
+        {
+            out_notes.push(note);
+        }
+    }
+}
+
+fn read_git_peer_note_blob(root: &Path, blob_oid: &str) -> Option<PeerNoteEnvelope> {
+    let out = hermetic_git_cmd(root)
+        .args(["cat-file", "blob", blob_oid])
+        .output()
+        .ok()?;
+    if !out.status.success() || (out.stdout.len() as u64) > MAX_SOURCE_READ_BYTES {
+        return None;
+    }
+    decode_peer_note_bytes(&out.stdout).ok()
+}
+
+fn decode_peer_note_bytes(bytes: &[u8]) -> Result<PeerNoteEnvelope, String> {
+    if bytes.get(..4) == Some(&PEER_NOTE_MAGIC) {
+        return decode_peer_note_binary(bytes).map_err(|e| e.to_string());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "non-UTF8 peer note".to_string())?;
+    decode_peer_note_json(text).map_err(|e| e.to_string())
 }
 
 fn collect_peer_note_paths(
@@ -649,12 +773,7 @@ fn collect_peer_note_paths(
 
 fn load_peer_note_file(path: &Path) -> Result<PeerNoteEnvelope, String> {
     let bytes = fs::read(path).map_err(|e| format!("failed reading {}: {e}", path.display()))?;
-    if bytes.get(..4) == Some(&PEER_NOTE_MAGIC) {
-        return decode_peer_note_binary(&bytes).map_err(|e| e.to_string());
-    }
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| format!("non-UTF8 peer note: {}", path.display()))?;
-    decode_peer_note_json(text).map_err(|e| e.to_string())
+    decode_peer_note_bytes(&bytes).map_err(|e| format!("failed decoding {}: {e}", path.display()))
 }
 
 pub(crate) fn cmd_cbom(args: &[String]) -> i32 {
@@ -867,6 +986,78 @@ mod tests {
             Some(false)
         );
         assert_eq!(cmd_cbom(&s(&["--target", &t, "--json"])), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cortex_replay_reads_historical_blobs_and_syncs_git_peer_notes() {
+        let run_git = |cwd: &Path, g_args: &[&str]| -> bool {
+            hermetic_git_cmd(cwd)
+                .args(g_args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|st| st.success())
+        };
+
+        let dir = temp_test_dir("cortex-git-blobs-notes");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        let src_v1 = "pub fn calc(x: i32) -> i32 { x + 1 }\n";
+        let src_v2 = "pub fn calc(x: i32) -> i32 { x.saturating_add(2) }\n";
+        fs::write(dir.join("src/lib.rs"), src_v1).unwrap();
+
+        if run_git(&dir, &["init", "-q"])
+            && run_git(&dir, &["config", "user.email", "t@example.com"])
+            && run_git(&dir, &["config", "user.name", "T"])
+            && run_git(&dir, &["add", "."])
+            && run_git(&dir, &["commit", "-q", "-m", "feat: add calc"])
+        {
+            fs::write(dir.join("src/lib.rs"), src_v2).unwrap();
+            assert!(run_git(&dir, &["add", "."]));
+            assert!(run_git(
+                &dir,
+                &["commit", "-q", "-m", "fix: prevent overflow in calc"]
+            ));
+
+            let commits = try_load_git_replay_commits(&dir).unwrap();
+            assert_eq!(commits.len(), 2);
+            assert_eq!(commits[0].changed_files[0].1.as_deref(), Some(src_v1));
+            assert_eq!(commits[1].changed_files[0].1.as_deref(), Some(src_v2));
+
+            let note = PeerNoteEnvelope {
+                peer_id: "peer-git".to_string(),
+                epoch: 14,
+                bandit_deltas: Vec::new(),
+                connascence_edges: Vec::new(),
+                shadows: Vec::new(),
+            };
+            let note_path = dir.join("note.json");
+            fs::write(&note_path, encode_peer_note_json(&note)).unwrap();
+            let hash_out = hermetic_git_cmd(&dir)
+                .args(["hash-object", "-w", note_path.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(hash_out.status.success());
+            let blob_oid = String::from_utf8_lossy(&hash_out.stdout).trim().to_string();
+            assert!(run_git(
+                &dir,
+                &[
+                    "update-ref",
+                    "refs/notes/interlinked/peers/peer-git",
+                    &blob_oid
+                ]
+            ));
+
+            let synced = cortex_sync(&dir, None).unwrap();
+            assert_eq!(
+                synced.get("mergedNotes").and_then(JsonValue::as_i64),
+                Some(1)
+            );
+            assert_eq!(
+                synced.get("commitEpoch").and_then(JsonValue::as_i64),
+                Some(14)
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,44 @@
+Interlinked
+Copyright 2026-2027 Sam Keightley (stkeights)
+
+================================================================================
+DUAL-RING LICENSE ARCHITECTURE & RING-1 PROVENANCE FIREWALL
+================================================================================
+
+This repository is distributed under the GNU Affero General Public License v3.0
+only (AGPL-3.0-only; see the LICENSE file in the repository root).
+
+This project maintains a strict Dual-Ring provenance firewall to preserve the
+author's unilateral relicensing rights over Ring 1:
+
+- Ring 1 (`crates/*`): Contains strictly author-owned code (Sam Keightley /
+  stkeights) and permissive-only code (MIT, Apache-2.0, BSD-2-Clause,
+  BSD-3-Clause, ISC, Unicode-3.0, CC0-1.0). No third-party copyleft or
+  weak-copyleft code is permitted in Ring 1.
+- Ring 2 (`ring2/`): Any third-party copyleft, weak-copyleft, or separately
+  licensed integration code is strictly quarantined in `ring2/` and excluded
+  from the Ring-1 Cargo workspace.
+
+================================================================================
+ATTRIBUTIONS
+================================================================================
+
+1. Credits Protocol & Credits (XCR) — Apache-2.0
+   Constant-time cryptographic primitives and peer-to-peer transport algorithms
+   ported from:
+   - `stkeights/credits-protocol` (Apache-2.0)
+   - `stkeights/credits` (XCR) (Apache-2.0)
+   Copyright Sam Keightley (stkeights). Licensed under the Apache License,
+   Version 2.0.
+
+2. ArtCraft (storytold) Clean-Room Architectural Inspirations — MIT OR Apache-2.0
+   Clean-room architectural inspirations informed by the following ArtCraft
+   (`storytold`) crates, dual-licensed under `MIT OR Apache-2.0`:
+   - `craft-time`
+   - `gridcraft`
+   - `boxcraft`
+   - `soundcraft`
+   - `effectcraft`
+
+   Trademark Notice: Zero ArtCraft trademarks, logos, or brand assets
+   (`LicenseRef-ArtCraft-Trademark`) are included in this repository.

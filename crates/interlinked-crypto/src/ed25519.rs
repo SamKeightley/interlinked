@@ -166,7 +166,7 @@ fn fe_sq(a: &Fe) -> Fe {
 
 #[inline]
 fn fe_cswap(swap: u64, a: &mut Fe, b: &mut Fe) {
-    let mask = 0u64.wrapping_sub(swap & 1);
+    let mask = std::hint::black_box(0u64.wrapping_sub(swap & 1));
     for i in 0..5 {
         let diff = mask & (a.0[i] ^ b.0[i]);
         a.0[i] ^= diff;
@@ -209,6 +209,57 @@ fn fe_sqrt_m1() -> Fe {
 // ============================================================================
 // RFC 7748 X25519 Montgomery Ladder (shared with Hybrid KEM)
 // ============================================================================
+
+/// Canonical low-order Curve25519 (and quadratic-twist) u-coordinates `< 2^255 - 19`.
+pub const X25519_LOW_ORDER_POINTS: [[u8; 32]; 5] = [
+    [0u8; 32],
+    [
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0,
+    ],
+    [
+        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0x7f,
+    ],
+    [
+        0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f, 0xc4,
+        0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16, 0x5f, 0x49,
+        0xb8, 0x00,
+    ],
+    [
+        0x5f, 0x9c, 0x95, 0xbc, 0xa3, 0x50, 0x8c, 0x24, 0xb1, 0xd0, 0xb1, 0x55, 0x9c, 0x83, 0xef,
+        0x5b, 0x04, 0x44, 0x5c, 0xc4, 0x58, 0x1c, 0x8e, 0x86, 0xd8, 0x22, 0x4e, 0xdd, 0xd0, 0x9f,
+        0x11, 0x57,
+    ],
+];
+
+/// Returns `true` iff `bytes` is a canonical (`< 2^255 - 19`, bit 255 clear) Curve25519
+/// u-coordinate outside [`X25519_LOW_ORDER_POINTS`].
+#[must_use]
+pub fn is_canonical_high_order_x25519_point(bytes: &[u8; 32]) -> bool {
+    if (bytes[31] & 0x80) != 0 {
+        return false;
+    }
+    if bytes[31] == 0x7f && bytes[1..31].iter().all(|&b| b == 0xff) && bytes[0] >= 0xed {
+        return false;
+    }
+    !X25519_LOW_ORDER_POINTS.contains(bytes)
+}
+
+/// Checked RFC 7748 X25519 scalar multiplication rejecting non-canonical encodings, low-order
+/// torsion points, and all-zero shared secrets.
+#[must_use]
+pub fn x25519_checked(scalar: &[u8; 32], point: &[u8; 32]) -> Option<[u8; 32]> {
+    if !is_canonical_high_order_x25519_point(point) {
+        return None;
+    }
+    let out = x25519_scalarmult(scalar, point);
+    if crate::aead::ct_eq(&out, &[0u8; 32]) {
+        return None;
+    }
+    Some(out)
+}
 
 #[inline]
 pub(crate) fn clamp_x25519_scalar(mut k: [u8; 32]) -> [u8; 32] {
@@ -646,5 +697,19 @@ mod tests {
         let expected =
             decode_hex_32("c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552");
         assert_eq!(x25519_scalarmult(&scalar, &u), expected);
+        assert!(is_canonical_high_order_x25519_point(&u));
+        assert_eq!(x25519_checked(&scalar, &u), Some(expected));
+
+        for pt in &X25519_LOW_ORDER_POINTS {
+            assert!(!is_canonical_high_order_x25519_point(pt));
+            assert_eq!(x25519_checked(&scalar, pt), None);
+        }
+        let mut non_canon_p = [0xffu8; 32];
+        non_canon_p[0] = 0xed;
+        non_canon_p[31] = 0x7f;
+        assert!(!is_canonical_high_order_x25519_point(&non_canon_p));
+        let mut high_bit = u;
+        high_bit[31] |= 0x80;
+        assert!(!is_canonical_high_order_x25519_point(&high_bit));
     }
 }

@@ -11,6 +11,7 @@ pub mod distill;
 pub mod doctor;
 pub mod drongo_tools;
 pub mod http;
+pub mod living_spec;
 pub mod map;
 pub mod orchestration_calculus;
 pub mod scan;

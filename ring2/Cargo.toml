@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/interlinked-ring2-shell",
+    "crates/interlinked-helper-host",
+]
+
+[workspace.package]
+version = "21.3.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+redundant_clone = "deny"
+cognitive_complexity = "deny"

@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use drongo_syntax::{ParsedFile, SymbolNode, parse_source};
 use interlinked_core::hotspot_scanner::{lexical_branch_density, score_hotspot};
 use interlinked_core::json::{JsonValue, parse_json};
-use interlinked_core::util::canonicalize_confined;
+use interlinked_core::util::{canonicalize_confined, resolve_git_common_dir};
 use interlinked_cortex::{
-    RelationalSecuritySummary, SecSeverity, analyze_live_edit, summarize_symbol_security,
-    verify_call_cone_scrutiny,
+    CortexSnapshot, FactKind, RelationalSecuritySummary, SecSeverity, analyze_live_edit,
+    path_hash64, summarize_symbol_security, verify_call_cone_scrutiny,
 };
 
 pub(crate) use super::acp_proxy::cmd_acp_proxy;
@@ -394,7 +394,7 @@ fn handle_lsp_hover(state: &LspServerState, params: Option<&JsonValue>) -> JsonV
     let Some(sym) = find_symbol_at_line(&doc.text, &doc.parsed, line0) else {
         return JsonValue::Null;
     };
-    build_symbol_hover_json(&doc.rel_path, sym)
+    build_symbol_hover_json(&state.root, &doc.rel_path, sym)
 }
 
 fn load_doc_from_disk(root: &Path, uri: &str) -> Option<LspDocEntry> {
@@ -424,7 +424,7 @@ fn find_symbol_at_line<'a>(
     parsed.symbols.first()
 }
 
-fn build_symbol_hover_json(rel_path: &str, sym: &SymbolNode) -> JsonValue {
+fn build_symbol_hover_json(root: &Path, rel_path: &str, sym: &SymbolNode) -> JsonValue {
     let branches = lexical_branch_density(&sym.raw_source);
     let hotspot = score_hotspot(1, 0, branches.max(1));
     let diags = analyze_live_edit(rel_path, &sym.raw_source);
@@ -438,7 +438,7 @@ fn build_symbol_hover_json(rel_path: &str, sym: &SymbolNode) -> JsonValue {
             .join(", ")
     };
 
-    let markdown = format!(
+    let mut markdown = format!(
         "### `{}` (`SymbolId` `{}`)\n\
          - **ContractHash:** `{}`\n\
          - **BodyHash:** `{}`\n\
@@ -449,6 +449,7 @@ fn build_symbol_hover_json(rel_path: &str, sym: &SymbolNode) -> JsonValue {
         hex_lower(&sym.contract_hash),
         hex_lower(&sym.body_hash),
     );
+    append_cortex_hover_context(root, rel_path, sym, &mut markdown);
 
     j_obj([(
         "contents",
@@ -457,6 +458,53 @@ fn build_symbol_hover_json(rel_path: &str, sym: &SymbolNode) -> JsonValue {
             ("value", JsonValue::Str(markdown)),
         ]),
     )])
+}
+
+fn append_cortex_hover_context(
+    root: &Path,
+    rel_path: &str,
+    sym: &SymbolNode,
+    markdown: &mut String,
+) {
+    let cortex_path = resolve_git_common_dir(root)
+        .map(|d| d.join("interlinked").join("cortex.bin"))
+        .unwrap_or_else(|| root.join(".agents").join("cortex.bin"));
+    let Ok(snapshot) = CortexSnapshot::load_from_path(&cortex_path) else {
+        return;
+    };
+
+    let mut shadows = snapshot
+        .shadows
+        .iter()
+        .filter(|(_, cap)| cap.symbol_id == sym.id)
+        .take(2)
+        .peekable();
+    if shadows.peek().is_some() {
+        markdown.push_str("\n- **Cortex Memory:**");
+        for (kind, cap) in shadows {
+            let tag = match kind {
+                FactKind::Invariant => "Invariant",
+                FactKind::DeadEnd => "DeadEnd",
+                FactKind::PerfBaseline => "PerfBaseline",
+                FactKind::ContractDrift => "ContractDrift",
+                FactKind::ValidatedPattern => "ValidatedPattern",
+            };
+            markdown.push_str(&format!("\n  - `[{tag}]` {}", cap.note));
+        }
+    }
+
+    let src_hash = path_hash64(rel_path);
+    let twin_count = snapshot
+        .connascence
+        .iter()
+        .filter(|edge| edge.src_hash == src_hash)
+        .count();
+    if twin_count > 0 {
+        markdown.push_str(&format!(
+            "\n- **Co-Change Twins:** `{twin_count}` tracked neighbor(s) (epoch={})",
+            snapshot.commit_epoch
+        ));
+    }
 }
 
 fn byte_offset_to_line(text: &str, byte_offset: usize) -> usize {
@@ -535,5 +583,55 @@ mod tests {
         let exit = parse_json(r#"{"jsonrpc":"2.0","method":"exit"}"#).unwrap();
         let _ = handle_lsp_message(&mut state, &exit);
         assert!(state.should_exit);
+    }
+
+    #[test]
+    fn lsp_hover_surfaces_cortex_shadow_capsules() {
+        let dir = std::env::temp_dir().join(format!(
+            "interlinked-lsp-cortex-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".agents")).unwrap();
+
+        let src = "pub fn verify_token(tok: &str) -> bool {\n    !tok.is_empty()\n}\n";
+        let parsed = parse_source("src/auth.rs", src);
+        let sym = &parsed.symbols[0];
+
+        let mut snap = CortexSnapshot::new([0x11u8; 32], 7);
+        snap.shadows.push((
+            FactKind::DeadEnd,
+            drongo_graph::ShadowCapsule {
+                symbol_id: sym.id,
+                contract_hash: sym.contract_hash,
+                bad_body_hash: sym.body_hash,
+                green_root: [0x22u8; 32],
+                unix_ms: 1_700_000_000_000,
+                note: "Avoid non-constant-time token compare".to_string(),
+            },
+        ));
+        snap.save_to_path(&dir.join(".agents/cortex.bin")).unwrap();
+
+        let mut state = LspServerState::new(dir.clone());
+        let open = parse_json(&format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///src/auth.rs","text":"{}"}}}}}}"#,
+            src.replace('\n', "\\n")
+        ))
+        .unwrap();
+        let _ = handle_lsp_message(&mut state, &open);
+
+        let hover = parse_json(
+            r#"{"jsonrpc":"2.0","id":9,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///src/auth.rs"},"position":{"line":0,"character":7}}}"#,
+        )
+        .unwrap();
+        let out = handle_lsp_message(&mut state, &hover)[0].to_compact_string();
+        assert!(out.contains("Cortex Memory"));
+        assert!(out.contains("Avoid non-constant-time token compare"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

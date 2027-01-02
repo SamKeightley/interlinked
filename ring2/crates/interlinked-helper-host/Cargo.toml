@@ -1,0 +1,13 @@
+[package]
+name = "interlinked-helper-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+interlinked-core = { path = "../../../crates/interlinked-core" }
+interlinked-crypto = { path = "../../../crates/interlinked-crypto" }
+
+[lints]
+workspace = true

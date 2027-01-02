@@ -1114,11 +1114,16 @@ impl CausalBuffer {
         self.live_cord.delete(range.clone());
 
         let (mut prefix, rest) = self.split_spans_at_live_byte(range.start);
-        let (middle, suffix) = split_tree_at_live_byte(&rest, range.end - range.start);
+        let (middle, suffix) =
+            split_tree_at_live_byte_with_bias(&rest, range.end - range.start, SeekBias::Left);
 
         let mut targets = Vec::new();
         let mut tomb_cursor = base_tomb;
         for mut span in middle.iter().cloned() {
+            if !span.is_visible {
+                prefix.push(span);
+                continue;
+            }
             let s_len = span.byte_len as usize;
             if span.tomb_offset.is_none() {
                 span.tomb_offset = Some(tomb_cursor);
@@ -1307,14 +1312,22 @@ fn split_tree_at_live_byte(
     tree: &SumTree<CausalSpan>,
     live_byte: usize,
 ) -> (SumTree<CausalSpan>, SumTree<CausalSpan>) {
+    split_tree_at_live_byte_with_bias(tree, live_byte, SeekBias::Right)
+}
+
+fn split_tree_at_live_byte_with_bias(
+    tree: &SumTree<CausalSpan>,
+    live_byte: usize,
+    bias: SeekBias,
+) -> (SumTree<CausalSpan>, SumTree<CausalSpan>) {
     if live_byte == 0 {
         return (SumTree::new(), tree.clone());
     }
-    if live_byte >= tree.summary().live_bytes {
+    let total_live = tree.summary().live_bytes;
+    if live_byte > total_live || (bias == SeekBias::Right && live_byte == total_live) {
         return (tree.clone(), SumTree::new());
     }
-    let (mut left, mid, mut right, left_sum) =
-        tree.split_at(&LiveByteDim(live_byte), SeekBias::Right);
+    let (mut left, mid, mut right, left_sum) = tree.split_at(&LiveByteDim(live_byte), bias);
     if let Some(span) = mid {
         let rel = (live_byte.saturating_sub(left_sum.live_bytes)) as u32;
         if rel == 0 {
@@ -1503,5 +1516,37 @@ mod tests {
         }
         assert_eq!(rep_a.text(), rep_b.text());
         assert_eq!(rep_a.text(), snapshot_before_undo.text());
+    }
+
+    #[test]
+    fn delete_skips_trailing_and_interleaved_tombstones_preserving_tomb_offsets() {
+        let mut buf = CausalBuffer::new(9, 1, "abcdef");
+        // Create an interior tombstone ("cd") and a trailing tombstone ("f").
+        buf.delete(2..4);
+        buf.delete(3..4);
+        assert_eq!(buf.text(), "abe");
+        let _ = buf.drain_outbound_ops();
+
+        // Delete across the interior tombstone ("b" and "e", straddling tombstoned "cd")
+        // while trailing tombstone "f" sits right after live EOF.
+        buf.delete(1..3);
+        assert_eq!(buf.text(), "a");
+
+        // Outbound delete targets must cover only the 2 newly deleted live bytes ("b" and "e"),
+        // never re-targeting already-tombstoned "cd" or "f".
+        let ops = buf.drain_outbound_ops();
+        assert_eq!(ops.len(), 1);
+        match &ops[0] {
+            CrdtOp::Delete { targets, .. } => {
+                let targeted_bytes: u32 =
+                    targets.iter().map(|t| t.offset_end - t.offset_start).sum();
+                assert_eq!(targeted_bytes, 2);
+            }
+            other => panic!("expected Delete op, got {other:?}"),
+        }
+
+        // Undo must restore "be" cleanly without tomb_offset corruption.
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "abe");
     }
 }

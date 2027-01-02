@@ -16,6 +16,7 @@ pub mod hotspot_scanner;
 pub mod json;
 pub mod markdown;
 pub mod pattern;
+pub mod prefixed_id;
 pub mod receipt;
 pub mod registry;
 pub mod secrets;
@@ -23,6 +24,8 @@ pub mod sha256;
 pub mod source_scan;
 pub mod telemetry_safe;
 pub mod util;
+
+pub use prefixed_id::PrefixedId;
 
 use std::fmt;
 

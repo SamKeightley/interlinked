@@ -15,13 +15,14 @@ use mia_gpu::{
     DamageRect, FramePresenter, ImeCandidateRect, KeyCode, ModifiersState, MouseButton,
     NullRhiBackend, UberPrimitiveInstance, WindowControlFlow, WindowEvent,
 };
-use mia_ui::{A11yRole, UiEngine, UiFrameOutput};
+use mia_ui::{A11yRole, PersistentCpuSurface, UiEngine, UiFrameOutput};
 
 use self::overlays::{
     EDITOR_NAV_MAX_FILES, OverlayBuildCtx, TOOL_TABS, build_overlay_tree,
     hit_test_editor_nav_file_index, hit_test_tool_tab, hit_test_vcs_nav_layer_index,
     sanitize_ascii_line, tool_tab_title,
 };
+use crate::mv_bridge::WorkstationDispatchBridge;
 use crate::planar_mesh::{
     AreaId, EdgeId, PlanarScreenMesh, RegionSlot, ScrArea, ScreenOverrideMode, SpaceKind,
     SplitOrientation,
@@ -63,6 +64,7 @@ pub struct WorkstationApp {
     pub ui: UiEngine,
     overlay_ui: UiEngine,
     pub rhi: NullRhiBackend,
+    pub dispatch_bridge: WorkstationDispatchBridge,
     pub focused_area: AreaId,
     pub splitter_drag: Option<SplitterDragState>,
     pub show_quick_ask_hud: bool,
@@ -70,6 +72,13 @@ pub struct WorkstationApp {
     pub status_banner: String,
     pub repo_title: String,
     pub commit_log_rows: Vec<String>,
+    pub commit_authors: Vec<String>,
+    pub commit_dates: Vec<String>,
+    pub vcs_branch: String,
+    pub vcs_local_branches: Vec<String>,
+    pub vcs_remote_branches: Vec<String>,
+    pub vcs_unstaged: Vec<String>,
+    pub vcs_staged: Vec<String>,
     pub viewport_px: [u32; 2],
     pub scale_factor: f32,
     pub vcs_area: AreaId,
@@ -80,7 +89,8 @@ pub struct WorkstationApp {
     overlay_dirty: bool,
     force_full_damage: bool,
     has_presented_once: bool,
-    framebuffer_rgba8: Vec<u8>,
+    cpu_surface: PersistentCpuSurface,
+    last_damage: Vec<DamageRect>,
     last_shell_opaque: Vec<UberPrimitiveInstance>,
     last_shell_alpha: Vec<UberPrimitiveInstance>,
     last_overlay_opaque: Vec<UberPrimitiveInstance>,
@@ -170,6 +180,9 @@ impl WorkstationApp {
             ui,
             overlay_ui,
             rhi: NullRhiBackend::new(),
+            dispatch_bridge: WorkstationDispatchBridge::new(blake3_hash(
+                b"mia-gui-local-workstation",
+            )),
             focused_area,
             splitter_drag: None,
             show_quick_ask_hud: false,
@@ -177,6 +190,13 @@ impl WorkstationApp {
             status_banner,
             repo_title: "interlinked".to_owned(),
             commit_log_rows: Vec::new(),
+            commit_authors: Vec::new(),
+            commit_dates: Vec::new(),
+            vcs_branch: "main".to_owned(),
+            vcs_local_branches: vec!["main".to_owned()],
+            vcs_remote_branches: vec!["origin/main".to_owned()],
+            vcs_unstaged: Vec::new(),
+            vcs_staged: Vec::new(),
             viewport_px,
             scale_factor: 1.0,
             vcs_area,
@@ -187,7 +207,8 @@ impl WorkstationApp {
             overlay_dirty: true,
             force_full_damage: true,
             has_presented_once: false,
-            framebuffer_rgba8: Vec::new(),
+            cpu_surface: PersistentCpuSurface::new(viewport_px[0], viewport_px[1]),
+            last_damage: Vec::new(),
             last_shell_opaque: Vec::new(),
             last_shell_alpha: Vec::new(),
             last_overlay_opaque: Vec::new(),
@@ -213,10 +234,47 @@ impl WorkstationApp {
         self.overlay_dirty = true;
     }
 
+    /// Populates author and relative-date columns aligned with [`Self::commit_log_rows`].
+    pub fn set_commit_log_meta(&mut self, authors: Vec<String>, dates: Vec<String>) {
+        self.commit_authors = authors
+            .into_iter()
+            .map(|s| sanitize_ascii_line(&s, 32))
+            .collect();
+        self.commit_dates = dates
+            .into_iter()
+            .map(|s| sanitize_ascii_line(&s, 24))
+            .collect();
+        self.overlay_dirty = true;
+    }
+
+    /// Populates GitKraken-style branch lists and working-tree file status for `2: Drongo`.
+    pub fn set_vcs_chrome(
+        &mut self,
+        branch: impl Into<String>,
+        local_branches: Vec<String>,
+        remote_branches: Vec<String>,
+        unstaged: Vec<String>,
+        staged: Vec<String>,
+    ) {
+        self.vcs_branch = sanitize_ascii_line(&branch.into(), 48);
+        self.vcs_local_branches = sanitize_branch_list(local_branches);
+        self.vcs_remote_branches = sanitize_branch_list(remote_branches);
+        self.vcs_unstaged = sanitize_branch_list(unstaged);
+        self.vcs_staged = sanitize_branch_list(staged);
+        if self.vcs_local_branches.is_empty() {
+            self.vcs_local_branches.push(self.vcs_branch.clone());
+        }
+        self.overlay_dirty = true;
+    }
+
     /// Switches the focused workspace tab (or focused split area) to `target_space`.
     pub fn switch_tab(&mut self, target_space: SpaceKind) {
+        let prev_space = self.focused_space();
         self.shell
             .switch_area_space(self.focused_area, target_space);
+        if prev_space != target_space {
+            let _ = self.dispatch_bridge.on_focus_area_changed();
+        }
         self.shell.emit_notifier(Notifier {
             mask: NotifierMask::ND_WORKSPACE,
             action: NotifierAction::WorkspaceLayout,
@@ -225,6 +283,17 @@ impl WorkstationApp {
         self.status_banner = format!("Active Tab -> {}", tool_tab_title(target_space));
         self.overlay_dirty = true;
         self.force_full_damage = true;
+    }
+
+    /// Updates `self.focused_area` and advances [`WorkstationDispatchBridge::focus_epoch`]
+    /// and IME reset barrier whenever focus moves to a different area.
+    pub fn set_focused_area(&mut self, area_id: AreaId) -> bool {
+        if area_id == self.focused_area {
+            return false;
+        }
+        self.focused_area = area_id;
+        let _ = self.dispatch_bridge.on_focus_area_changed();
+        true
     }
 
     /// Cycles forward (`reverse = false`) or backward (`reverse = true`) through the 5 tool tabs.
@@ -287,7 +356,25 @@ impl WorkstationApp {
     /// Returns the latest retained `viewport_px[0] x viewport_px[1]` RGBA8 framebuffer.
     #[must_use]
     pub fn last_rgba8(&self) -> &[u8] {
-        &self.framebuffer_rgba8
+        self.cpu_surface.pixels_rgba8()
+    }
+
+    /// Returns the persistent Tier-C CPU framebuffer bytes (`viewport_px[0] x viewport_px[1] x 4`).
+    #[must_use]
+    pub fn framebuffer_rgba8(&self) -> &[u8] {
+        self.cpu_surface.pixels_rgba8()
+    }
+
+    /// Returns the damage rectangles painted on the most recent frame (empty when idle-skipped).
+    #[must_use]
+    pub fn last_damage(&self) -> &[DamageRect] {
+        &self.last_damage
+    }
+
+    /// Returns a shared reference to the retained Tier-C [`PersistentCpuSurface`].
+    #[must_use]
+    pub const fn cpu_surface(&self) -> &PersistentCpuSurface {
+        &self.cpu_surface
     }
 
     /// Returns the active [`SpaceKind`] of `self.focused_area`.
@@ -446,8 +533,7 @@ impl WorkstationApp {
         }
 
         if let Some(hit_area) = find_visible_area_at(&self.shell.mesh, ix, iy) {
-            if hit_area != self.focused_area {
-                self.focused_area = hit_area;
+            if self.set_focused_area(hit_area) {
                 self.status_banner = format!(
                     "Focused area #{} ({})",
                     hit_area.0,
@@ -490,9 +576,17 @@ impl WorkstationApp {
             }
             SpaceKind::Vcs => {
                 let mut layers = self.shell.vcs.state().layers.clone();
-                if let Some(idx) =
-                    hit_test_vcs_nav_layer_index(ix, iy, nav_rect, layers.len(), self.scale_factor)
-                    && let Some(layer) = layers.get_mut(idx)
+                if let Some(idx) = hit_test_vcs_nav_layer_index(
+                    ix,
+                    iy,
+                    nav_rect,
+                    (
+                        self.vcs_local_branches.len(),
+                        self.vcs_remote_branches.len(),
+                        layers.len(),
+                    ),
+                    self.scale_factor,
+                ) && let Some(layer) = layers.get_mut(idx)
                 {
                     layer.muted = !layer.muted;
                     let msg_txt = format!(
@@ -898,6 +992,7 @@ impl WorkstationApp {
             && self.overlay_ui.is_idle()
             && self.has_presented_once
         {
+            self.last_damage.clear();
             return;
         }
 
@@ -909,6 +1004,7 @@ impl WorkstationApp {
             && !self.force_full_damage
             && self.has_presented_once
         {
+            self.last_damage.clear();
             return;
         }
 
@@ -928,21 +1024,13 @@ impl WorkstationApp {
         };
 
         let [w, h] = self.viewport_px;
-        let fresh_rgba = self.overlay_ui.rasterize_tier_c_rgba8(w, h, &combined);
-        let expected_bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-        if self.framebuffer_rgba8.len() != expected_bytes || !self.has_presented_once {
-            self.framebuffer_rgba8 = fresh_rgba;
-        } else {
-            blit_damaged_scanlines(
-                &mut self.framebuffer_rgba8,
-                &fresh_rgba,
-                w,
-                h,
-                &combined.damage,
-            );
-        }
+        self.cpu_surface.resize(w, h);
+        let painted_damage = self
+            .overlay_ui
+            .rasterize_tier_c_persistent(&mut self.cpu_surface, &combined);
+        self.last_damage = painted_damage;
 
-        self.publish_ime_and_present(presenter, w, h, &combined.damage);
+        self.publish_ime_and_present(presenter, w, h, &self.last_damage);
         self.has_presented_once = true;
     }
 
@@ -971,7 +1059,7 @@ impl WorkstationApp {
             self.scale_factor,
             false,
         ));
-        presenter.present_rgba8(w, h, &self.framebuffer_rgba8, damage);
+        presenter.present_rgba8(w, h, self.cpu_surface.pixels_rgba8(), damage);
     }
 
     fn update_cached_batches(
@@ -1025,6 +1113,13 @@ impl WorkstationApp {
             repo_title: &self.repo_title,
             status_banner: &self.status_banner,
             commit_log_rows: &self.commit_log_rows,
+            commit_authors: &self.commit_authors,
+            commit_dates: &self.commit_dates,
+            vcs_branch: &self.vcs_branch,
+            vcs_local_branches: &self.vcs_local_branches,
+            vcs_remote_branches: &self.vcs_remote_branches,
+            vcs_unstaged: &self.vcs_unstaged,
+            vcs_staged: &self.vcs_staged,
             prompt_draft: &mut self.prompt_draft,
             focused_area: self.focused_area,
             show_quick_ask_hud: self.show_quick_ask_hud,
@@ -1151,51 +1246,6 @@ fn merge_alpha_layers(
     out
 }
 
-fn blit_damaged_scanlines(
-    dst_rgba: &mut [u8],
-    src_rgba: &[u8],
-    width: u32,
-    height: u32,
-    damage: &[DamageRect],
-) {
-    let w_i32 = i32::try_from(width).unwrap_or(i32::MAX);
-    let h_i32 = i32::try_from(height).unwrap_or(i32::MAX);
-    let stride = (width as usize).saturating_mul(4);
-
-    for dmg in damage {
-        if dmg.w <= 0 || dmg.h <= 0 {
-            continue;
-        }
-        let x0 = dmg.x.clamp(0, w_i32) as usize;
-        let y0 = dmg.y.clamp(0, h_i32) as usize;
-        let x1 = dmg.x.saturating_add(dmg.w).clamp(0, w_i32) as usize;
-        let y1 = dmg.y.saturating_add(dmg.h).clamp(0, h_i32) as usize;
-        if x1 <= x0 || y1 <= y0 {
-            continue;
-        }
-        copy_rect_rows(dst_rgba, src_rgba, stride, (x0, x1), (y0, y1));
-    }
-}
-
-fn copy_rect_rows(
-    dst_rgba: &mut [u8],
-    src_rgba: &[u8],
-    stride: usize,
-    x_span: (usize, usize),
-    y_span: (usize, usize),
-) {
-    let row_bytes = (x_span.1 - x_span.0) * 4;
-    for row in y_span.0..y_span.1 {
-        let start = row * stride + x_span.0 * 4;
-        let end = start + row_bytes;
-        if let (Some(dst_row), Some(src_row)) =
-            (dst_rgba.get_mut(start..end), src_rgba.get(start..end))
-        {
-            dst_row.copy_from_slice(src_row);
-        }
-    }
-}
-
 fn seed_starter_vcs(shell: &mut WorkstationShell) {
     let oids = [[1u8; 20], [2u8; 20], [3u8; 20], [4u8; 20]];
     let parents = vec![vec![1, 2], vec![3], vec![3], vec![]];
@@ -1273,6 +1323,15 @@ fn seed_starter_terminal(shell: &mut WorkstationShell, area_id: AreaId) {
     shell
         .terminal_mut(area_id)
         .feed_bytes(b"Interlinked Mia Terminal (VT500) -- type a command and press Enter\r\n");
+}
+
+fn sanitize_branch_list(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .map(|s| sanitize_ascii_line(&s, 64))
+        .filter(|s| !s.is_empty())
+        .take(12)
+        .collect()
 }
 
 fn seed_starter_command_centre(shell: &mut WorkstationShell, project_name: &str) {

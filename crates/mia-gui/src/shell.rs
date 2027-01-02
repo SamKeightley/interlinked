@@ -13,13 +13,14 @@ use mia_ui::{
 
 use crate::operator::OperatorRegistry;
 use crate::planar_mesh::{
-    AreaId, PlanarScreenMesh, RegionSlot, ScreenOverrideMode, SpaceKind, SplitOrientation,
+    AreaId, PlanarScreenMesh, RegionSlot, ScrArea, ScreenOverrideMode, SpaceKind, SplitOrientation,
 };
 use crate::rna_notifier::{
     DataCoreHistory, DataCoreSnapshot, Notifier, NotifierAction, NotifierBus, NotifierMask,
-    RnaDefault, RnaDomain, RnaPropFlags, RnaPropType, RnaPropertyDesc, RnaStructDesc,
+    RnaStructDesc,
 };
 use crate::space_agent::{AgentMode, SpaceAgentState, SpacePart};
+use crate::space_command_centre::SpaceCommandCentrePlugin;
 use crate::space_editor::SpaceEditorState;
 use crate::space_terminal::SpaceTerminalState;
 use crate::space_vcs::VcsStore;
@@ -51,71 +52,8 @@ pub trait SpacePlugin: Send + Sync {
     );
 }
 
-static CMD_CENTRE_SEAM_PROPS: [RnaPropertyDesc; 1] = [RnaPropertyDesc {
-    identifier: "active_project_index",
-    label: "Active Project",
-    prop_type: RnaPropType::Int { min: 0, max: 256 },
-    default_val: RnaDefault::Int(0),
-    flags: RnaPropFlags::UNDOABLE,
-    emits_notifier: NotifierMask::ND_COMMAND_CENTRE,
-}];
-
-static CMD_CENTRE_SEAM_SCHEMA: RnaStructDesc = RnaStructDesc {
-    identifier: "SpaceCommandCentreSeam",
-    label: "Project Command Centre (Phase-7 Seam)",
-    domain: RnaDomain::CommandCentre,
-    properties: &CMD_CENTRE_SEAM_PROPS,
-};
-
-/// Default Phase-7 placeholder plugin registered for [`SpaceKind::CommandCentre`].
-#[derive(Debug, Default)]
-pub struct CommandCentreSeamPlugin;
-
-impl SpacePlugin for CommandCentreSeamPlugin {
-    fn kind(&self) -> SpaceKind {
-        SpaceKind::CommandCentre
-    }
-
-    fn subscribed_notifiers(&self) -> NotifierMask {
-        NotifierMask::ND_COMMAND_CENTRE | NotifierMask::ND_CORTEX
-    }
-
-    fn rna_schema(&self) -> &'static RnaStructDesc {
-        &CMD_CENTRE_SEAM_SCHEMA
-    }
-
-    fn emit_region_primitives(
-        &self,
-        ctx: &PluginPaintCtx<'_>,
-        _out_opaque: &mut Vec<UberPrimitiveInstance>,
-        out_alpha: &mut Vec<UberPrimitiveInstance>,
-    ) {
-        if ctx.slot != RegionSlot::Main {
-            return;
-        }
-        let [rx, ry, rw, rh] = ctx.rect_px;
-        if rw <= 12 || rh <= 12 {
-            return;
-        }
-        let clip = [rx as f32, ry as f32, rw as f32, rh as f32];
-        let project_count = ctx.snapshot.command_centre.mounted_projects.len().max(1);
-        for idx in 0..project_count.min(6) {
-            let y = (ry + 8 + (idx as i32) * 24) as f32;
-            if y + 18.0 > (ry + rh) as f32 {
-                break;
-            }
-            let active = idx == ctx.snapshot.command_centre.active_project_index;
-            let color = if active { 0x61AF_EFFF } else { 0x3E44_51FF };
-            out_alpha.push(solid_quad(
-                [(rx + 8) as f32, y, (rw - 16).max(8) as f32, 18.0],
-                clip,
-                4.0,
-                color,
-                ctx.z_base + 1,
-            ));
-        }
-    }
-}
+/// Compatibility re-export of the first-party Phase-7 Command Centre plugin.
+pub use crate::space_command_centre::CommandCentreSeamPlugin;
 
 /// Unified Blender-style 6-layer workstation shell hosting [`SpaceEditorState`],
 /// [`SpaceTerminalState`], [`VcsStore`], [`SpaceAgentState`], and [`SpacePlugin`] seams.
@@ -154,7 +92,7 @@ impl WorkstationShell {
         editors.insert(root_id, SpaceEditorState::new(1));
 
         let mut plugins: BTreeMap<SpaceKind, Box<dyn SpacePlugin>> = BTreeMap::new();
-        plugins.insert(SpaceKind::CommandCentre, Box::new(CommandCentreSeamPlugin));
+        plugins.insert(SpaceKind::CommandCentre, Box::new(SpaceCommandCentrePlugin));
 
         let mut dirty_areas = BTreeMap::new();
         dirty_areas.insert(root_id, DirtyMask::REQ_LAYOUT | DirtyMask::REQ_PAINT);
@@ -268,6 +206,7 @@ impl WorkstationShell {
             return false;
         };
         let hit = area.switch_space(target);
+        apply_space_chrome(area, target);
         if target == SpaceKind::Editor {
             self.editors
                 .entry(area_id)
@@ -912,25 +851,51 @@ const fn agent_part_overlay_tag(part: &SpacePart) -> &'static str {
     }
 }
 
+fn apply_space_chrome(area: &mut ScrArea, target: SpaceKind) {
+    let vcs = target == SpaceKind::Vcs;
+    {
+        let inspector = area.region_mut(RegionSlot::Inspector);
+        inspector.visible = vcs;
+        inspector.extent_px = 260;
+    }
+    {
+        let tool = area.region_mut(RegionSlot::ToolHeader);
+        tool.visible = vcs;
+        tool.extent_px = 28;
+    }
+    area.region_mut(RegionSlot::Navigation).extent_px = if vcs { 236 } else { 180 };
+    area.layout_regions(false);
+}
+
 const fn region_bg_rgba(kind: SpaceKind, slot: RegionSlot) -> u32 {
-    match slot {
-        RegionSlot::Header | RegionSlot::ToolHeader => 0x1D21_2AFF,
-        RegionSlot::Navigation | RegionSlot::Inspector => 0x191D_25FF,
-        RegionSlot::Footer => 0x171A_22FF,
-        RegionSlot::Main | RegionSlot::HudOverlay => match kind {
-            SpaceKind::Editor => 0x2025_30FF,
-            SpaceKind::Vcs => 0x1C22_2CFF,
-            SpaceKind::Agent => 0x1E21_2EFF,
-            SpaceKind::Terminal => 0x1115_1CFF,
-            SpaceKind::CommandCentre => 0x1B24_2AFF,
+    match kind {
+        SpaceKind::Vcs => match slot {
+            RegionSlot::Header | RegionSlot::ToolHeader => 0x2326_2EFF,
+            RegionSlot::Navigation | RegionSlot::Inspector => 0x1B1E_26FF,
+            RegionSlot::Footer => 0x181B_22FF,
+            RegionSlot::Main | RegionSlot::HudOverlay => 0x2124_2CFF,
         },
+        SpaceKind::Editor | SpaceKind::Agent | SpaceKind::Terminal | SpaceKind::CommandCentre => {
+            match slot {
+                RegionSlot::Header | RegionSlot::ToolHeader => 0x1D21_2AFF,
+                RegionSlot::Navigation | RegionSlot::Inspector => 0x191D_25FF,
+                RegionSlot::Footer => 0x171A_22FF,
+                RegionSlot::Main | RegionSlot::HudOverlay => match kind {
+                    SpaceKind::Editor => 0x2025_30FF,
+                    SpaceKind::Agent => 0x1E21_2EFF,
+                    SpaceKind::Terminal => 0x1115_1CFF,
+                    SpaceKind::CommandCentre => 0x1B24_2AFF,
+                    SpaceKind::Vcs => 0x2124_2CFF,
+                },
+            }
+        }
     }
 }
 
 const fn space_accent_rgba(kind: SpaceKind) -> u32 {
     match kind {
         SpaceKind::Editor => 0x61AF_EFFF,
-        SpaceKind::Vcs => 0x98C3_79FF,
+        SpaceKind::Vcs => 0x3DCC_C7FF,
         SpaceKind::Agent => 0xC678_DDFF,
         SpaceKind::Terminal => 0xE5C0_7BFF,
         SpaceKind::CommandCentre => 0x56B6_C2FF,

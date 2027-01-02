@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["ring2"]
 members = [
     "crates/drongo-cas",
     "crates/drongo-fs",
@@ -9,17 +10,25 @@ members = [
     "crates/drongo-syntax",
     "crates/interlinked-base",
     "crates/interlinked-broker",
+    "crates/interlinked-cad-solve",
     "crates/interlinked-cli",
+    "crates/interlinked-compositor-core",
     "crates/interlinked-core",
     "crates/interlinked-cortex",
     "crates/interlinked-crypto",
+    "crates/interlinked-dispatch",
+    "crates/interlinked-dsp",
+    "crates/interlinked-extensions",
     "crates/interlinked-gates",
     "crates/interlinked-identity",
     "crates/interlinked-jit",
     "crates/interlinked-mcp",
     "crates/interlinked-mesh-auth",
+    "crates/interlinked-model",
+    "crates/interlinked-pm",
     "crates/interlinked-policy",
     "crates/interlinked-sandbox",
+    "crates/interlinked-surface-proto",
     "crates/mia-gpu",
     "crates/mia-gui",
     "crates/mia-ui",
@@ -28,7 +37,7 @@ members = [
 [workspace.package]
 version = "21.3.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
@@ -43,13 +52,17 @@ interlinked-broker = { path = "crates/interlinked-broker" }
 interlinked-core = { path = "crates/interlinked-core" }
 interlinked-cortex = { path = "crates/interlinked-cortex" }
 interlinked-crypto = { path = "crates/interlinked-crypto" }
+interlinked-dispatch = { path = "crates/interlinked-dispatch" }
 interlinked-gates = { path = "crates/interlinked-gates" }
 interlinked-identity = { path = "crates/interlinked-identity" }
 interlinked-jit = { path = "crates/interlinked-jit" }
 interlinked-mcp = { path = "crates/interlinked-mcp" }
 interlinked-mesh-auth = { path = "crates/interlinked-mesh-auth" }
+interlinked-model = { path = "crates/interlinked-model" }
+interlinked-pm = { path = "crates/interlinked-pm" }
 interlinked-policy = { path = "crates/interlinked-policy" }
 interlinked-sandbox = { path = "crates/interlinked-sandbox" }
+interlinked-surface-proto = { path = "crates/interlinked-surface-proto" }
 mia-gpu = { path = "crates/mia-gpu" }
 mia-gui = { path = "crates/mia-gui" }
 mia-ui = { path = "crates/mia-ui" }
@@ -71,6 +84,9 @@ cognitive_complexity = "deny"
 split-debuginfo = "unpacked"
 incremental = true
 debug = "limited"
+
+[profile.dev.package.interlinked-crypto]
+opt-level = 2
 
 [profile.dbg]
 inherits = "dev"

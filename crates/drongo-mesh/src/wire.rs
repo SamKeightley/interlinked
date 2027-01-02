@@ -3,12 +3,13 @@
 //! real-time frames always preempt `P2 BulkCas` backfill (`DRG-05`).
 
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use interlinked_crypto::{
-    AgilePeerIdentity, AgilePeerKeypair, HybridSignPublicKey, HybridSignature,
-    chacha20_poly1305_open, chacha20_poly1305_seal,
+    AgilePeerIdentity, AgilePeerKeypair, HYBRID_SIG_BYTES, HYBRID_SIGN_PK_BYTES,
+    HybridSignPublicKey, HybridSignature, chacha20_poly1305_open, chacha20_poly1305_seal,
 };
-use interlinked_mesh_auth::EstablishedSession;
+use interlinked_mesh_auth::{EstablishedSession, Session, SessionOpenError};
 
 use crate::MeshError;
 
@@ -86,9 +87,11 @@ pub struct SemanticIntentLease {
 
 impl SemanticIntentLease {
     fn signing_bytes(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(120 + self.symbols.len() * 16 + self.goal.len());
+        let mut buf = Vec::with_capacity(
+            64 + HYBRID_SIGN_PK_BYTES + self.symbols.len() * 16 + self.goal.len(),
+        );
         buf.extend_from_slice(&self.actor_key_id);
-        buf.extend_from_slice(&self.sign_pub.0);
+        buf.extend_from_slice(self.sign_pub.as_bytes());
         buf.extend_from_slice(&(self.symbols.len() as u32).to_le_bytes());
         for &sym in &self.symbols {
             buf.extend_from_slice(&sym.to_le_bytes());
@@ -114,12 +117,12 @@ impl SemanticIntentLease {
         let id = actor_kp.identity();
         let mut lease = Self {
             actor_key_id: id.key_id,
-            sign_pub: id.sign_pub,
+            sign_pub: id.sign_pub.clone(),
             symbols,
             issued_at_ms,
             ttl_secs: clamped_ttl,
             goal: goal.into(),
-            signature: HybridSignature([0u8; 96]),
+            signature: HybridSignature::zeroed(),
         };
         let payload = lease.signing_bytes();
         lease.signature = actor_kp.sign(INTENT_LEASE_DOMAIN, &payload);
@@ -139,30 +142,32 @@ impl SemanticIntentLease {
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let mut out = self.signing_bytes();
-        out.extend_from_slice(&self.signature.0);
+        out.extend_from_slice(self.signature.as_bytes());
         out
     }
 
     /// Deserializes and verifies the post-quantum signature and TTL bounds of a lease payload.
     pub fn decode_and_verify(bytes: &[u8]) -> Result<Self, MeshError> {
-        if bytes.len() < 32 + 64 + 4 + 8 + 2 + 4 + 96 {
+        const SYM_CNT_OFF: usize = 32 + HYBRID_SIGN_PK_BYTES;
+        const SYMS_OFF: usize = SYM_CNT_OFF + 4;
+        if bytes.len() < SYMS_OFF + 14 + HYBRID_SIG_BYTES {
             return Err(MeshError::MalformedFrame("truncated SemanticIntentLease"));
         }
         let mut actor_key_id = [0u8; 32];
         actor_key_id.copy_from_slice(&bytes[0..32]);
-        let mut sign_pub_b = [0u8; 64];
-        sign_pub_b.copy_from_slice(&bytes[32..96]);
-        let sym_count = read_u32_usize(&bytes[96..100]);
+        let sign_pub = HybridSignPublicKey::from_slice(&bytes[32..SYM_CNT_OFF])
+            .ok_or(MeshError::MalformedFrame("invalid lease sign_pub"))?;
+        let sym_count = read_u32_usize(&bytes[SYM_CNT_OFF..SYMS_OFF]);
 
-        let syms_end = 100usize
+        let syms_end = SYMS_OFF
             .checked_add(sym_count.saturating_mul(16))
             .ok_or(MeshError::MalformedFrame("symbol count overflow"))?;
-        if syms_end + 14 + 96 > bytes.len() {
+        if syms_end + 14 + HYBRID_SIG_BYTES > bytes.len() {
             return Err(MeshError::MalformedFrame("truncated lease symbol list"));
         }
 
         let mut symbols = Vec::with_capacity(sym_count);
-        for chunk in bytes[100..syms_end].as_chunks::<16>().0 {
+        for chunk in bytes[SYMS_OFF..syms_end].as_chunks::<16>().0 {
             symbols.push(u128::from_le_bytes(*chunk));
         }
 
@@ -177,18 +182,15 @@ impl SemanticIntentLease {
         let goal_end = goal_start
             .checked_add(goal_len)
             .ok_or(MeshError::MalformedFrame("goal length overflow"))?;
-        if goal_end + 96 != bytes.len() {
+        if goal_end + HYBRID_SIG_BYTES != bytes.len() {
             return Err(MeshError::MalformedFrame("lease trailing length mismatch"));
         }
 
         let goal = std::str::from_utf8(&bytes[goal_start..goal_end])
             .map_err(|_| MeshError::MalformedFrame("non-UTF8 lease goal"))?
             .to_string();
-        let mut sig_b = [0u8; 96];
-        sig_b.copy_from_slice(&bytes[goal_end..goal_end + 96]);
-
-        let sign_pub = HybridSignPublicKey(sign_pub_b);
-        let signature = HybridSignature(sig_b);
+        let signature = HybridSignature::from_slice(&bytes[goal_end..goal_end + HYBRID_SIG_BYTES])
+            .ok_or(MeshError::MalformedFrame("invalid lease signature"))?;
         if !AgilePeerIdentity::verify_sig(
             &sign_pub,
             INTENT_LEASE_DOMAIN,
@@ -322,6 +324,33 @@ impl WireFrame {
             return Err(MeshError::MalformedFrame("channel tag mismatch"));
         }
         Ok(frame)
+    }
+
+    /// Encrypts and authenticates this [`WireFrame`] through a live [`Session`], automatically
+    /// allocating monotonic nonces, enforcing idle/rekey limits, and purging any expired prior
+    /// epoch cipher.
+    pub fn seal_session(&self, session: &mut Session, now: Instant) -> Result<Vec<u8>, MeshError> {
+        session
+            .seal(&self.encode(), now)
+            .map_err(|err| MeshError::SessionGuard(err.to_string()))
+    }
+
+    /// Authenticates, anti-replay checks (1,024-packet sliding window + 5s dual-cipher overlap
+    /// rekey grace), decrypts, and decodes a [`WireFrame`] from a live [`Session`].
+    pub fn open_session(
+        packet: &[u8],
+        session: &mut Session,
+        now: Instant,
+    ) -> Result<Self, MeshError> {
+        let plain = session.open(packet, now).map_err(|err| match err {
+            SessionOpenError::AeadAuthFailed => MeshError::SessionDecryptionFailed,
+            SessionOpenError::MalformedPacket => {
+                MeshError::MalformedFrame("malformed session packet")
+            }
+            SessionOpenError::Guard(g) => MeshError::SessionGuard(g.to_string()),
+            other => MeshError::SessionGuard(other.to_string()),
+        })?;
+        Self::decode(&plain)
     }
 }
 
@@ -487,13 +516,13 @@ mod tests {
     fn wire_frame_binary_and_session_aead_roundtrip() {
         let kp = AgilePeerKeypair::from_seed(&[0x77u8; 32]);
         let tx_session = EstablishedSession {
-            peer_sign_pub: kp.identity().sign_pub,
+            peer_sign_pub: kp.identity().sign_pub.clone(),
             tx_key: [0x11u8; 32],
             rx_key: [0x22u8; 32],
             transcript_hash: [0x33u8; 32],
         };
         let rx_session = EstablishedSession {
-            peer_sign_pub: kp.identity().sign_pub,
+            peer_sign_pub: kp.identity().sign_pub.clone(),
             tx_key: [0x22u8; 32],
             rx_key: [0x11u8; 32],
             transcript_hash: [0x33u8; 32],

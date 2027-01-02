@@ -163,7 +163,7 @@ impl CollabNode {
             kind,
             bound_symbols,
             body,
-            signature: HybridSignature([0u8; 96]),
+            signature: HybridSignature::zeroed(),
         };
         node.node_id = node.compute_expected_id();
         node.signature = author_kp.sign(COLLAB_NODE_DOMAIN, &node.node_id);
@@ -216,13 +216,13 @@ impl CollabDag {
         let mut dag = Self::new();
         dag.authorize_signer(
             identity.root_identity.key_id,
-            identity.root_identity.sign_pub,
+            identity.root_identity.sign_pub.clone(),
         );
         for (dev_id, del) in &identity.delegations {
             if !identity.revoked_device_keys.contains(dev_id)
                 && del.verify(&identity.root_identity.sign_pub, now_ms).is_ok()
             {
-                dag.authorize_signer(*dev_id, del.device_sign_pub);
+                dag.authorize_signer(*dev_id, del.device_sign_pub.clone());
             }
         }
         dag
@@ -420,8 +420,11 @@ mod tests {
         );
 
         let mut replica1 = CollabDag::new();
-        replica1.authorize_signer(alice_kp.identity().key_id, alice_kp.identity().sign_pub);
-        replica1.authorize_signer(bob_kp.identity().key_id, bob_kp.identity().sign_pub);
+        replica1.authorize_signer(
+            alice_kp.identity().key_id,
+            alice_kp.identity().sign_pub.clone(),
+        );
+        replica1.authorize_signer(bob_kp.identity().key_id, bob_kp.identity().sign_pub.clone());
         let mut replica2 = replica1.clone();
 
         // OPS-03: unauthorized author & tampered body both fail offline check before CRDT admission

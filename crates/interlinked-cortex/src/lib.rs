@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bandit;
+pub mod cascade;
 pub mod compositional_sec;
 pub mod connascence;
 pub mod coordinator;
@@ -13,6 +14,7 @@ pub mod live_sec_analyzer;
 pub mod primitives_dag;
 pub mod quotient;
 pub mod replay;
+pub mod repo_learner;
 pub mod specializations;
 pub mod store;
 pub mod token_budget;
@@ -24,6 +26,11 @@ use interlinked_core::CoreError;
 pub use bandit::{
     DIM, GAMMA_DEN, GAMMA_NUM, LinUcbBandit, PeerBanditDelta, Q64_ONE, RewardMode,
     encode_context_features, q64_mul,
+};
+pub use cascade::{
+    BudgetAccount, CascadeDecision, CascadeError, DEFAULT_LOCAL_SLM_SETTLE_PERMILLE,
+    KillSwitchMask, MicroUsd, ModelTier, NanoUsd, TierEstimate, WorkItemState,
+    evaluate_confidence_cascade,
 };
 pub use compositional_sec::{
     CapabilityPin, ErrorOracleClass, GrammarTag, RelationalSecuritySummary, ScrutinyAxis,
@@ -58,6 +65,10 @@ pub use quotient::{
 pub use replay::{
     PrequentialReplayMetrics, ReplayCommit, ReplayConfig, ReplayOutcome, is_szz_fault_fix_message,
     replay_commit_stream,
+};
+pub use repo_learner::{
+    DistilledFact, DistilledFactKind, RepoKnowledgeGraph, RetrievalHit, SkillDistillationCandidate,
+    hamming_similarity_512, simhash_512,
 };
 pub use specializations::{
     EXPECTED_PILLAR_COUNT, SpecializationPillar, SpecializationRecord, SpecializationsCatalog,

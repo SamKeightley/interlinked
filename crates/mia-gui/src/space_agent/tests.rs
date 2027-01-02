@@ -314,7 +314,7 @@ fn verify_worker_typestate_and_assumption_rewind(
         AgentGrantSpec {
             grant_id: [5; 16],
             issuer_device_key: dev_kp.identity().key_id,
-            agent_pk: worker_kp.identity().sign_pub,
+            agent_pk: worker_kp.identity().sign_pub.clone(),
             issued_at_ms: 1_000,
             expires_at_ms: 1_000 + MAX_AGENT_GRANT_TTL_MS,
             base_green: checkpoint_green.0,

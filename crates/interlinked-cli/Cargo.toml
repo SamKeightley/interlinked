@@ -34,6 +34,8 @@ interlinked-identity.workspace = true
 interlinked-jit.workspace = true
 interlinked-mcp.workspace = true
 interlinked-mesh-auth.workspace = true
+interlinked-model.workspace = true
+interlinked-pm.workspace = true
 interlinked-policy.workspace = true
 interlinked-sandbox.workspace = true
 mia-gpu = { workspace = true, optional = true }

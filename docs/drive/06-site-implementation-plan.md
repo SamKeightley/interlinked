@@ -1,7 +1,7 @@
 # Interlinked & Stria Implementation Plan
 
 - **Source Artifact:** Google Site — `Interlinked & Stria Implementation Plan` (`https://sites.google.com/d/1FvYEOUIMKN939Z_x7ZFVjnf_LbOy2vhX/p/1CueO9U8JXGjJ7ZB0_jK_6-aciD9IYG6l/edit`, single home page `"Full Page Embed"` with all expandable disclosure panels extracted)
-- **Baseline Grounding:** [stkeigh/interlinked](https://github.com/stkeigh/interlinked) `main` at commit `dccc0c0` (`v21.3.0`) and the three canonical Drive implementation archives.
+- **Baseline Grounding:** [stkeights/interlinked](https://github.com/stkeights/interlinked) `main` at commit `dccc0c0` (`v21.3.0`) and the three canonical Drive implementation archives.
 
 | Plan Scope Metric | Value | Scope Details |
 | :--- | :---: | :--- |
@@ -163,7 +163,7 @@ Once Phase 0 formal locks and Phase 2 sandbox/policy hardening pass CI, layer th
 
 ## 8. Sources & Cross-References
 
-- **Repository Baseline (`v21.3.0`):** [stkeigh/interlinked](https://github.com/stkeigh/interlinked) and Appendix A of [`01-git-native-shared-cortex-architecture.md`](./01-git-native-shared-cortex-architecture.md)
+- **Repository Baseline (`v21.3.0`):** [stkeights/interlinked](https://github.com/stkeights/interlinked) and Appendix A of [`01-git-native-shared-cortex-architecture.md`](./01-git-native-shared-cortex-architecture.md)
 - **v20 Audit & v21 6-Stage Architecture Blueprint:** [`01-interlinked-v20-audit-and-v21-blueprint.md`](./01-interlinked-v20-audit-and-v21-blueprint.md)
 - **v22 Latent Primitives, Skill Quotient, Simplex Repo Cortex & Editor Architecture:** [`01-interlinked-v22-architecture.md`](./01-interlinked-v22-architecture.md)
 - **Master Skills & Frontier Research Hub:** [`02-master-skills-and-frontier-research-hub.md`](./02-master-skills-and-frontier-research-hub.md) and [`02-frontier-skill-synthesis.md`](./02-frontier-skill-synthesis.md)

@@ -5,11 +5,14 @@
 //! - `tau = 49`, `beta = 196`, `gamma1 = 2^19 = 524_288`, `gamma2 = (q - 1) / 32 = 261_888`
 //! - `omega = 55`, `c_tilde = 48` bytes (`2 * lambda / 8`, `lambda = 192`)
 //! - 256-point NTT (`zeta = 1753 mod 8_380_417` in 8-bit bit-reversed order)
-//! - `Power2Round`, `Decompose`, `HighBits`, `LowBits`, `MakeHint`, `UseHint`, and
-//!   Fiat-Shamir with Aborts (`||z||_inf < gamma1 - beta` and `||r0||_inf < gamma2 - beta`).
+//! - Constant-time branch-free modular arithmetic (3-fold `reduce_q`, `black_box`-guarded
+//!   `add_q`/`sub_q`/`centered`/`canonical`/`abs_centered`, branch-free `decompose`, and
+//!   non-short-circuiting infinity-norm checks, ported from `xcr-crypto` `Apache-2.0`).
 
 use std::fmt;
+use std::hint::black_box;
 
+use crate::CryptoError;
 use crate::aead::ct_eq;
 use crate::hashes::{Shake128, Shake256, shake256_squeezed};
 use crate::kdf::zeroize_slice;
@@ -20,22 +23,24 @@ pub const ML_DSA65_PK_BYTES: usize = 1952;
 pub const ML_DSA65_SK_BYTES: usize = 4032;
 /// Byte length of an `ML-DSA-65` signature (`48 + 5*640 + 55 + 6 = 3309`).
 pub const ML_DSA65_SIG_BYTES: usize = 3309;
+/// Maximum FIPS 204 pure-mode context string length (`255` bytes).
+pub const ML_DSA65_MAX_CONTEXT_BYTES: usize = 255;
 
 const N: usize = 256;
 const K: usize = 6;
 const L: usize = 5;
 const Q: i32 = 8_380_417;
-const Q64: i64 = 8_380_417;
 const D: u32 = 13;
 const ETA: i32 = 4;
 const TAU: usize = 49;
 const BETA: i32 = 196; // TAU * ETA = 49 * 4
 const GAMMA1: i32 = 1 << 19; // 524_288
-const GAMMA2: i32 = (Q - 1) / 32; // 261_888
-const TWO_GAMMA2: i32 = 2 * GAMMA2; // 523_776 = (Q - 1) / 16
+const GAMMA2: i32 = (Q - 1) >> 5; // 261_888
+const TWO_GAMMA2: i32 = GAMMA2 << 1; // 523_776 = (Q - 1) / 16
+const HALF_Q: i32 = (Q - 1) >> 1; // 4_190_208
 const OMEGA: usize = 55;
 const C_TILDE_BYTES: usize = 48;
-const INV_256_MOD_Q: i64 = 8_347_681; // 256 * 8_347_681 = 255 * 8_380_417 + 1
+const INV_256_MOD_Q: i32 = 8_347_681; // 256 * 8_347_681 = 255 * 8_380_417 + 1
 
 type Poly = [i32; N];
 type VecL = [Poly; L];
@@ -53,13 +58,27 @@ const fn bitrev8(x: usize) -> u32 {
     r
 }
 
+const fn reduce_q_const(x: u64) -> i32 {
+    const LO: u64 = (1 << 23) - 1;
+    const fn fold(v: u64) -> u64 {
+        let hi = v >> 23;
+        (hi << 13) - hi + (v & LO)
+    }
+    let r = fold(fold(fold(x))) as i64 - Q as i64;
+    if r < 0 {
+        (r + Q as i64) as i32
+    } else {
+        r as i32
+    }
+}
+
 const fn mod_pow_dsa(mut base: u64, mut exp: u32) -> i32 {
     let mut acc = 1u64;
     while exp > 0 {
         if (exp & 1) == 1 {
-            acc = (acc * base) % (Q as u64);
+            acc = reduce_q_const(acc * base) as u64;
         }
-        base = (base * base) % (Q as u64);
+        base = reduce_q_const(base * base) as u64;
         exp >>= 1;
     }
     acc as i32
@@ -77,7 +96,7 @@ const fn compute_dsa_zetas() -> [i32; 256] {
 
 const ZETAS: [i32; 256] = compute_dsa_zetas();
 const _: () = assert!(mod_pow_dsa(1753, 256) == Q - 1);
-const _: () = assert!((256 * INV_256_MOD_Q) % Q64 == 1);
+const _: () = assert!(reduce_q_const(256u64 * INV_256_MOD_Q as u64) == 1);
 
 /// NIST FIPS 204 `ML-DSA-65` public key (`1,952` bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,24 +166,76 @@ impl MlDsa65Signature {
     }
 }
 
+// ============================================================================
+// Branch-Free Modular Arithmetic on Canonical Representatives in [0, q)
+// ============================================================================
+
 #[inline]
-fn mod_q(x: i64) -> i32 {
-    x.rem_euclid(Q64) as i32
+const fn add_q(a: i32, b: i32) -> i32 {
+    let s = a + b - Q;
+    s + (black_box(s >> 31) & Q)
 }
 
 #[inline]
-fn center_mod_q(x: i32) -> i32 {
-    let r = x.rem_euclid(Q);
-    if r > Q / 2 { r - Q } else { r }
+const fn sub_q(a: i32, b: i32) -> i32 {
+    let s = a - b;
+    s + (black_box(s >> 31) & Q)
 }
 
+/// `x mod q` for `x < 2^46` using 3 folds of `2^23 ≡ 2^13 - 1 (mod q)` and one masked subtraction.
 #[inline]
-fn mod_pm_even(r: i32, alpha: i32) -> i32 {
-    let mut rem = r.rem_euclid(alpha);
-    if rem > alpha / 2 {
-        rem -= alpha;
+const fn reduce_q(x: u64) -> i32 {
+    const LO: u64 = (1 << 23) - 1;
+    #[inline]
+    const fn fold(v: u64) -> u64 {
+        let hi = v >> 23;
+        (hi << 13) - hi + (v & LO)
     }
-    rem
+    let r = fold(fold(fold(x))) as i64 - Q as i64;
+    (r + (black_box(r >> 63) & Q as i64)) as i32
+}
+
+#[inline]
+const fn mul_q(a: i32, b: i32) -> i32 {
+    reduce_q(a as u64 * b as u64)
+}
+
+/// Canonical `[0, q)` to centered `(-(q-1)/2, (q-1)/2]`, i.e. `r mod± q`.
+#[inline]
+const fn centered(a: i32) -> i32 {
+    a - (black_box((HALF_Q - a) >> 31) & Q)
+}
+
+/// Any value in `(-q, q)` to canonical `[0, q)`.
+#[inline]
+const fn canonical(a: i32) -> i32 {
+    a + (black_box(a >> 31) & Q)
+}
+
+#[inline]
+const fn abs_centered(a: i32) -> i32 {
+    let c = centered(a);
+    let mask = black_box(c >> 31);
+    (c ^ mask) - mask
+}
+
+#[inline]
+const fn abs_i32_ct(c: i32) -> i32 {
+    let mask = black_box(c >> 31);
+    (c ^ mask) - mask
+}
+
+/// Non-short-circuiting FIPS 204 infinity norm check across `polys`.
+/// Returns `true` iff any coefficient has `|c mod± q| >= bound`.
+fn exceeds(polys: &[Poly], bound: i32) -> bool {
+    let limit = bound - 1;
+    let mut bad = 0u8;
+    for p in polys {
+        for &c in p {
+            bad |= (((limit - abs_centered(c)) >> 31) as u8) & 1;
+        }
+    }
+    black_box(bad) != 0
 }
 
 /// FIPS 204 Algorithm 41: forward 256-point `NTT` over `Z_8380417[X]/(X^256 + 1)`.
@@ -175,12 +246,12 @@ fn ntt(w: &mut Poly) {
         let mut start = 0usize;
         while start < N {
             m += 1;
-            let z = i64::from(ZETAS[m]);
+            let z = ZETAS[m];
             for j in start..(start + len) {
-                let t = mod_q(z * i64::from(w[j + len]));
+                let t = mul_q(z, w[j + len]);
                 let wj = w[j];
-                w[j + len] = (wj - t).rem_euclid(Q);
-                w[j] = (wj + t).rem_euclid(Q);
+                w[j + len] = sub_q(wj, t);
+                w[j] = add_q(wj, t);
             }
             start += 2 * len;
         }
@@ -196,26 +267,26 @@ fn inv_ntt(w: &mut Poly) {
         let mut start = 0usize;
         while start < N {
             m -= 1;
-            let z = i64::from(ZETAS[m]);
+            let z = ZETAS[m];
             for j in start..(start + len) {
                 let t = w[j];
                 let w_hi = w[j + len];
-                w[j] = (t + w_hi).rem_euclid(Q);
-                w[j + len] = mod_q(z * i64::from(w_hi - t));
+                w[j] = add_q(t, w_hi);
+                w[j + len] = mul_q(z, sub_q(w_hi, t));
             }
             start += 2 * len;
         }
         len <<= 1;
     }
     for coeff in w.iter_mut() {
-        *coeff = mod_q(i64::from(*coeff) * INV_256_MOD_Q);
+        *coeff = mul_q(*coeff, INV_256_MOD_Q);
     }
 }
 
 fn ntt_mul(a: &Poly, b: &Poly) -> Poly {
     let mut out = [0i32; N];
     for i in 0..N {
-        out[i] = mod_q(i64::from(a[i]) * i64::from(b[i]));
+        out[i] = mul_q(a[i], b[i]);
     }
     out
 }
@@ -223,7 +294,7 @@ fn ntt_mul(a: &Poly, b: &Poly) -> Poly {
 fn poly_add(a: &Poly, b: &Poly) -> Poly {
     let mut out = [0i32; N];
     for i in 0..N {
-        out[i] = (a[i] + b[i]).rem_euclid(Q);
+        out[i] = add_q(a[i], b[i]);
     }
     out
 }
@@ -231,58 +302,46 @@ fn poly_add(a: &Poly, b: &Poly) -> Poly {
 fn poly_sub(a: &Poly, b: &Poly) -> Poly {
     let mut out = [0i32; N];
     for i in 0..N {
-        out[i] = (a[i] - b[i]).rem_euclid(Q);
+        out[i] = sub_q(a[i], b[i]);
     }
     out
 }
 
-fn poly_inf_norm_lt(p: &Poly, bound: i32) -> bool {
-    p.iter().all(|&c| center_mod_q(c).abs() < bound)
+/// FIPS 204 Algorithm 35: `Power2Round(r)` with `d = 13` for canonical `r in [0, q)`.
+/// Returns `(r1, r0_centered)` where `r = r1 * 2^13 + r0_centered`.
+#[inline]
+const fn power2round(r: i32) -> (i32, i32) {
+    let hi = (r + (1 << (D - 1)) - 1) >> D;
+    let lo = r - (hi << D);
+    (hi, lo)
 }
 
-/// FIPS 204 Algorithm 35: `Power2Round(r)` with `d = 13`.
+/// FIPS 204 Algorithm 36: branch-free `Decompose(r)` for `gamma2 = (q - 1) / 32` (`m = 16`).
+/// Returns `(r1, r0_centered)` including the `r - r0 = q - 1` wrap case.
 #[inline]
-fn power2round(r: i32) -> (i32, i32) {
-    let rp = r.rem_euclid(Q);
-    let r0 = mod_pm_even(rp, 1 << D);
-    let r1 = (rp - r0) >> D;
+const fn decompose(r: i32) -> (i32, i32) {
+    let mut r1 = (r + 127) >> 7;
+    r1 = (r1 * 1_025 + (1 << 21)) >> 22;
+    r1 &= 15;
+    let mut r0 = r - r1 * TWO_GAMMA2;
+    r0 -= black_box((HALF_Q - r0) >> 31) & Q;
     (r1, r0)
 }
 
-/// FIPS 204 Algorithm 36: `Decompose(r)` with `alpha = 2 * gamma2 = (q - 1) / 16`.
 #[inline]
-fn decompose(r: i32) -> (i32, i32) {
-    let rp = r.rem_euclid(Q);
-    let mut r0 = mod_pm_even(rp, TWO_GAMMA2);
-    if rp - r0 == Q - 1 {
-        r0 -= 1;
-        (0, r0)
-    } else {
-        ((rp - r0) / TWO_GAMMA2, r0)
-    }
-}
-
-#[inline]
-fn high_bits(r: i32) -> i32 {
+const fn high_bits(r: i32) -> i32 {
     decompose(r).0
 }
 
+/// FIPS 204 Algorithm 39: `MakeHint(z, r)` (for canonical `z, r in [0, q)`).
 #[inline]
-fn low_bits(r: i32) -> i32 {
-    decompose(r).1
+const fn make_hint(z: i32, r: i32) -> bool {
+    high_bits(r) != high_bits(add_q(r, z))
 }
 
-/// FIPS 204 Algorithm 39: `MakeHint(z, r)`.
+/// FIPS 204 Algorithm 40: `UseHint(h, r)` (`m = 16`). Public verification data only.
 #[inline]
-fn make_hint(z: i32, r: i32) -> bool {
-    let r1 = high_bits(r);
-    let v1 = high_bits((r + z).rem_euclid(Q));
-    r1 != v1
-}
-
-/// FIPS 204 Algorithm 40: `UseHint(h, r)` (`m = 16`).
-#[inline]
-fn use_hint(h: bool, r: i32) -> i32 {
+const fn use_hint(h: bool, r: i32) -> i32 {
     let (r1, r0) = decompose(r);
     if !h {
         return r1;
@@ -294,7 +353,7 @@ fn use_hint(h: bool, r: i32) -> i32 {
     }
 }
 
-/// FIPS 204 Algorithm 30: `RejNTTPoly` from `SHAKE128(rho || col_s || row_r)`.
+/// FIPS 204 Algorithm 30: `RejNTTPoly` from `SHAKE128(rho || col_s || row_r)` (public data).
 fn rej_ntt_poly(rho: &[u8; 32], col_s: u8, row_r: u8) -> Poly {
     let mut xof = Shake128::new();
     xof.absorb(rho);
@@ -342,11 +401,11 @@ fn rej_bounded_poly_eta4(rho_prime: &[u8; 64], nonce: u16) -> Poly {
         let z0 = byte[0] & 0x0f;
         let z1 = byte[0] >> 4;
         if z0 < 9 {
-            p[idx] = (ETA - i32::from(z0)).rem_euclid(Q);
+            p[idx] = canonical(ETA - i32::from(z0));
             idx += 1;
         }
         if idx < N && z1 < 9 {
-            p[idx] = (ETA - i32::from(z1)).rem_euclid(Q);
+            p[idx] = canonical(ETA - i32::from(z1));
             idx += 1;
         }
     }
@@ -418,8 +477,8 @@ fn unpack_poly_t1(src: &[u8]) -> Poly {
 
 fn pack_poly_eta4(p: &Poly, dst: &mut [u8]) {
     for (idx, out_b) in dst.iter_mut().take(128).enumerate() {
-        let c0 = (ETA - center_mod_q(p[2 * idx])) as u8;
-        let c1 = (ETA - center_mod_q(p[2 * idx + 1])) as u8;
+        let c0 = (ETA - centered(p[2 * idx])) as u8;
+        let c1 = (ETA - centered(p[2 * idx + 1])) as u8;
         *out_b = (c0 & 0x0f) | ((c1 & 0x0f) << 4);
     }
 }
@@ -429,8 +488,8 @@ fn unpack_poly_eta4(src: &[u8]) -> Poly {
     for (idx, &b) in src.iter().take(128).enumerate() {
         let w0 = i32::from(b & 0x0f).min(2 * ETA);
         let w1 = i32::from(b >> 4).min(2 * ETA);
-        p[2 * idx] = (ETA - w0).rem_euclid(Q);
-        p[2 * idx + 1] = (ETA - w1).rem_euclid(Q);
+        p[2 * idx] = canonical(ETA - w0);
+        p[2 * idx + 1] = canonical(ETA - w1);
     }
     p
 }
@@ -440,7 +499,7 @@ fn pack_poly_t0(p: &Poly, dst: &mut [u8]) {
     for (grp, chunk) in dst.as_chunks_mut::<13>().0.iter_mut().take(32).enumerate() {
         let mut acc = 0u128;
         for j in 0..8 {
-            let w = (B - center_mod_q(p[8 * grp + j])) as u128;
+            let w = (B - centered(p[8 * grp + j])) as u128;
             acc |= (w & 0x1fff) << (13 * j);
         }
         chunk.copy_from_slice(&acc.to_le_bytes()[..13]);
@@ -456,7 +515,7 @@ fn unpack_poly_t0(src: &[u8]) -> Poly {
         let acc = u128::from_le_bytes(buf);
         for j in 0..8 {
             let w = ((acc >> (13 * j)) & 0x1fff) as i32;
-            p[8 * grp + j] = (B - w).rem_euclid(Q);
+            p[8 * grp + j] = canonical(B - w);
         }
     }
     p
@@ -464,8 +523,8 @@ fn unpack_poly_t0(src: &[u8]) -> Poly {
 
 fn pack_poly_gamma1(p: &Poly, dst: &mut [u8]) {
     for (grp, chunk) in dst.as_chunks_mut::<5>().0.iter_mut().take(128).enumerate() {
-        let w0 = (GAMMA1 - center_mod_q(p[2 * grp])) as u64;
-        let w1 = (GAMMA1 - center_mod_q(p[2 * grp + 1])) as u64;
+        let w0 = (GAMMA1 - centered(p[2 * grp])) as u64;
+        let w1 = (GAMMA1 - centered(p[2 * grp + 1])) as u64;
         let acc = (w0 & 0x000f_ffff) | ((w1 & 0x000f_ffff) << 20);
         chunk.copy_from_slice(&acc.to_le_bytes()[..5]);
     }
@@ -479,8 +538,8 @@ fn unpack_poly_gamma1(src: &[u8]) -> Poly {
         let acc = u64::from_le_bytes(buf);
         let w0 = (acc & 0x000f_ffff) as i32;
         let w1 = ((acc >> 20) & 0x000f_ffff) as i32;
-        p[2 * grp] = (GAMMA1 - w0).rem_euclid(Q);
-        p[2 * grp + 1] = (GAMMA1 - w1).rem_euclid(Q);
+        p[2 * grp] = canonical(GAMMA1 - w0);
+        p[2 * grp + 1] = canonical(GAMMA1 - w1);
     }
     p
 }
@@ -536,20 +595,19 @@ fn unpack_hints(src: &[u8]) -> Option<[[bool; N]; K]> {
 
 fn zeroize_vec_l(v: &mut VecL) {
     for poly in v.iter_mut() {
-        poly.fill(std::hint::black_box(0));
+        poly.fill(black_box(0));
     }
 }
 
 fn zeroize_vec_k(v: &mut VecK) {
     for poly in v.iter_mut() {
-        poly.fill(std::hint::black_box(0));
+        poly.fill(black_box(0));
     }
 }
 
 struct DecodedSk {
     rho: [u8; 32],
     key_k: [u8; 32],
-    tr: [u8; 64],
     s1_hat: VecL,
     s2_hat: VecK,
     t0_hat: VecK,
@@ -568,10 +626,8 @@ fn decode_sk_ntt(sk: &MlDsa65SecretKey) -> DecodedSk {
     let b = sk.as_bytes();
     let mut rho = [0u8; 32];
     let mut key_k = [0u8; 32];
-    let mut tr = [0u8; 64];
     rho.copy_from_slice(&b[0..32]);
     key_k.copy_from_slice(&b[32..64]);
-    tr.copy_from_slice(&b[64..128]);
 
     let mut s1_hat = [[0i32; N]; L];
     for (i, poly) in s1_hat.iter_mut().enumerate() {
@@ -595,7 +651,6 @@ fn decode_sk_ntt(sk: &MlDsa65SecretKey) -> DecodedSk {
     DecodedSk {
         rho,
         key_k,
-        tr,
         s1_hat,
         s2_hat,
         t0_hat,
@@ -646,7 +701,7 @@ pub fn ml_dsa65_keygen(xi: &[u8; 32]) -> (MlDsa65PublicKey, MlDsa65SecretKey) {
         for idx in 0..N {
             let (r1, r0) = power2round(t_r[idx]);
             t1_r[idx] = r1;
-            t0[r][idx] = r0.rem_euclid(Q);
+            t0[r][idx] = canonical(r0);
         }
         pack_poly_t1(&t1_r, &mut pk[32 + r * 320..32 + (r + 1) * 320]);
     }
@@ -704,9 +759,10 @@ fn try_mldsa_attempt(
     }
     zeroize_vec_l(&mut y_hat);
 
-    let w1_bytes = w1_encode(&w1);
+    let mut w1_bytes = w1_encode(&w1);
     let mut c_tilde = [0u8; C_TILDE_BYTES];
     shake256_squeezed(&[mu, &w1_bytes], &mut c_tilde);
+    zeroize_slice(&mut w1_bytes);
 
     let mut c_hat = sample_in_ball(&c_tilde);
     ntt(&mut c_hat);
@@ -716,26 +772,37 @@ fn try_mldsa_attempt(
         let mut cs1 = ntt_mul(&c_hat, &sk.s1_hat[i]);
         inv_ntt(&mut cs1);
         z[i] = poly_add(&y[i], &cs1);
+        cs1.fill(black_box(0));
     }
     zeroize_vec_l(&mut y);
-    if !z.iter().all(|p| poly_inf_norm_lt(p, GAMMA1 - BETA)) {
+    if exceeds(&z, GAMMA1 - BETA) {
+        zeroize_vec_l(&mut z);
         return None;
     }
 
     let mut w_minus_cs2 = [[0i32; N]; K];
+    let low_limit = (GAMMA2 - BETA) - 1;
+    let mut low_bad = 0u8;
     for r in 0..K {
         let mut cs2 = ntt_mul(&c_hat, &sk.s2_hat[r]);
         inv_ntt(&mut cs2);
         w_minus_cs2[r] = poly_sub(&w[r], &cs2);
-        let r0_ok = w_minus_cs2[r]
-            .iter()
-            .all(|&v| low_bits(v).abs() < GAMMA2 - BETA);
-        if !r0_ok {
-            return None;
+        cs2.fill(black_box(0));
+        for &v in &w_minus_cs2[r] {
+            let abs_r0 = abs_i32_ct(decompose(v).1);
+            low_bad |= (((low_limit - abs_r0) >> 31) as u8) & 1;
         }
     }
+    if black_box(low_bad) != 0 {
+        zeroize_vec_l(&mut z);
+        zeroize_vec_k(&mut w_minus_cs2);
+        return None;
+    }
 
-    build_hint_and_encode_sig(&c_tilde, &z, &c_hat, &sk.t0_hat, &w_minus_cs2)
+    let res = build_hint_and_encode_sig(&c_tilde, &z, &c_hat, &sk.t0_hat, &w_minus_cs2);
+    zeroize_vec_l(&mut z);
+    zeroize_vec_k(&mut w_minus_cs2);
+    res
 }
 
 fn build_hint_and_encode_sig(
@@ -745,22 +812,28 @@ fn build_hint_and_encode_sig(
     t0_hat: &VecK,
     w_minus_cs2: &VecK,
 ) -> Option<Box<[u8; ML_DSA65_SIG_BYTES]>> {
-    let mut hints = [[false; N]; K];
-    let mut total_ones = 0usize;
+    let mut ct0_vec = [[0i32; N]; K];
     for r in 0..K {
         let mut ct0 = ntt_mul(c_hat, &t0_hat[r]);
         inv_ntt(&mut ct0);
-        if !poly_inf_norm_lt(&ct0, GAMMA2) {
-            return None;
-        }
-        let approx = poly_add(&w_minus_cs2[r], &ct0);
+        ct0_vec[r] = ct0;
+    }
+    if exceeds(&ct0_vec, GAMMA2) {
+        zeroize_vec_k(&mut ct0_vec);
+        return None;
+    }
+
+    let mut hints = [[false; N]; K];
+    let mut total_ones = 0usize;
+    for r in 0..K {
         for idx in 0..N {
-            let neg_ct0 = (Q - ct0[idx]).rem_euclid(Q);
-            let bit = make_hint(neg_ct0, approx[idx]);
+            // MakeHint(-ct0, r + ct0) == (HighBits(r) != HighBits(r + ct0)).
+            let bit = make_hint(ct0_vec[r][idx], w_minus_cs2[r][idx]);
             hints[r][idx] = bit;
             total_ones += usize::from(bit);
         }
     }
+    zeroize_vec_k(&mut ct0_vec);
     if total_ones > OMEGA {
         return None;
     }
@@ -777,23 +850,17 @@ fn build_hint_and_encode_sig(
     Some(sig)
 }
 
-/// Signs `msg` under `sk` with 32-byte randomness `rnd` (`[0u8; 32]` for deterministic FIPS 204
-/// mode) using pure FIPS 204 empty-context framing (`M' = [0x00, 0x00] || msg`).
-#[must_use]
-pub fn ml_dsa65_sign(sk: &MlDsa65SecretKey, msg: &[u8], rnd: &[u8; 32]) -> MlDsa65Signature {
+fn sign_mu(sk: &MlDsa65SecretKey, mu: &[u8; 64], rnd: &[u8; 32]) -> MlDsa65Signature {
     let decoded = decode_sk_ntt(sk);
     let a_hat = expand_a(&decoded.rho);
 
-    let mut mu = [0u8; 64];
-    shake256_squeezed(&[&decoded.tr, &[0u8, 0u8], msg], &mut mu);
-
     let mut rho_pp = [0u8; 64];
-    shake256_squeezed(&[&decoded.key_k, rnd, &mu], &mut rho_pp);
+    shake256_squeezed(&[&decoded.key_k, rnd, mu], &mut rho_pp);
 
     let mut kappa = 0u16;
     let mut out = Box::new([0u8; ML_DSA65_SIG_BYTES]);
     for _ in 0..1024 {
-        if let Some(sig) = try_mldsa_attempt(&a_hat, &decoded, &mu, &rho_pp, kappa) {
+        if let Some(sig) = try_mldsa_attempt(&a_hat, &decoded, mu, &rho_pp, kappa) {
             out = sig;
             break;
         }
@@ -804,9 +871,51 @@ pub fn ml_dsa65_sign(sk: &MlDsa65SecretKey, msg: &[u8], rnd: &[u8; 32]) -> MlDsa
     MlDsa65Signature(out)
 }
 
-/// Verifies a `3,309`-byte NIST FIPS 204 `ML-DSA-65` signature `sig` against `pk` and `msg`.
+/// Signs `msg` under `sk` with 32-byte randomness `rnd` (`[0u8; 32]` for deterministic FIPS 204
+/// mode) using pure FIPS 204 empty-context framing (`M' = [0x00, 0x00] || msg`).
 #[must_use]
-pub fn ml_dsa65_verify(pk: &MlDsa65PublicKey, msg: &[u8], sig: &MlDsa65Signature) -> bool {
+pub fn ml_dsa65_sign(sk: &MlDsa65SecretKey, msg: &[u8], rnd: &[u8; 32]) -> MlDsa65Signature {
+    let tr = &sk.as_bytes()[64..128];
+    let mut mu = [0u8; 64];
+    shake256_squeezed(&[tr, &[0u8, 0u8], msg], &mut mu);
+    sign_mu(sk, &mu, rnd)
+}
+
+/// FIPS 204 Algorithm 7 (`ML-DSA.Sign_internal`) over pre-framed `m_prime` for NIST ACVP KATs.
+#[doc(hidden)]
+#[must_use]
+pub fn ml_dsa65_sign_internal(
+    sk: &MlDsa65SecretKey,
+    m_prime: &[u8],
+    rnd: &[u8; 32],
+) -> MlDsa65Signature {
+    let tr = &sk.as_bytes()[64..128];
+    let mut mu = [0u8; 64];
+    shake256_squeezed(&[tr, m_prime], &mut mu);
+    sign_mu(sk, &mu, rnd)
+}
+
+/// Signs `msg` under `sk` with FIPS 204 pure-mode context framing
+/// (`M' = 0x00 || len(ctx) || ctx || msg`, `ctx.len() <= 255`).
+pub fn ml_dsa65_sign_ctx(
+    sk: &MlDsa65SecretKey,
+    msg: &[u8],
+    ctx: &[u8],
+    rnd: &[u8; 32],
+) -> Result<MlDsa65Signature, CryptoError> {
+    if ctx.len() > ML_DSA65_MAX_CONTEXT_BYTES {
+        return Err(CryptoError::InvalidKeyMaterial(
+            "ML-DSA-65 context exceeds 255 bytes",
+        ));
+    }
+    let header = [0x00u8, ctx.len() as u8];
+    let tr = &sk.as_bytes()[64..128];
+    let mut mu = [0u8; 64];
+    shake256_squeezed(&[tr, &header, ctx, msg], &mut mu);
+    Ok(sign_mu(sk, &mu, rnd))
+}
+
+fn verify_mu(pk: &MlDsa65PublicKey, mu: &[u8; 64], sig: &MlDsa65Signature) -> bool {
     let pk_b = pk.as_bytes();
     let sig_b = sig.as_bytes();
 
@@ -817,9 +926,11 @@ pub fn ml_dsa65_verify(pk: &MlDsa65PublicKey, msg: &[u8], sig: &MlDsa65Signature
     for (i, poly) in z_hat.iter_mut().enumerate() {
         let off = C_TILDE_BYTES + i * 640;
         *poly = unpack_poly_gamma1(&sig_b[off..off + 640]);
-        if !poly_inf_norm_lt(poly, GAMMA1 - BETA) {
-            return false;
-        }
+    }
+    if exceeds(&z_hat, GAMMA1 - BETA) {
+        return false;
+    }
+    for poly in &mut z_hat {
         ntt(poly);
     }
 
@@ -830,11 +941,6 @@ pub fn ml_dsa65_verify(pk: &MlDsa65PublicKey, msg: &[u8], sig: &MlDsa65Signature
     let mut rho = [0u8; 32];
     rho.copy_from_slice(&pk_b[0..32]);
     let a_hat = expand_a(&rho);
-
-    let mut tr = [0u8; 64];
-    shake256_squeezed(&[pk_b], &mut tr);
-    let mut mu = [0u8; 64];
-    shake256_squeezed(&[&tr, &[0u8, 0u8], msg], &mut mu);
 
     let mut c_hat = sample_in_ball(&c_tilde);
     ntt(&mut c_hat);
@@ -847,7 +953,8 @@ pub fn ml_dsa65_verify(pk: &MlDsa65PublicKey, msg: &[u8], sig: &MlDsa65Signature
         }
         let mut t1_2d = unpack_poly_t1(&pk_b[32 + r * 320..32 + (r + 1) * 320]);
         for coeff in &mut t1_2d {
-            *coeff = (*coeff << D).rem_euclid(Q);
+            // 10-bit t1 <= 1023 -> (1023 << 13) = 8_380_416 = Q - 1 < Q (already canonical).
+            *coeff <<= D;
         }
         ntt(&mut t1_2d);
         let ct1 = ntt_mul(&c_hat, &t1_2d);
@@ -860,13 +967,57 @@ pub fn ml_dsa65_verify(pk: &MlDsa65PublicKey, msg: &[u8], sig: &MlDsa65Signature
 
     let w1_bytes = w1_encode(&w1_prime);
     let mut expected_c_tilde = [0u8; C_TILDE_BYTES];
-    shake256_squeezed(&[&mu, &w1_bytes], &mut expected_c_tilde);
+    shake256_squeezed(&[mu, &w1_bytes], &mut expected_c_tilde);
     ct_eq(&c_tilde, &expected_c_tilde)
+}
+
+/// Verifies a `3,309`-byte NIST FIPS 204 `ML-DSA-65` signature `sig` against `pk` and `msg`
+/// with empty context framing.
+#[must_use]
+pub fn ml_dsa65_verify(pk: &MlDsa65PublicKey, msg: &[u8], sig: &MlDsa65Signature) -> bool {
+    ml_dsa65_verify_ctx(pk, msg, b"", sig)
+}
+
+/// FIPS 204 Algorithm 8 (`ML-DSA.Verify_internal`) over pre-framed `m_prime` for NIST ACVP KATs.
+#[doc(hidden)]
+#[must_use]
+pub fn ml_dsa65_verify_internal(
+    pk: &MlDsa65PublicKey,
+    m_prime: &[u8],
+    sig: &MlDsa65Signature,
+) -> bool {
+    let mut tr = [0u8; 64];
+    shake256_squeezed(&[pk.as_bytes()], &mut tr);
+    let mut mu = [0u8; 64];
+    shake256_squeezed(&[&tr, m_prime], &mut mu);
+    verify_mu(pk, &mu, sig)
+}
+
+/// Verifies a `3,309`-byte NIST FIPS 204 `ML-DSA-65` signature `sig` against `pk`, `msg`, and
+/// FIPS 204 context `ctx` (`ctx.len() <= 255`).
+#[must_use]
+pub fn ml_dsa65_verify_ctx(
+    pk: &MlDsa65PublicKey,
+    msg: &[u8],
+    ctx: &[u8],
+    sig: &MlDsa65Signature,
+) -> bool {
+    if ctx.len() > ML_DSA65_MAX_CONTEXT_BYTES {
+        return false;
+    }
+    let header = [0x00u8, ctx.len() as u8];
+    let mut tr = [0u8; 64];
+    shake256_squeezed(&[pk.as_bytes()], &mut tr);
+    let mut mu = [0u8; 64];
+    shake256_squeezed(&[&tr, &header, ctx, msg], &mut mu);
+    verify_mu(pk, &mu, sig)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const Q64: i64 = Q as i64;
 
     fn schoolbook_negacyclic_dsa(a: &Poly, b: &Poly) -> Poly {
         let mut out = [0i64; N];
@@ -881,6 +1032,42 @@ mod tests {
             }
         }
         out.map(|v| v as i32)
+    }
+
+    fn reference_decompose(r: i32) -> (i32, i32) {
+        let mut r0 = r.rem_euclid(TWO_GAMMA2);
+        if r0 > GAMMA2 {
+            r0 -= TWO_GAMMA2;
+        }
+        if r - r0 == Q - 1 {
+            (0, r0 - 1)
+        } else {
+            ((r - r0) / TWO_GAMMA2, r0)
+        }
+    }
+
+    #[test]
+    fn branchless_reduce_q_and_decompose_match_fips204_reference() {
+        let max_prod = (Q as u64 - 1) * (Q as u64 - 1);
+        for x in [
+            0u64,
+            1,
+            Q as u64 - 1,
+            Q as u64,
+            Q as u64 + 1,
+            (1 << 23) - 1,
+            1 << 23,
+            (1 << 32) + 123_456,
+            max_prod - 1,
+            max_prod,
+        ] {
+            assert_eq!(reduce_q(x), (x % (Q as u64)) as i32);
+        }
+
+        // Exhaustive verification of branchless Decompose over every canonical r in [0, Q).
+        for r in 0..Q {
+            assert_eq!(decompose(r), reference_decompose(r), "decompose({r})");
+        }
     }
 
     #[test]
@@ -913,15 +1100,15 @@ mod tests {
             let (d1, d0) = decompose(sample);
             assert_eq!((d1 * TWO_GAMMA2 + d0).rem_euclid(Q), sample);
 
-            let z_off = 12_345i32; // |z_off| <= GAMMA2
-            let shifted = (sample + z_off).rem_euclid(Q);
-            let h = make_hint((Q - z_off).rem_euclid(Q), shifted);
+            let z_off = 12_345i32;
+            let shifted = add_q(sample, z_off);
+            let h = make_hint(sub_q(Q, z_off), shifted);
             assert_eq!(use_hint(h, shifted), high_bits(sample));
         }
     }
 
     #[test]
-    fn ml_dsa65_keygen_sign_verify_and_tamper_rejection() {
+    fn ml_dsa65_keygen_sign_verify_context_and_tamper_rejection() {
         let (pk, sk) = ml_dsa65_keygen(&[0x55u8; 32]);
         let (other_pk, _) = ml_dsa65_keygen(&[0x56u8; 32]);
         assert_eq!(pk.as_bytes().len(), ML_DSA65_PK_BYTES);
@@ -935,6 +1122,14 @@ mod tests {
         assert!(ml_dsa65_verify(&pk, msg, &sig_det));
         assert!(ml_dsa65_verify(&pk, msg, &sig_hedged));
         assert_ne!(sig_det.as_bytes(), sig_hedged.as_bytes());
+
+        // Context-separated FIPS 204 pure mode
+        let ctx = b"interlinked.hybrid.v3";
+        let sig_ctx = ml_dsa65_sign_ctx(&sk, msg, ctx, &[0u8; 32]).unwrap();
+        assert!(ml_dsa65_verify_ctx(&pk, msg, ctx, &sig_ctx));
+        assert!(!ml_dsa65_verify_ctx(&pk, msg, b"other.ctx", &sig_ctx));
+        assert!(!ml_dsa65_verify(&pk, msg, &sig_ctx));
+        assert!(ml_dsa65_sign_ctx(&sk, msg, &[0u8; 256], &[0u8; 32]).is_err());
 
         // Wrong message or wrong public key rejected
         assert!(!ml_dsa65_verify(&pk, b"tampered msg", &sig_det));

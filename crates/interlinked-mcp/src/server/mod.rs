@@ -6,9 +6,15 @@
 
 mod diff_oracle;
 mod framing;
+mod progressive;
 mod prompts;
 mod resources;
 mod tools;
+
+pub use progressive::{
+    EVIDENCE_URI_PREFIX, EvidenceSpillStore, MAX_INLINE_MCP_RESPONSE_BYTES, ProgressiveGateway,
+    SpillOutcome, ToolsetId,
+};
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Write};
@@ -23,9 +29,13 @@ pub(crate) use framing::{
 };
 
 use framing::{read_next_frame, rpc_error, rpc_ok, write_frame};
+use progressive::{
+    GatewayToolDispatch, dispatch_meta_tool, handle_evidence_read, is_evidence_read_request,
+    maybe_spill_rpc_response,
+};
 use prompts::{build_prompts_list, handle_prompts_get};
 use resources::{build_resources_list, handle_resources_read};
-use tools::{build_tools_list, handle_tools_call};
+use tools::{build_deferred_tools, build_tools_list, handle_tools_call};
 
 /// Dispatches a single MCP JSON-RPC 2.0 request object and returns `Some(response)`
 /// for requests or `None` for notifications such as `notifications/initialized`.
@@ -54,7 +64,7 @@ pub fn handle_rpc_request(
     match method {
         "initialize" => Some(rpc_ok(req_id, build_initialize_result(params))),
         "ping" => Some(rpc_ok(req_id, JsonValue::object())),
-        "tools/list" => Some(rpc_ok(req_id, build_tools_list())),
+        "tools/list" => Some(rpc_ok(req_id, resolve_tools_list(params))),
         "tools/call" => Some(handle_tools_call(req_id, params, repo_root, registry)),
         "resources/list" => Some(rpc_ok(req_id, build_resources_list(registry))),
         "resources/read" => Some(handle_resources_read(req_id, params, registry)),
@@ -65,6 +75,96 @@ pub fn handle_rpc_request(
             -32601,
             &format!("Method not found: {method}"),
         )),
+    }
+}
+
+/// Dispatches a single MCP JSON-RPC 2.0 request through the progressive gateway and
+/// bounded 80 KiB evidence spill store, falling back to `handle_rpc_request` for
+/// standard requests.
+pub fn handle_rpc_request_with_gateway(
+    req: &JsonValue,
+    repo_root: &Path,
+    registry: &Registry,
+    gateway: &mut ProgressiveGateway,
+    spill_store: &mut EvidenceSpillStore,
+) -> Option<JsonValue> {
+    let id = req.get("id").cloned();
+    let Some(method) = req.get("method").and_then(JsonValue::as_str) else {
+        return handle_rpc_request(req, repo_root, registry);
+    };
+
+    if method == "notifications/initialized"
+        || (id.is_none() && method.starts_with("notifications/"))
+    {
+        return None;
+    }
+
+    let req_id = id?;
+    let params = req.get("params");
+
+    match method {
+        "tools/list" => Some(rpc_ok(req_id, resolve_tools_list(params))),
+        "tools/call" => Some(dispatch_gateway_tools_call(
+            req_id,
+            params,
+            repo_root,
+            registry,
+            gateway,
+            spill_store,
+        )),
+        "resources/read" if is_evidence_read_request(params) => {
+            Some(handle_evidence_read(req_id, params, spill_store))
+        }
+        _ => handle_rpc_request(req, repo_root, registry),
+    }
+}
+
+fn resolve_tools_list(params: Option<&JsonValue>) -> JsonValue {
+    let compact = params
+        .and_then(|p| p.get("compact"))
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    if compact {
+        ProgressiveGateway::build_compact_tools_list()
+    } else {
+        build_tools_list()
+    }
+}
+
+pub(super) fn build_full_tool_catalog() -> JsonValue {
+    let mut all = build_tools_list()
+        .get("tools")
+        .and_then(JsonValue::as_array)
+        .map(<[JsonValue]>::to_vec)
+        .unwrap_or_default();
+    all.extend(build_deferred_tools());
+    let mut result = BTreeMap::new();
+    result.insert("tools".to_string(), JsonValue::Array(all));
+    JsonValue::Object(result)
+}
+
+fn dispatch_gateway_tools_call(
+    req_id: JsonValue,
+    params: Option<&JsonValue>,
+    repo_root: &Path,
+    registry: &Registry,
+    gateway: &mut ProgressiveGateway,
+    spill_store: &mut EvidenceSpillStore,
+) -> JsonValue {
+    let full_catalog = build_full_tool_catalog();
+    match dispatch_meta_tool(&req_id, params, &full_catalog, gateway) {
+        GatewayToolDispatch::Handled(resp) => resp,
+        GatewayToolDispatch::Forward {
+            inner_name,
+            inner_params,
+        } => {
+            let resp = handle_tools_call(req_id, Some(&inner_params), repo_root, registry);
+            maybe_spill_rpc_response(resp, &inner_name, spill_store)
+        }
+        GatewayToolDispatch::Passthrough(tool_name) => {
+            let resp = handle_tools_call(req_id, params, repo_root, registry);
+            maybe_spill_rpc_response(resp, &tool_name, spill_store)
+        }
     }
 }
 
@@ -79,6 +179,65 @@ pub fn serve_stdio(repo_root: &Path, registry: &Registry) -> Result<(), CoreErro
         repo_root,
         registry,
     )
+}
+
+/// Runs the MCP server loop over stdio in compact progressive-gateway mode (4-tool
+/// meta-catalog + dynamic toolsets + 80 KiB `interlinked://evidence/` spill store).
+pub fn serve_stdio_compact(repo_root: &Path, registry: &Registry) -> Result<(), CoreError> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    serve_io_compact(
+        BufReader::new(stdin.lock()),
+        stdout.lock(),
+        repo_root,
+        registry,
+    )
+}
+
+/// Runs the compact progressive-gateway MCP loop over arbitrary reader/writer streams.
+pub fn serve_io_compact<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    repo_root: &Path,
+    registry: &Registry,
+) -> Result<(), CoreError> {
+    let mut gateway = ProgressiveGateway::new();
+    let mut spill_store = EvidenceSpillStore::new();
+    while let Some((framing, payload)) = read_next_frame(&mut reader)? {
+        let response = match parse_json(&payload) {
+            Ok(mut req) => {
+                if req.get("method").and_then(JsonValue::as_str) == Some("tools/list")
+                    && let Some(obj) = req.as_object_mut()
+                {
+                    let params = obj
+                        .entry("params".to_string())
+                        .or_insert_with(JsonValue::object);
+                    if let Some(p_obj) = params.as_object_mut() {
+                        p_obj
+                            .entry("compact".to_string())
+                            .or_insert(JsonValue::Bool(true));
+                    }
+                }
+                handle_rpc_request_with_gateway(
+                    &req,
+                    repo_root,
+                    registry,
+                    &mut gateway,
+                    &mut spill_store,
+                )
+            }
+            Err(err) => Some(rpc_error(
+                JsonValue::Null,
+                -32700,
+                &format!("Parse error: {err}"),
+            )),
+        };
+
+        if let Some(resp) = response {
+            write_frame(&mut writer, framing, &resp)?;
+        }
+    }
+    Ok(())
 }
 
 /// Runs the MCP server loop over arbitrary buffered reader/writer streams.

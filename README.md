@@ -4,23 +4,23 @@
 
 > *Within cells interlinked* — a universal engineering baseline for coding agents.
 
-**`interlinked` (`v21.3.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness and Sovereign Forge. The entire engine ships from a **22-crate Rust 2024 workspace** (`interlinked-*`, `drongo-*`, `mia-gpu`, `mia-ui`, and optional `--features mia-gui` workstation shell `mia-gui`) into a single unified binary (`interlinked` + CLI shorthand `il`—zero Python runtime, zero third-party `crates.io` crates, `#![forbid(unsafe_code)]` across **19/22 crates** with OS/GPU FFI strictly quarantined to 3 HAL crates: `interlinked-sandbox`, `drongo-fs`, and `mia-gpu`) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards + DFA semantic hazard scanning, a 26-family Latent Primitives DAG ([`templates/primitives.json`](./templates/primitives.json) `v1.4`) & 12 Specialization Pillars ([`templates/specializations.json`](./templates/specializations.json) `v1.2`), the `quotient` compiler, the `drongo` Concrete-Syntax/Git/Mesh VCS, headless `lsp` + `acp-proxy` + `bridge` protocol spines, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis, a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
+**`interlinked` (`v21.3.0`)** is a **100% pure-Rust, zero-dependency** 3-Ring Hub-and-Spoke engineering harness and Sovereign Forge. The entire engine ships from a **30-crate Rust 2024 workspace** (`interlinked-*`, `drongo-*`, `mia-gpu`, `mia-ui`, and optional `--features mia-gui` workstation shell `mia-gui`) into a single unified binary (`interlinked` + CLI shorthand `il`—zero Python runtime, zero third-party `crates.io` crates, `#![forbid(unsafe_code)]` across **27/30 crates** with OS/GPU FFI strictly quarantined to 3 HAL crates: `interlinked-sandbox`, `drongo-fs`, and `mia-gpu`) with embedded catalog assets on `PATH`. Target repositories stay clean—holding only the lean `<100`-line `AGENTS.md` hub and `.agents/` catalog (`INDEX.md`, rules, skills, `interlinked.toml`, `fitness.json`, `hooks.json`) so local and cloud agents can Read and auto-discover skills. Native lifecycle hooks across 9 runtimes, 13 JIT micro-cards + DFA semantic hazard scanning, a 26-family Latent Primitives DAG ([`templates/primitives.json`](./templates/primitives.json) `v1.4`) & 12 Specialization Pillars ([`templates/specializations.json`](./templates/specializations.json) `v1.2`), the `quotient` compiler, the `drongo` Concrete-Syntax/Git/Mesh VCS, headless `lsp` + `acp-proxy` + `bridge` protocol spines, repo-confined `compile-gates`, an OS-level sandbox HAL, IPOG $t$-way `matrix` covering arrays, topological `map` analysis, a pure-Rust 3-arm `eval` harness, and **stdio + Streamable HTTP MCP (`interlinked mcp --http`)** for **Google Gemini Custom MCP Connectors** and cloud agents all run from one binary.
 
 ---
 
-## Pure-Rust 22-Crate Engine & Zero-Dependency Install (`v21.3.0`)
+## Pure-Rust 30-Crate Engine & Zero-Dependency Install (`v21.3.0`)
 
 Install a SHA-256-verified prebuilt binary (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`) to `~/.interlinked/bin/interlinked` with automatic `cargo install` source fallback—or build locally with Cargo (headless or with `--features mia-gui`):
 
 ```bash
 # Linux & macOS (2-step download + SHA-256 verification; pass --from-source to compile via Cargo)
-curl -fsSL -o install.sh https://raw.githubusercontent.com/stkeigh/interlinked/main/scripts/install.sh
+curl -fsSL -o install.sh https://raw.githubusercontent.com/stkeights/interlinked/main/scripts/install.sh
 sh install.sh && rm -f install.sh
 ```
 
 ```powershell
 # Windows PowerShell (2-step download + SHA-256 verification; pass -FromSource to compile via Cargo)
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/stkeigh/interlinked/main/scripts/install.ps1 -OutFile install.ps1
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/stkeights/interlinked/main/scripts/install.ps1 -OutFile install.ps1
 .\install.ps1; Remove-Item install.ps1
 ```
 
@@ -85,7 +85,7 @@ Register `https://<your-https-host>/mcp` with `Authorization: Bearer <INTERLINKE
 
 Paste this short prompt into your coding agent inside your **target repository**—the agent auto-inspects your repo and presents **clickable multiple-choice buttons** (`Multi-Agent OFF` by default):
 
-> Bootstrap this repo from `https://github.com/stkeigh/interlinked.git` (`BOOTSTRAP.md`).
+> Bootstrap this repo from `https://github.com/stkeights/interlinked.git` (`BOOTSTRAP.md`).
 
 Or run directly from your terminal with the native `interlinked` binary:
 
@@ -100,11 +100,11 @@ interlinked budget --target .                    # Verify always-loaded token re
 
 ### Option B — Day-N Expansion (Mode 2), Upgrade (Mode 3), Stealth (Mode 4) & Read-Only MCP
 
-> Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/stkeigh/interlinked` to install the `numerical-and-dsp` and `formal-methods` packs into this repository.
+> Follow Mode 2 (Add Pack) in `BOOTSTRAP.md` from `https://github.com/stkeights/interlinked` to install the `numerical-and-dsp` and `formal-methods` packs into this repository.
 
-> Follow Mode 3 (Upgrade) in `BOOTSTRAP.md` from `https://github.com/stkeigh/interlinked` to upgrade unmodified rules and skills cleanly via `interlinked upgrade` without overwriting our customized `AGENTS.md` or `docs/`.
+> Follow Mode 3 (Upgrade) in `BOOTSTRAP.md` from `https://github.com/stkeights/interlinked` to upgrade unmodified rules and skills cleanly via `interlinked upgrade` without overwriting our customized `AGENTS.md` or `docs/`.
 
-> Follow Mode 4 (Stealth) in `BOOTSTRAP.md` from `https://github.com/stkeigh/interlinked` to install locally via `.git/info/exclude` with zero `git status` diff (or expose rules read-only via `interlinked mcp` / `interlinked mcp --http`).
+> Follow Mode 4 (Stealth) in `BOOTSTRAP.md` from `https://github.com/stkeights/interlinked` to install locally via `.git/info/exclude` with zero `git status` diff (or expose rules read-only via `interlinked mcp` / `interlinked mcp --http`).
 
 **Verify Expected Output:** Before writing any file (unless Express Mode has zero overwrites), the agent prints a compact 5-line Setup Card + grouped file plan and waits for `yes` or overrides. After applying, confirm:
 - Root `AGENTS.md` is `< 100` lines with zero leftover `{{PLACEHOLDERS}}`.
@@ -231,8 +231,6 @@ Every rule and skill in this toolkit is grounded in empirical research and produ
 
 ```text
 .
-├── .github/workflows/validate.yml  # Pure-Rust SHA-pinned CI: zero-Python gate, fmt, clippy, validate-kit, scan-skills, eval, & 3-OS workspace matrix
-├── .github/workflows/release.yml   # 5-target prebuilt release pipeline (Linux x64/arm64, macOS arm64/x64, Windows x64) + SHA256SUMS.txt
 ├── .github/pull_request_template.md# Reviewer-first 5-section Pull Request template
 ├── Cargo.toml                      # Zero-dependency 22-crate Rust 2024 workspace (unsafe_code = "forbid" across 19/22 crates; 3 HAL crates)
 ├── clippy.toml                     # Strict workspace Clippy configuration (cognitive-complexity-threshold = 20)

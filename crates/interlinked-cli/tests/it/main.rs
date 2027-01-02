@@ -93,6 +93,101 @@ fn parse_stdout_json(out: &CmdOut) -> JsonValue {
     })
 }
 
+fn assert_command_help(args: &[&str], needle: &str) {
+    let out = run_cli(args);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains(needle),
+        "{args:?} help missing {needle}: {}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains("COMMANDS:"),
+        "{args:?} must not dump the global command list"
+    );
+}
+
+fn seed_v22_smoke_repo(dir: &TempDir) {
+    fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
+    fs::create_dir_all(dir.path().join(".git/refs/heads")).unwrap();
+    fs::write(dir.path().join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+    fs::write(
+        dir.path().join(".git/config"),
+        b"[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/lib.rs"),
+        "pub fn entry() -> u32 { 1 }\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn v22_cli_help_and_smoke_commands() {
+    let help = run_cli(&["--help"]);
+    assert_eq!(help.code, 0, "stderr: {}", help.stderr);
+    assert!(help.stdout.contains("COMMANDS:"));
+    assert!(help.stdout.contains("drongo"));
+    assert!(help.stdout.contains("quotient"));
+    assert!(help.stdout.contains("gui"));
+
+    let unknown = run_cli(&["not-a-command", "--help"]);
+    assert_eq!(unknown.code, 2);
+
+    let layout = TempDir::new("agent-layout");
+    fs::write(
+        layout.path().join("Cargo.toml"),
+        "[package]\nname = \"layout\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let layout_root = layout.path().to_str().unwrap();
+    let layout_init = run_cli(&["init", "--target", layout_root, "--json"]);
+    assert_eq!(layout_init.code, 0, "stderr: {}", layout_init.stderr);
+    assert!(layout.path().join("AGENTS.md").is_file());
+    assert!(layout.path().join(".agents/INDEX.md").is_file());
+    assert!(!layout.path().join("CLAUDE.md").exists());
+    assert!(!layout.path().join(".claude").exists());
+    assert_command_help(&["drongo", "--help"], "--native");
+    assert_command_help(&["help", "gui"], "--headless-frame");
+    assert_command_help(&["quotient", "-h"], "--audit");
+
+    let dir = TempDir::new("v22-smoke");
+    seed_v22_smoke_repo(&dir);
+    let root = dir.path().to_str().unwrap();
+
+    let drongo = run_cli(&["drongo", "status", "--target", root, "--json"]);
+    assert_eq!(drongo.code, 0, "stderr: {}", drongo.stderr);
+    assert_eq!(
+        parse_stdout_json(&drongo).get("ok"),
+        Some(&JsonValue::Bool(true))
+    );
+
+    let gui = run_cli(&["gui", "--target", root, "--headless-frame", "--json"]);
+    assert_eq!(gui.code, 0, "stderr: {}", gui.stderr);
+    assert_eq!(
+        parse_stdout_json(&gui).get("ok"),
+        Some(&JsonValue::Bool(true))
+    );
+
+    let kit_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let quotient = run_cli(&[
+        "quotient",
+        "--target",
+        kit_root.to_str().unwrap(),
+        "--audit",
+        "--json",
+    ]);
+    assert_eq!(quotient.code, 0, "stderr: {}", quotient.stderr);
+
+    let cortex = run_cli(&["cortex", "status", "--target", root, "--json"]);
+    assert_eq!(cortex.code, 0, "stderr: {}", cortex.stderr);
+}
+
 #[test]
 fn version_json_and_schema_draft_2020_12() {
     let res = run_cli(&["version", "--json"]);
@@ -1933,7 +2028,7 @@ fn assert_workflow_stealth_init_and_check(dir_path: &Path, root: &str) {
     let exclude_text = fs::read_to_string(dir_path.join(".git/info/exclude")).unwrap();
     assert!(exclude_text.contains("AGENTS.md"));
     assert!(exclude_text.contains(".agents/"));
-    assert!(exclude_text.contains(".claude/"));
+    assert!(!exclude_text.contains(".claude/"));
 
     for role in [
         "interlinked-explorer",
@@ -1941,7 +2036,7 @@ fn assert_workflow_stealth_init_and_check(dir_path: &Path, root: &str) {
         "interlinked-verifier",
     ] {
         assert!(
-            dir_path.join(format!(".claude/agents/{role}.md")).is_file(),
+            dir_path.join(format!(".agents/agents/{role}.md")).is_file(),
             "missing agent role {role}"
         );
     }
@@ -1956,7 +2051,7 @@ fn assert_workflow_stealth_init_and_check(dir_path: &Path, root: &str) {
     ] {
         assert!(
             dir_path
-                .join(format!(".claude/commands/{cmd_name}.md"))
+                .join(format!(".agents/commands/{cmd_name}.md"))
                 .is_file(),
             "missing command {cmd_name}"
         );
@@ -2610,9 +2705,6 @@ fn init_renders_all_16_placeholders_merges_fitness_defaults_and_handles_worktree
         "docs/architecture.md",
         "docs/assurance-ledger.md",
         "docs/decisions/",
-        "CLAUDE.md",
-        ".cursor/",
-        ".github/copilot-instructions.md",
         ".gitattributes",
         "clippy.toml",
         "deny.toml",
@@ -2689,7 +2781,7 @@ fn personal_defaults_file_and_shims_override_persist_lockfile_posture() {
     assert!(
         repo1
             .path()
-            .join(".claude/agents/interlinked-worker.md")
+            .join(".agents/agents/interlinked-worker.md")
             .is_file()
     );
     assert!(

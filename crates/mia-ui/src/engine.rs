@@ -16,6 +16,7 @@ use crate::soa::{
     BoxSpec, DirtyMask, FNV1A_OFFSET_64, INVALID_SLOT, NodeId, NodePayload, SignalId, UiSoaSlabs,
     VisualStyle, premultiply_rgba8,
 };
+use crate::tier_c_damage::PersistentCpuSurface;
 
 const MAX_DAMAGE_RECTS: usize = 64;
 
@@ -350,6 +351,16 @@ impl UiEngine {
         output: &UiFrameOutput,
     ) -> Vec<u8> {
         rasterize_frame_rgba8(width, height, output, &self.atlas, &self.slug_scene)
+    }
+
+    /// Incrementally rasterizes `output` into a persistent Tier-C CPU surface using 2-pass
+    /// opaque occlusion subtraction and `32x32` tiled damage compaction.
+    pub fn rasterize_tier_c_persistent(
+        &self,
+        surface: &mut PersistentCpuSurface,
+        output: &UiFrameOutput,
+    ) -> Vec<DamageRect> {
+        surface.render_frame(output, &self.atlas, &self.slug_scene)
     }
 
     /// Computes the deterministic 64-bit FNV-1a golden-frame checksum over an RGBA8 framebuffer.

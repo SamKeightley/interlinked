@@ -10,6 +10,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(clippy::manual_c_str_literals)]
 
+pub mod canary;
+pub mod dual_stack_udp;
 mod env_scrub;
 #[cfg(target_os = "linux")]
 mod linux;

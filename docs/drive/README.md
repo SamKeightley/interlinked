@@ -3,6 +3,8 @@
 Complete Markdown archive of the **Interlinked** Google Drive engineering workspace (`1VFpsbXrRMVnZYjlcnAoHHUsLMd9gMUIt`), the **Interlinked & Stria Implementation Plan** Google Site, all architectural specifications distilled across the **8 `Interlinked` Gemini Notebook conversations** (`https://gemini.google.com/notebook/d83b5169-3432-441a-9ca9-4373f2383068`), and the five-part **Custom Pure-Rust `mia-gpu` / `mia-ui` / `mia-gui` Stack, Blender Shell & Clean-Room Three-Spaces (`Drongo` VCS)** architectural synthesis (`14` archived documents).
 
 > **Canonical Naming Lock (`v22.1-master`):** In [`docs/SPECIFICATION.md`](../SPECIFICATION.md) and [`10-custom-ui-blender-shell-and-three-spaces-audit.md`](./10-custom-ui-blender-shell-and-three-spaces-audit.md), all graphics, UI, and GUI subsystems standardize on **`mia-gpu`**, **`mia-ui`**, and **`mia-gui`**, and the concrete-syntax / monorepo Git / P2P mesh VCS (drafted in early upstream Drive/Chat docs `03`–`09` under codenames `Stria` and `NeoGit`) is canonically named **`Drongo`** (`crates/drongo-*`, `.drongo/`, `.git/drongo/`).
+>
+> **Point-in-time archive:** These Drive/Chat files preserve the historical planning corpus. Live kit truth is `manifest.json` (40 core, 19 stacks, 44 domains, 23 presets) and the 22-crate workspace on `main`. Phase 7 Command Centre, Ring-B `wasm32-wasip1` CI, and live mesh UDP/`HandshakePacketV4` transport are implemented as walking skeletons; a full RFC 9000 QUIC stack remains out of scope for the zero-dependency envelope.
 
 ## Archived Documents (Numerical Order)
 

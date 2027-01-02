@@ -47,6 +47,7 @@ dependencies = [
  "interlinked-crypto",
  "interlinked-identity",
  "interlinked-mesh-auth",
+ "interlinked-sandbox",
 ]
 
 [[package]]
@@ -74,6 +75,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-cad-solve"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+]
+
+[[package]]
 name = "interlinked-cli"
 version = "21.3.0"
 dependencies = [
@@ -92,11 +100,22 @@ dependencies = [
  "interlinked-jit",
  "interlinked-mcp",
  "interlinked-mesh-auth",
+ "interlinked-model",
+ "interlinked-pm",
  "interlinked-policy",
  "interlinked-sandbox",
  "mia-gpu",
  "mia-gui",
  "mia-ui",
+]
+
+[[package]]
+name = "interlinked-compositor-core"
+version = "21.3.0"
+dependencies = [
+ "interlinked-model",
+ "interlinked-surface-proto",
+ "mia-gpu",
 ]
 
 [[package]]
@@ -121,6 +140,33 @@ dependencies = [
 [[package]]
 name = "interlinked-crypto"
 version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+]
+
+[[package]]
+name = "interlinked-dispatch"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-identity",
+ "interlinked-model",
+ "interlinked-policy",
+]
+
+[[package]]
+name = "interlinked-dsp"
+version = "21.3.0"
+dependencies = [
+ "interlinked-model",
+]
+
+[[package]]
+name = "interlinked-extensions"
+version = "21.3.0"
+dependencies = [
+ "interlinked-crypto",
+]
 
 [[package]]
 name = "interlinked-gates"
@@ -169,6 +215,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "interlinked-model"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+]
+
+[[package]]
+name = "interlinked-pm"
+version = "21.3.0"
+dependencies = [
+ "interlinked-core",
+ "interlinked-cortex",
+ "interlinked-model",
+]
+
+[[package]]
 name = "interlinked-policy"
 version = "21.3.0"
 dependencies = [
@@ -180,6 +242,20 @@ name = "interlinked-sandbox"
 version = "21.3.0"
 dependencies = [
  "interlinked-core",
+]
+
+[[package]]
+name = "interlinked-surface-proto"
+version = "21.3.0"
+dependencies = [
+ "drongo-cas",
+ "drongo-mesh",
+ "interlinked-crypto",
+ "interlinked-dispatch",
+ "interlinked-mesh-auth",
+ "interlinked-model",
+ "mia-gpu",
+ "mia-ui",
 ]
 
 [[package]]
@@ -195,9 +271,13 @@ dependencies = [
  "drongo-syntax",
  "interlinked-base",
  "interlinked-broker",
+ "interlinked-core",
  "interlinked-cortex",
  "interlinked-crypto",
+ "interlinked-dispatch",
  "interlinked-identity",
+ "interlinked-model",
+ "interlinked-pm",
  "mia-gpu",
  "mia-ui",
 ]

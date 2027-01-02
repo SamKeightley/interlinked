@@ -8,9 +8,7 @@
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use interlinked_crypto::{
-    AgilePeerIdentity, AgilePeerKeypair, HybridSignPublicKey, HybridSignature, blake3_hash, ct_eq,
-};
+use interlinked_crypto::{AgilePeerKeypair, blake3_hash, ct_eq, verify_ed25519_discovery};
 use interlinked_identity::IdentityNode;
 
 use crate::MeshError;
@@ -56,29 +54,35 @@ pub const MAX_GLOBAL_CONTACTS_PER_SUBNET: usize = 8;
 pub const K_BUCKET_EVICT_FAILURES: u32 = 3;
 
 const LAN_BEACON_MAGIC: [u8; 4] = *b"DMLB";
-const LAN_BEACON_DOMAIN: &[u8] = b"drongo.mesh.lan_beacon.v1";
-const LAN_BEACON_WIRE_LEN: usize = 4 + 32 + 32 + 64 + 2 + 8 + 8 + 8 + 96; // 254 bytes
+const LAN_BEACON_DOMAIN: &[u8] = b"drongo.mesh.lan_beacon.v2";
+const LAN_BEACON_UNSIGNED_LEN: usize = 4 + 32 + 32 + 32 + 32 + 2 + 8 + 8 + 8; // 158 bytes
+const LAN_BEACON_WIRE_LEN: usize = LAN_BEACON_UNSIGNED_LEN + 64; // 222 bytes (single UDP datagram)
 
-/// Signed link-local UDP multicast discovery beacon for `< 1 ms` LAN peer rendezvous.
+/// Signed single-datagram link-local UDP multicast discovery beacon for `< 1 ms` LAN peer
+/// rendezvous. Carries `ed25519_pk` + `pq_pk_commitment` (`BLAKE3` commitment to the full
+/// `1,952 B` `ML-DSA-65` key) signed via domain-separated Ed25519 discovery auth; full hybrid
+/// `ML-DSA-65 + ML-KEM-768` mutual authentication occurs in `HandshakePacketV4`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanBeacon {
     pub repo_id: [u8; 32],
     pub peer_key_id: [u8; 32],
-    pub sign_pub: HybridSignPublicKey,
+    pub ed25519_pk: [u8; 32],
+    pub pq_pk_commitment: [u8; 32],
     pub listen_port: u16,
     pub timestamp_ms: u64,
     pub checkpoints_fp: u64,
     pub ops_fp: u64,
-    pub signature: HybridSignature,
+    pub signature: [u8; 64],
 }
 
 impl LanBeacon {
-    fn unsigned_bytes(&self) -> [u8; LAN_BEACON_WIRE_LEN - 96] {
-        let mut buf = [0u8; LAN_BEACON_WIRE_LEN - 96];
+    fn unsigned_bytes(&self) -> [u8; LAN_BEACON_UNSIGNED_LEN] {
+        let mut buf = [0u8; LAN_BEACON_UNSIGNED_LEN];
         buf[0..4].copy_from_slice(&LAN_BEACON_MAGIC);
         buf[4..36].copy_from_slice(&self.repo_id);
         buf[36..68].copy_from_slice(&self.peer_key_id);
-        buf[68..132].copy_from_slice(&self.sign_pub.0);
+        buf[68..100].copy_from_slice(&self.ed25519_pk);
+        buf[100..132].copy_from_slice(&self.pq_pk_commitment);
         buf[132..134].copy_from_slice(&self.listen_port.to_le_bytes());
         buf[134..142].copy_from_slice(&self.timestamp_ms.to_le_bytes());
         buf[142..150].copy_from_slice(&self.checkpoints_fp.to_le_bytes());
@@ -86,7 +90,7 @@ impl LanBeacon {
         buf
     }
 
-    /// Creates and signs a LAN multicast beacon for `repo_id`.
+    /// Creates and signs a single-datagram LAN multicast beacon for `repo_id`.
     #[must_use]
     pub fn sign(
         repo_id: [u8; 32],
@@ -99,29 +103,32 @@ impl LanBeacon {
         let mut beacon = Self {
             repo_id,
             peer_key_id: id.key_id,
-            sign_pub: id.sign_pub,
+            ed25519_pk: id.sign_pub.ed25519_bytes(),
+            pq_pk_commitment: id.sign_pub.ml_dsa65_commitment(),
             listen_port,
             timestamp_ms,
             checkpoints_fp: fingerprints.0,
             ops_fp: fingerprints.1,
-            signature: HybridSignature([0u8; 96]),
+            signature: [0u8; 64],
         };
         let unsigned = beacon.unsigned_bytes();
-        beacon.signature = kp.sign(LAN_BEACON_DOMAIN, &unsigned);
+        beacon.signature = kp
+            .sign_secret_key()
+            .sign_ed25519_discovery(LAN_BEACON_DOMAIN, &unsigned);
         beacon
     }
 
-    /// Serializes this signed beacon into a fixed 254-byte datagram.
+    /// Serializes this signed beacon into a fixed `222`-byte single-datagram payload.
     #[must_use]
     pub fn encode(&self) -> [u8; LAN_BEACON_WIRE_LEN] {
         let mut out = [0u8; LAN_BEACON_WIRE_LEN];
-        out[..158].copy_from_slice(&self.unsigned_bytes());
-        out[158..].copy_from_slice(&self.signature.0);
+        out[..LAN_BEACON_UNSIGNED_LEN].copy_from_slice(&self.unsigned_bytes());
+        out[LAN_BEACON_UNSIGNED_LEN..].copy_from_slice(&self.signature);
         out
     }
 
-    /// Decodes a 254-byte LAN multicast datagram, verifying timestamp freshness (`max_skew_ms`),
-    /// non-zero port, and offline post-quantum signature validity.
+    /// Decodes a `222`-byte LAN multicast datagram, verifying timestamp freshness (`max_skew_ms`),
+    /// non-zero port, and discovery signature bound to `pq_pk_commitment`.
     pub fn decode_and_verify(
         datagram: &[u8],
         now_ms: u64,
@@ -134,8 +141,10 @@ impl LanBeacon {
         repo_id.copy_from_slice(&datagram[4..36]);
         let mut peer_key_id = [0u8; 32];
         peer_key_id.copy_from_slice(&datagram[36..68]);
-        let mut sign_pub_b = [0u8; 64];
-        sign_pub_b.copy_from_slice(&datagram[68..132]);
+        let mut ed25519_pk = [0u8; 32];
+        ed25519_pk.copy_from_slice(&datagram[68..100]);
+        let mut pq_pk_commitment = [0u8; 32];
+        pq_pk_commitment.copy_from_slice(&datagram[100..132]);
         let listen_port = u16::from_le_bytes([datagram[132], datagram[133]]);
         if listen_port == 0 {
             return Err(MeshError::MalformedBeacon);
@@ -152,15 +161,14 @@ impl LanBeacon {
         cfp_b.copy_from_slice(&datagram[142..150]);
         let mut ofp_b = [0u8; 8];
         ofp_b.copy_from_slice(&datagram[150..158]);
-        let mut sig_b = [0u8; 96];
-        sig_b.copy_from_slice(&datagram[158..254]);
+        let mut signature = [0u8; 64];
+        signature.copy_from_slice(&datagram[LAN_BEACON_UNSIGNED_LEN..LAN_BEACON_WIRE_LEN]);
 
-        let sign_pub = HybridSignPublicKey(sign_pub_b);
-        let signature = HybridSignature(sig_b);
-        if !AgilePeerIdentity::verify_sig(
-            &sign_pub,
+        if !verify_ed25519_discovery(
+            &ed25519_pk,
+            &pq_pk_commitment,
             LAN_BEACON_DOMAIN,
-            &datagram[..158],
+            &datagram[..LAN_BEACON_UNSIGNED_LEN],
             &signature,
         ) {
             return Err(MeshError::InvalidSignature("LAN multicast beacon"));
@@ -169,7 +177,8 @@ impl LanBeacon {
         Ok(Self {
             repo_id,
             peer_key_id,
-            sign_pub,
+            ed25519_pk,
+            pq_pk_commitment,
             listen_port,
             timestamp_ms,
             checkpoints_fp: u64::from_le_bytes(cfp_b),
@@ -178,13 +187,16 @@ impl LanBeacon {
         })
     }
 
-    /// Checks whether the beacon's signer is authorized by `identity` at `now_ms`.
+    /// Checks whether both the beacon's `ed25519_pk` and `pq_pk_commitment` match an authorized
+    /// signer in `identity` at `now_ms`.
     pub fn verify_authorized(&self, identity: &IdentityNode, now_ms: u64) -> Result<(), MeshError> {
         let Some(expected_pk) = identity.resolve_authorized_signer(&self.peer_key_id, now_ms)
         else {
             return Err(MeshError::UnauthorizedPeer);
         };
-        if expected_pk != self.sign_pub {
+        if !ct_eq(&expected_pk.ed25519_bytes(), &self.ed25519_pk)
+            || !ct_eq(&expected_pk.ml_dsa65_commitment(), &self.pq_pk_commitment)
+        {
             return Err(MeshError::UnauthorizedPeer);
         }
         Ok(())

@@ -391,9 +391,9 @@ fn write_http_html_response(stream: &mut TcpStream, status: &str, body: &str) ->
 /// 128-bit `salt` via `SHA3-256`.
 #[must_use]
 pub fn compute_opk_nonce(device_pk: &HybridSignPublicKey, alg: &str, salt: &[u8; 16]) -> [u8; 32] {
-    let mut preimage = Vec::with_capacity(116 + alg.len());
+    let mut preimage = Vec::with_capacity(64 + device_pk.as_bytes().len() + alg.len());
     preimage.extend_from_slice(b"interlinked.openpubkey.nonce.v1");
-    preimage.extend_from_slice(&device_pk.0);
+    preimage.extend_from_slice(device_pk.as_bytes());
     preimage.extend_from_slice(&(alg.len() as u32).to_le_bytes());
     preimage.extend_from_slice(alg.as_bytes());
     preimage.extend_from_slice(salt);
@@ -623,16 +623,13 @@ fn verify_jwt_signature_with_key(
 ) -> Result<(), MeshAuthError> {
     match (parsed.header.alg.as_str(), key) {
         ("PQH-DSA", OidcJwkKey::HybridPq(idp_pk)) => {
-            let sig_arr: [u8; 96] = parsed
-                .signature_bytes
-                .as_slice()
-                .try_into()
-                .map_err(|_| MeshAuthError::InvalidJwtSignature)?;
+            let sig = HybridSignature::from_slice(&parsed.signature_bytes)
+                .ok_or(MeshAuthError::InvalidJwtSignature)?;
             if !AgilePeerIdentity::verify_sig(
                 idp_pk,
                 OPK_JWT_SIGN_DOMAIN,
                 parsed.signing_input.as_bytes(),
-                &HybridSignature(sig_arr),
+                &sig,
             ) {
                 return Err(MeshAuthError::InvalidJwtSignature);
             }
@@ -672,8 +669,8 @@ impl OpenPubkeyAttestation {
         cic_salt: [u8; 16],
     ) -> Self {
         let (iss, sub, exp) = claims_spec;
-        let device_pk = device_kp.identity().sign_pub;
-        let nonce_bytes = compute_opk_nonce(&device_pk, cic_alg, &cic_salt);
+        let device_pk = &device_kp.identity().sign_pub;
+        let nonce_bytes = compute_opk_nonce(device_pk, cic_alg, &cic_salt);
         let nonce_b64 = base64url_encode(&nonce_bytes);
 
         let mut hdr_map = BTreeMap::new();
@@ -694,7 +691,7 @@ impl OpenPubkeyAttestation {
 
         let signing_input = format!("{hdr_b64}.{pay_b64}");
         let idp_sig = idp_kp.sign(OPK_JWT_SIGN_DOMAIN, signing_input.as_bytes());
-        let id_token = format!("{signing_input}.{}", base64url_encode(&idp_sig.0));
+        let id_token = format!("{signing_input}.{}", base64url_encode(idp_sig.as_bytes()));
         Self::from_oidc_id_token(id_token, device_kp, cic_alg, cic_salt)
     }
 
@@ -711,7 +708,7 @@ impl OpenPubkeyAttestation {
         Self {
             id_token,
             device_key_id: device_kp.identity().key_id,
-            device_pk: device_kp.identity().sign_pub,
+            device_pk: device_kp.identity().sign_pub.clone(),
             cic_alg: cic_alg.to_string(),
             cic_salt,
             cic_device_sig,
@@ -799,7 +796,7 @@ pub fn verify_openpubkey_attestation(
     Ok(VerifiedOpkPrincipal {
         principal_commitment,
         issuer: parsed.claims.iss,
-        device_pk: attestation.device_pk,
+        device_pk: attestation.device_pk.clone(),
         expires_at_secs: parsed.claims.exp,
     })
 }
@@ -839,7 +836,7 @@ mod tests {
         jwks.insert_key(
             "https://accounts.google.com",
             "goog-pq-2026",
-            idp_kp.identity().sign_pub,
+            idp_kp.identity().sign_pub.clone(),
         );
         let node = IdentityNode::new(root_kp.identity().clone());
         let repo_salt = [0x7fu8; 32];
@@ -895,7 +892,7 @@ mod tests {
 
         // Key substitution attack (attacker tries to bind another device_pk to the stolen id_token)
         let mut hijacked = att;
-        hijacked.device_pk = other_kp.identity().sign_pub;
+        hijacked.device_pk = other_kp.identity().sign_pub.clone();
         hijacked.cic_device_sig = other_kp.sign(OPK_CIC_SIGN_DOMAIN, hijacked.id_token.as_bytes());
         assert_eq!(
             verify_openpubkey_attestation(

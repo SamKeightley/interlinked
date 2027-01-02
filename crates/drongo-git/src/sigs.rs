@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use interlinked_core::config::RepoConfig;
 use interlinked_crypto::{
-    AgilePeerIdentity, AgilePeerKeypair, HybridSignPublicKey, HybridSignature,
+    AgilePeerIdentity, AgilePeerKeypair, HYBRID_SIG_BYTES, HYBRID_SIGN_PK_BYTES,
+    HybridSignPublicKey, HybridSignature,
 };
 use interlinked_policy::command_guard::parse_and_guard_command;
 use interlinked_policy::{Decision, evaluate_command};
@@ -292,15 +293,15 @@ pub fn verify_sshsig_commit(
     Ok((parsed, matched_principal))
 }
 
-/// Signs `payload` with `keypair` under `DRONGO_PQ_SIG_DOMAIN` and returns a
-/// `-----BEGIN DRONGO PQ SIGNATURE-----` PEM armor block (`64B pub || 96B sig`).
+/// Signs `payload` with `keypair` under `DRONGO_PQ_SIG_DOMAIN` and returns a self-contained
+/// `-----BEGIN DRONGO PQ SIGNATURE-----` PEM armor block (`1,984 B pub || 3,373 B sig = 5,357 B`).
 #[must_use]
 pub fn sign_drongo_pq(keypair: &AgilePeerKeypair, payload: &[u8]) -> String {
     let sig = keypair.sign(DRONGO_PQ_SIG_DOMAIN, payload);
-    let pub_key = keypair.identity().sign_pub;
-    let mut wire = [0u8; 160];
-    wire[..64].copy_from_slice(&pub_key.0);
-    wire[64..].copy_from_slice(&sig.0);
+    let pub_key = &keypair.identity().sign_pub;
+    let mut wire = Vec::with_capacity(HYBRID_SIGN_PK_BYTES + HYBRID_SIG_BYTES);
+    wire.extend_from_slice(pub_key.as_bytes());
+    wire.extend_from_slice(sig.as_bytes());
     wrap_pem_armor(DRONGOSIG_BEGIN, DRONGOSIG_END, &wire)
 }
 
@@ -311,19 +312,21 @@ pub fn verify_drongo_pq(
     payload: &[u8],
     expected_pub: Option<&HybridSignPublicKey>,
 ) -> Result<HybridSignPublicKey, GitError> {
+    const EXPECTED_WIRE_LEN: usize = HYBRID_SIGN_PK_BYTES + HYBRID_SIG_BYTES;
     let raw = extract_pem_payload(armor, DRONGOSIG_BEGIN, DRONGOSIG_END)?;
-    if raw.len() != 160 {
+    if raw.len() != EXPECTED_WIRE_LEN {
         return Err(GitError::SignatureInvalid(format!(
-            "drongosig-pq wire length {} != 160",
+            "drongosig-pq wire length {} != {EXPECTED_WIRE_LEN}",
             raw.len()
         )));
     }
-    let mut pub_bytes = [0u8; 64];
-    let mut sig_bytes = [0u8; 96];
-    pub_bytes.copy_from_slice(&raw[..64]);
-    sig_bytes.copy_from_slice(&raw[64..]);
-    let sign_pub = HybridSignPublicKey(pub_bytes);
-    let sig = HybridSignature(sig_bytes);
+    let sign_pub =
+        HybridSignPublicKey::from_slice(&raw[..HYBRID_SIGN_PK_BYTES]).ok_or_else(|| {
+            GitError::SignatureInvalid("drongosig-pq invalid public key bytes".to_string())
+        })?;
+    let sig = HybridSignature::from_slice(&raw[HYBRID_SIGN_PK_BYTES..]).ok_or_else(|| {
+        GitError::SignatureInvalid("drongosig-pq invalid signature bytes".to_string())
+    })?;
 
     if let Some(expected) = expected_pub
         && expected != &sign_pub

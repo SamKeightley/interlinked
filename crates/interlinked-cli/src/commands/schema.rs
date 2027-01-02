@@ -185,6 +185,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
         description: "Serve read-only MCP JSON-RPC 2.0 server over stdio or Streamable HTTP.",
         flags: &[
             "--target",
+            "--compact",
             "--http",
             "--endpoint",
             "--auth-token",
@@ -379,17 +380,34 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
         flags: &["--target", "--render-frame", "--json"],
     },
     CommandSpec {
+        name: "learn",
+        description: "Build a read-only RepoKnowledgeGraph snapshot with Merkle hashes, hybrid token-budgeted retrieval, and skill distillation candidates.",
+        flags: &[
+            "--target",
+            "--query",
+            "--max-tokens",
+            "--min-occurrences",
+            "--json",
+        ],
+    },
+    CommandSpec {
+        name: "pm",
+        description: "Inspect a deterministic Ring-1 ProjectWorkspace snapshot (Ideon ideas, Plane cycles/modules, Leantime OKRs & <=3 WIP FocusQueue, AppFlowy FilterProxy board).",
+        flags: &["--target", "--json"],
+    },
+    CommandSpec {
         name: "schema",
         description: "Emit JSON Schema Draft 2020-12 for CLI commands.",
         flags: &["--command"],
     },
 ];
 
+pub(crate) fn command_spec(name: &str) -> Option<&'static CommandSpec> {
+    COMMAND_SPECS.iter().find(|spec| spec.name == name)
+}
+
 pub(crate) fn subcommand_flags(name: &str) -> Option<&'static [&'static str]> {
-    COMMAND_SPECS
-        .iter()
-        .find(|spec| spec.name == name)
-        .map(|spec| spec.flags)
+    command_spec(name).map(|spec| spec.flags)
 }
 
 pub(crate) fn build_cli_schema(filter: Option<&str>) -> Option<JsonValue> {

@@ -4,17 +4,26 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod camera_origin;
 pub mod hal;
+pub mod hal_invariants;
 pub mod pso_cache;
 pub mod rhi;
 pub mod ring_bindless;
 
+pub use camera_origin::{
+    CameraOrigin, DVec3, MAX_ORIGIN_DRIFT_FACTOR, ZOOM_QUANTIZE_RATIO, choose_origin_3d,
+};
 pub use hal::{
     A11yBridgeState, A11yDirtyBatch, A11yNodeDelta, A11yRole, DbusBodyBuilder, DbusEndian,
     DbusMessage, DbusMessageType, DbusWireError, DynLibError, FramePresenter, HeadlessWindowReport,
     HostHalReport, ImeCandidateRect, KeyCode, ModifiersState, MouseButton, ProbedLibrary,
     SharedLib, WindowConfig, WindowControlFlow, WindowEvent, WindowWaker, encode_bmp_bgra32,
     probe_host_graphics_hal, run_desktop_window, run_headless_window,
+};
+pub use hal_invariants::{
+    DEFAULT_FRAME_WATCHDOG_MS, LiveResizePumpState, MenuLoopKeyFlusher, WaylandFrameWatchdog,
+    clamp_swapchain_extent,
 };
 pub use pso_cache::{
     AotShaderBlob, AotShaderRegistry, CachedPsoEntry, MIAPSO_MAGIC, MIAPSO_VERSION, MiaPsoCache,
