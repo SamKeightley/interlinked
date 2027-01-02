@@ -6,6 +6,7 @@
 mod creative_overlay;
 mod interactions;
 pub mod overlays;
+pub mod view_projection;
 
 use std::collections::BTreeMap;
 
@@ -95,6 +96,7 @@ pub struct WorkstationApp {
     pub agent_area: AreaId,
     pointer_px: [f32; 2],
     pointer_down: bool,
+    pm_dirty: bool,
     overlay_dirty: bool,
     force_full_damage: bool,
     has_presented_once: bool,
@@ -217,6 +219,7 @@ impl WorkstationApp {
             agent_area,
             pointer_px: [-1.0, -1.0],
             pointer_down: false,
+            pm_dirty: false,
             overlay_dirty: true,
             force_full_damage: true,
             has_presented_once: false,
@@ -363,6 +366,22 @@ impl WorkstationApp {
         true
     }
 
+    /// Marks the Command Centre PM workspace state dirty so the host persists it.
+    pub fn mark_pm_dirty(&mut self) {
+        self.pm_dirty = true;
+    }
+
+    /// Returns `true` if unpersisted Command Centre PM mutations have occurred.
+    #[must_use]
+    pub const fn is_pm_dirty(&self) -> bool {
+        self.pm_dirty
+    }
+
+    /// Returns whether PM state was dirty and resets the flag to `false`.
+    pub fn take_pm_dirty(&mut self) -> bool {
+        std::mem::replace(&mut self.pm_dirty, false)
+    }
+
     /// Captures a new idea in [`Self::command_controller`] and emits `NotifierMask::ND_COMMAND_CENTRE`.
     pub fn capture_command_idea(
         &mut self,
@@ -374,6 +393,7 @@ impl WorkstationApp {
         let id = self
             .command_controller
             .capture_idea(title, summary, tags, timestamp_ms)?;
+        self.mark_pm_dirty();
         self.shell.emit_notifier(Notifier {
             mask: NotifierMask::ND_COMMAND_CENTRE,
             action: NotifierAction::Edited,
@@ -386,6 +406,7 @@ impl WorkstationApp {
     /// Toggles `id` in [`Self::command_controller`]'s `FocusQueue` and emits `NotifierMask::ND_COMMAND_CENTRE`.
     pub fn toggle_command_focus_item(&mut self, id: &PrefixedId) -> Result<bool, PmError> {
         let focused = self.command_controller.toggle_focus_item(id)?;
+        self.mark_pm_dirty();
         self.shell.emit_notifier(Notifier {
             mask: NotifierMask::ND_COMMAND_CENTRE,
             action: NotifierAction::PropertyMutated,
@@ -846,15 +867,28 @@ impl WorkstationApp {
     }
 
     fn handle_save_chord(&mut self) {
-        if self.focused_space() == SpaceKind::Creative {
-            self.shell.creative.mark_clean();
-            self.shell.emit_notifier(Notifier {
-                mask: NotifierMask::ND_CREATIVE,
-                action: NotifierAction::Saved,
-                target: None,
-            });
-            self.status_banner = "SpaceCreative saved (clean epoch set)".to_owned();
-            self.overlay_dirty = true;
+        match self.focused_space() {
+            SpaceKind::Creative => {
+                self.shell.creative.mark_clean();
+                self.shell.emit_notifier(Notifier {
+                    mask: NotifierMask::ND_CREATIVE,
+                    action: NotifierAction::Saved,
+                    target: None,
+                });
+                self.status_banner = "SpaceCreative saved (clean epoch set)".to_owned();
+                self.overlay_dirty = true;
+            }
+            SpaceKind::CommandCentre => {
+                self.mark_pm_dirty();
+                self.shell.emit_notifier(Notifier {
+                    mask: NotifierMask::ND_COMMAND_CENTRE,
+                    action: NotifierAction::Saved,
+                    target: None,
+                });
+                self.status_banner = "Command Centre save requested (PM sync queued)".to_owned();
+                self.overlay_dirty = true;
+            }
+            SpaceKind::Editor | SpaceKind::Vcs | SpaceKind::Agent | SpaceKind::Terminal => {}
         }
     }
 

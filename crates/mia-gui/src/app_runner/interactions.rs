@@ -32,6 +32,7 @@ impl WorkstationApp {
         let work_id = self
             .command_controller
             .promote_idea(&idea_id, current_timestamp_ms())?;
+        self.mark_pm_dirty();
         self.shell.emit_notifier(Notifier {
             mask: NotifierMask::ND_COMMAND_CENTRE,
             action: NotifierAction::Edited,
@@ -61,6 +62,7 @@ impl WorkstationApp {
             return Err(PmError::WorkItemNotFound);
         };
         let focused = self.toggle_command_focus_item(&wi_id)?;
+        self.mark_pm_dirty();
         let wip = self.command_controller.workspace().focus.len();
         let verb = if focused { "Focused" } else { "Unfocused" };
         self.status_banner = format!(
@@ -227,7 +229,7 @@ impl WorkstationApp {
     }
 }
 
-fn current_timestamp_ms() -> u64 {
+pub(super) fn current_timestamp_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(1_000, |dur| {
