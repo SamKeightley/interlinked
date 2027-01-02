@@ -13,6 +13,7 @@ pub mod layout_waterfill;
 pub mod raster_tier_c;
 pub mod soa;
 pub mod soa_types;
+pub mod tier_c_damage;
 pub mod virtual_track;
 
 pub use bounds_slug::{
@@ -37,6 +38,7 @@ pub use soa::{
     TextSlab, TreeLinks, UiSoaSlabs, VisualStyle, WrappedLineSpan, interaction_bits,
     next_generation_12bit, pack_rgba8, premultiply_rgba8, unpack_rgba8,
 };
+pub use tier_c_damage::PersistentCpuSurface;
 pub use virtual_track::{
     CursorHint, GizmoEntry, GizmoKind, GizmoMap, VirtualTrack, VirtualVisibleRange,
 };

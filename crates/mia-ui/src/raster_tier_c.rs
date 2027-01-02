@@ -248,6 +248,31 @@ pub fn rasterize_frame_rgba8(
     rgba
 }
 
+/// Rasterizes PSO-1 opaque + PSO-2 alpha instances strictly within `strip = [x0, y0, x1, y1]`
+/// into caller-owned persistent `(rgba, depth)` buffers.
+pub(crate) fn rasterize_strip_rgba8(
+    dims: [i32; 2],
+    buffers: (&mut [u8], &mut [u32]),
+    strip: [i32; 4],
+    output: &UiFrameOutput,
+    resources: (&FontAtlas, &SlugScene),
+) {
+    let mut target = FrameTarget {
+        width: dims[0],
+        height: dims[1],
+        rgba: buffers.0,
+        depth: buffers.1,
+        atlas: resources.0,
+        slug: resources.1,
+    };
+    for inst in &output.opaque_instances {
+        rasterize_opaque_inst(&mut target, inst, strip);
+    }
+    for inst in &output.alpha_instances {
+        rasterize_alpha_inst(&mut target, inst, strip);
+    }
+}
+
 #[must_use]
 fn clamp_damage_to_target(dmg: DamageRect, tw: i32, th: i32) -> Option<[i32; 4]> {
     if dmg.w <= 0 || dmg.h <= 0 {
