@@ -1,4 +1,4 @@
-//! MCP Tools (`tools/list` & `tools/call` — 19 ambient + 4 deferred deterministic tools).
+//! MCP Tools (`tools/list` & `tools/call` — 19 ambient + 5 deferred deterministic tools).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -26,6 +26,7 @@ use crate::{distill, doctor, map, scan, verify};
 
 use super::diff_oracle::{ToolCallError, tool_check_diff};
 use super::framing::{pack_description_from_item, rpc_error, rpc_ok};
+use super::knowledge::tool_knowledge;
 
 const DEFAULT_MAP_MAX_FILES: usize = 50;
 const MAX_MAP_MAX_FILES: usize = 500;
@@ -364,6 +365,42 @@ pub(super) fn build_deferred_tools() -> Vec<JsonValue> {
             false,
             false,
         ),
+        deferred_tool_spec_annotated(
+            "interlinked_knowledge",
+            "Read-only hybrid query and condensed SKILL.md distillation preview over RepoKnowledgeGraph (.agents/repo_knowledge.json or bounded in-memory scan).",
+            object_schema(
+                &[
+                    (
+                        "target",
+                        "string",
+                        "Optional confined repo-relative directory path (default '.').",
+                    ),
+                    (
+                        "query",
+                        "string",
+                        "Optional hybrid retrieval query over active repository facts.",
+                    ),
+                    (
+                        "max_tokens",
+                        "integer",
+                        "Maximum BPE token budget for hits and skill previews (default 600).",
+                    ),
+                    (
+                        "distill_preview",
+                        "boolean",
+                        "Include condensed SKILL.md artifacts when true (default false).",
+                    ),
+                    (
+                        "min_occurrences",
+                        "integer",
+                        "Minimum occurrence threshold for skill distillation (default 2).",
+                    ),
+                ],
+                &[],
+            ),
+            true,
+            false,
+        ),
     ]
 }
 
@@ -447,6 +484,7 @@ pub(super) fn handle_tools_call(
                 interlinked_transition_typestate(repo_root, args).map_err(map_drongo_tool_err)
             }
         }
+        "interlinked_knowledge" => tool_knowledge(repo_root, args),
         _ => return rpc_error(req_id, -32602, &format!("Unknown tool: {name}")),
     };
 
@@ -1292,7 +1330,7 @@ mod tests {
     use super::*;
 
     const EXPECTED_TOOL_COUNT: usize = 19;
-    const EXPECTED_DEFERRED_TOOL_COUNT: usize = 4;
+    const EXPECTED_DEFERRED_TOOL_COUNT: usize = 5;
     const MCP_CATALOG_AMBIENT_TOKEN_CEILING: usize = 3_000;
     const MCP_PER_TOOL_DESCRIPTION_CEILING: usize = 180;
 
@@ -1343,6 +1381,7 @@ mod tests {
         check_tool_annotations(&deferred, "interlinked_edit_file", false, false);
         check_tool_annotations(&deferred, "interlinked_get_shard", true, false);
         check_tool_annotations(&deferred, "interlinked_transition", false, false);
+        check_tool_annotations(&deferred, "interlinked_knowledge", true, false);
     }
 
     fn check_tool_annotations(

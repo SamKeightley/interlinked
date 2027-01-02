@@ -6,12 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use interlinked_core::json::JsonValue;
-use interlinked_crypto::sha256_bytes;
+use interlinked_crypto::{blake3_hash, sha256_bytes};
 
 use crate::CortexError;
 use crate::token_budget::estimate_bpe_tokens;
 
 const SCHEMA_VERSION: i64 = 1;
+const MIN_CONDENSED_SKILL_TOKENS: usize = 64;
+const MAX_SKILL_DESCRIPTION_CHARS: usize = 160;
+const MAX_SCOPE_SLUG_CHARS: usize = 36;
+const MAX_SOURCE_SCAN_LINES: usize = 300;
+const MAX_EXTRACTED_SYMBOLS: usize = 8;
+const MAX_TODO_FACTS_PER_FILE: usize = 6;
+const MAX_LESSON_FACTS_PER_FILE: usize = 4;
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 const SHINGLE_DOMAIN_TAG: u64 = 0x5348_494e_474c_4533;
@@ -111,6 +118,25 @@ pub struct SkillDistillationCandidate {
     pub estimated_tokens: usize,
 }
 
+/// Condensed `agentskills.io`-compliant `SKILL.md` artifact distilled from recurring facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CondensedSkillArtifact {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub markdown: String,
+    pub estimated_tokens: usize,
+    pub source_fact_count: usize,
+}
+
+/// Sync accounting counters returned by [`RepoKnowledgeGraph::incremental_sync_files`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IncrementalSyncStats {
+    pub unchanged: usize,
+    pub updated: usize,
+    pub drifted_removed: usize,
+}
+
 /// Computes a deterministic 512-bit binary-quantized SimHash over token unigrams,
 /// adjacent token bigrams, and 3-byte subword shingles using FNV-1a + SplitMix64.
 #[must_use]
@@ -153,13 +179,23 @@ pub fn hamming_similarity_512(a: &[u64; 8], b: &[u64; 8]) -> u32 {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepoKnowledgeGraph {
     facts: Vec<DistilledFact>,
+    file_fingerprints: BTreeMap<String, String>,
 }
 
 impl RepoKnowledgeGraph {
     /// Creates an empty [`RepoKnowledgeGraph`].
     #[must_use]
     pub const fn new() -> Self {
-        Self { facts: Vec::new() }
+        Self {
+            facts: Vec::new(),
+            file_fingerprints: BTreeMap::new(),
+        }
+    }
+
+    /// Returns tracked per-path deterministic content fingerprints.
+    #[must_use]
+    pub fn file_fingerprints(&self) -> &BTreeMap<String, String> {
+        &self.file_fingerprints
     }
 
     /// Total number of stored facts (both active and quarantined).
@@ -333,6 +369,217 @@ impl RepoKnowledgeGraph {
         candidates
     }
 
+    /// Distills active facts meeting `min_occurrences` into `agentskills.io`-compliant
+    /// [`CondensedSkillArtifact`] payloads packed strictly within `max_skill_tokens.max(64)`
+    /// BPE tokens and `<= 160`-char third-person descriptions.
+    #[must_use]
+    pub fn distill_condensed_skills(
+        &self,
+        min_occurrences: u32,
+        max_skill_tokens: usize,
+    ) -> Vec<CondensedSkillArtifact> {
+        let threshold = min_occurrences.max(1);
+        let token_cap = max_skill_tokens.max(MIN_CONDENSED_SKILL_TOKENS);
+
+        let mut candidates = self.suggest_skill_distillations(threshold);
+        if candidates.is_empty() {
+            candidates = self.fallback_distillation_candidates(threshold);
+        }
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+
+        let mut grouped: BTreeMap<String, Vec<SkillDistillationCandidate>> = BTreeMap::new();
+        for cand in candidates {
+            let slug = scope_slug_from_path(&cand.subject_path);
+            grouped.entry(slug).or_default().push(cand);
+        }
+
+        let mut ranked_groups: Vec<(u32, String, Vec<SkillDistillationCandidate>)> = grouped
+            .into_iter()
+            .map(|(slug, items)| {
+                let top_occ = items.iter().map(|c| c.occurrences).max().unwrap_or(0);
+                (top_occ, slug, items)
+            })
+            .collect();
+
+        ranked_groups.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        ranked_groups
+            .into_iter()
+            .map(|(_, slug, items)| build_condensed_skill_artifact(&slug, &items, token_cap))
+            .collect()
+    }
+
+    /// Incrementally synchronizes repository `(path, content)` snapshots using deterministic
+    /// BLAKE3 hex fingerprints: skips unchanged files, quarantines drifted facts and re-ingests
+    /// modified or new files, and quarantines facts for files removed since the prior sync.
+    pub fn incremental_sync_files(
+        &mut self,
+        epoch: u64,
+        files: &[(String, String)],
+    ) -> IncrementalSyncStats {
+        let mut normalized: BTreeMap<String, &str> = BTreeMap::new();
+        for (raw_path, content) in files {
+            let norm = normalize_subject_path(raw_path);
+            if !norm.is_empty() {
+                normalized.insert(norm, content.as_str());
+            }
+        }
+
+        let mut stats = IncrementalSyncStats::default();
+        for (norm_path, content) in &normalized {
+            let digest = blake3_hash(content.as_bytes());
+            let fingerprint = encode_hex(&digest);
+            if self.file_fingerprints.get(norm_path).map(String::as_str)
+                == Some(fingerprint.as_str())
+            {
+                stats.unchanged = stats.unchanged.saturating_add(1);
+                continue;
+            }
+
+            let _ = self.mark_path_drifted(norm_path, digest, epoch);
+            let _ = self.ingest_source_file(norm_path, content, digest, epoch);
+            self.file_fingerprints
+                .insert(norm_path.clone(), fingerprint);
+            stats.updated = stats.updated.saturating_add(1);
+        }
+
+        let removed_paths: Vec<String> = self
+            .file_fingerprints
+            .keys()
+            .filter(|path| !normalized.contains_key(*path))
+            .cloned()
+            .collect();
+
+        for removed_path in removed_paths {
+            let sentinel = format!("__interlinked_removed__:{removed_path}");
+            let removed_digest = blake3_hash(sentinel.as_bytes());
+            let _ = self.mark_path_drifted(&removed_path, removed_digest, epoch);
+            self.file_fingerprints.remove(&removed_path);
+            stats.drifted_removed = stats.drifted_removed.saturating_add(1);
+        }
+
+        stats
+    }
+
+    /// Extracts deterministic module, heading, symbol, and marker facts from a single source file.
+    pub fn ingest_source_file(
+        &mut self,
+        subject_path: &str,
+        content: &str,
+        merkle_hash: [u8; 32],
+        epoch: u64,
+    ) -> usize {
+        let norm_path = normalize_subject_path(subject_path);
+        let mut ingested = 0usize;
+
+        if is_doc_or_config_path(&norm_path) {
+            let summary = summarize_doc_content(&norm_path, content);
+            self.ingest_fact(
+                DistilledFactKind::ArchitectureDecision,
+                &norm_path,
+                merkle_hash,
+                epoch,
+                &summary,
+            );
+            ingested += 1;
+        } else {
+            let (symbols, total_symbols) = extract_source_symbols(content);
+            let summary = if symbols.is_empty() {
+                let first_line = first_substantive_line(content).unwrap_or("source module");
+                format!("Module {norm_path}: {}", clip_chars(first_line, 120))
+            } else {
+                format!("Symbols [{}] (total {total_symbols})", symbols.join(", "))
+            };
+            self.ingest_fact(
+                DistilledFactKind::SymbolContract,
+                &norm_path,
+                merkle_hash,
+                epoch,
+                &summary,
+            );
+            ingested += 1;
+
+            if total_symbols >= 10 {
+                self.ingest_fact(
+                    DistilledFactKind::HotFilePattern,
+                    &norm_path,
+                    merkle_hash,
+                    epoch,
+                    "High symbol density module; verify modular boundaries",
+                );
+                ingested += 1;
+            }
+        }
+
+        ingested += self.ingest_inline_markers(&norm_path, content, merkle_hash, epoch);
+        ingested
+    }
+
+    fn ingest_inline_markers(
+        &mut self,
+        norm_path: &str,
+        content: &str,
+        merkle_hash: [u8; 32],
+        epoch: u64,
+    ) -> usize {
+        let mut added = 0usize;
+        let mut todo_hits = 0usize;
+        let mut lesson_hits = 0usize;
+
+        for line in content.lines().take(MAX_SOURCE_SCAN_LINES) {
+            if (line.contains("TODO") || line.contains("FIXME"))
+                && todo_hits < MAX_TODO_FACTS_PER_FILE
+            {
+                todo_hits += 1;
+                self.ingest_fact(
+                    DistilledFactKind::BugRootCause,
+                    norm_path,
+                    merkle_hash,
+                    epoch,
+                    "Deferred TODO/FIXME marker requires follow-up or regression test",
+                );
+                added += 1;
+            }
+            if let Some(lesson) = extract_explicit_lesson(line)
+                && lesson_hits < MAX_LESSON_FACTS_PER_FILE
+            {
+                lesson_hits += 1;
+                self.ingest_fact(
+                    DistilledFactKind::ConversationLesson,
+                    norm_path,
+                    merkle_hash,
+                    epoch,
+                    &lesson,
+                );
+                added += 1;
+            }
+        }
+        added
+    }
+
+    fn fallback_distillation_candidates(
+        &self,
+        min_occurrences: u32,
+    ) -> Vec<SkillDistillationCandidate> {
+        let mut candidates: Vec<SkillDistillationCandidate> = self
+            .facts
+            .iter()
+            .filter(|fact| fact.valid_until_epoch.is_none() && fact.occurrences >= min_occurrences)
+            .map(build_distillation_candidate)
+            .collect();
+
+        candidates.sort_by(|a, b| {
+            b.occurrences
+                .cmp(&a.occurrences)
+                .then_with(|| a.subject_path.cmp(&b.subject_path))
+                .then_with(|| a.kind.cmp(&b.kind))
+                .then_with(|| a.distilled_rule.cmp(&b.distilled_rule))
+        });
+        candidates
+    }
+
     /// Serializes this knowledge graph into a deterministic [`JsonValue`].
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
@@ -340,6 +587,14 @@ impl RepoKnowledgeGraph {
         root.insert("schema_version".to_string(), JsonValue::Int(SCHEMA_VERSION));
         let facts_json = self.facts.iter().map(fact_to_json).collect();
         root.insert("facts".to_string(), JsonValue::Array(facts_json));
+        if !self.file_fingerprints.is_empty() {
+            let fp_obj: BTreeMap<String, JsonValue> = self
+                .file_fingerprints
+                .iter()
+                .map(|(k, v)| (k.clone(), JsonValue::Str(v.clone())))
+                .collect();
+            root.insert("file_fingerprints".to_string(), JsonValue::Object(fp_obj));
+        }
         JsonValue::Object(root)
     }
 
@@ -371,7 +626,15 @@ impl RepoKnowledgeGraph {
             facts.push(fact_from_json(item, idx)?);
         }
 
-        Ok(Self { facts })
+        let file_fingerprints = match obj.get("file_fingerprints") {
+            None | Some(JsonValue::Null) => BTreeMap::new(),
+            Some(fp_val) => parse_file_fingerprints(fp_val)?,
+        };
+
+        Ok(Self {
+            facts,
+            file_fingerprints,
+        })
     }
 
     fn allocate_fact_id(
@@ -839,6 +1102,307 @@ fn parse_signature_bits(
     Ok(out)
 }
 
+fn parse_file_fingerprints(val: &JsonValue) -> Result<BTreeMap<String, String>, CortexError> {
+    let obj = val.as_object().ok_or_else(|| {
+        CortexError::InvalidSchema("'file_fingerprints' must be a JSON object".to_string())
+    })?;
+    let mut out = BTreeMap::new();
+    for (path, fp_val) in obj {
+        let fp = fp_val.as_str().ok_or_else(|| {
+            CortexError::InvalidSchema(format!(
+                "file_fingerprints['{path}'] must be a hex digest string"
+            ))
+        })?;
+        out.insert(normalize_subject_path(path), fp.to_string());
+    }
+    Ok(out)
+}
+
+fn scope_slug_from_path(subject_path: &str) -> String {
+    let norm = normalize_subject_path(subject_path);
+    let mut parts: Vec<String> = Vec::new();
+    for raw_seg in norm.split('/') {
+        let stem = strip_known_extension(raw_seg);
+        let slug_seg = sanitize_slug(stem);
+        if slug_seg.is_empty() || is_noise_segment(&slug_seg) {
+            continue;
+        }
+        parts.push(slug_seg);
+    }
+
+    let joined = if parts.is_empty() {
+        sanitize_slug(strip_known_extension(&norm))
+    } else {
+        let start = parts.len().saturating_sub(2);
+        parts[start..].join("-")
+    };
+
+    let clipped = clip_slug(&joined, MAX_SCOPE_SLUG_CHARS);
+    if clipped.is_empty() {
+        "repo-rules".to_string()
+    } else {
+        clipped
+    }
+}
+
+fn is_noise_segment(seg: &str) -> bool {
+    matches!(
+        seg,
+        "src" | "crates" | "packages" | "lib" | "mod" | "index" | "main"
+    )
+}
+
+fn strip_known_extension(segment: &str) -> &str {
+    match segment.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && ext.len() <= 5 => stem,
+        _ => segment,
+    }
+}
+
+fn sanitize_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_hyphen = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_hyphen = false;
+        } else if !prev_hyphen {
+            out.push('-');
+            prev_hyphen = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+fn clip_slug(slug: &str, max_len: usize) -> String {
+    let mut out: String = slug.chars().take(max_len).collect();
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+fn humanize_slug(slug: &str) -> String {
+    let words: Vec<String> = slug
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Repo Rules".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn build_condensed_skill_artifact(
+    scope_slug: &str,
+    candidates: &[SkillDistillationCandidate],
+    token_cap: usize,
+) -> CondensedSkillArtifact {
+    let name = format!("distilled-{scope_slug}");
+    let human_scope = humanize_slug(scope_slug);
+    let title = format!("Distilled {human_scope}");
+    let scope_label = scope_slug.replace('-', " ");
+    let base_desc = format!(
+        "Applies distilled {scope_label} invariants. Use when editing or reviewing {scope_label} code."
+    );
+    let mut description = sanitize_yaml_single_line(&base_desc, MAX_SKILL_DESCRIPTION_CHARS);
+
+    let mut header = render_skill_header(&name, &description, &title);
+    if estimate_bpe_tokens(&header) + 8 > token_cap {
+        let short_desc = format!("Enforces {scope_label} rules. Use when modifying {scope_label}.");
+        description = sanitize_yaml_single_line(&short_desc, MAX_SKILL_DESCRIPTION_CHARS);
+        header = render_skill_header(&name, &description, &title);
+    }
+
+    let mut markdown = header;
+    let mut source_fact_count = 0usize;
+    let mut seen_bullets: BTreeSet<String> = BTreeSet::new();
+
+    for cand in candidates {
+        let rule_clean = sanitize_single_line(&cand.distilled_rule);
+        if rule_clean.is_empty() || !seen_bullets.insert(rule_clean.clone()) {
+            continue;
+        }
+        let bullet = format!("- {rule_clean}");
+        let trial = format!("{markdown}\n{bullet}");
+        if estimate_bpe_tokens(&trial) <= token_cap {
+            markdown = trial;
+            source_fact_count += 1;
+        } else if source_fact_count == 0
+            && let Some(fitted) = fit_truncated_bullet(&markdown, &rule_clean, token_cap)
+        {
+            markdown = fitted;
+            source_fact_count = 1;
+            break;
+        }
+    }
+
+    markdown.push('\n');
+    let estimated_tokens = estimate_bpe_tokens(&markdown);
+    CondensedSkillArtifact {
+        name,
+        title,
+        description,
+        markdown,
+        estimated_tokens,
+        source_fact_count,
+    }
+}
+
+fn render_skill_header(name: &str, description: &str, title: &str) -> String {
+    format!("---\nname: {name}\ndescription: {description}\n---\n\n# {title}\n")
+}
+
+fn fit_truncated_bullet(header: &str, rule: &str, token_cap: usize) -> Option<String> {
+    let chars: Vec<char> = rule.chars().collect();
+    let mut max_take = chars.len();
+    while max_take >= 12 {
+        let clipped: String = chars[..max_take].iter().collect();
+        let trial = format!("{header}\n- {}...", clipped.trim_end());
+        if estimate_bpe_tokens(&trial) <= token_cap {
+            return Some(trial);
+        }
+        max_take = max_take.saturating_sub(8);
+    }
+    None
+}
+
+fn sanitize_yaml_single_line(raw: &str, max_chars: usize) -> String {
+    let clean = sanitize_single_line(raw).replace(':', " -");
+    clip_chars_exact(&clean, max_chars)
+}
+
+fn sanitize_single_line(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn clip_chars(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (idx, ch) in raw.chars().enumerate() {
+        if idx >= max_chars {
+            out.push_str("...");
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn clip_chars_exact(raw: &str, max_chars: usize) -> String {
+    if raw.chars().count() <= max_chars {
+        return raw.to_string();
+    }
+    if max_chars <= 3 {
+        return raw.chars().take(max_chars).collect();
+    }
+    let prefix: String = raw.chars().take(max_chars - 3).collect();
+    format!("{}...", prefix.trim_end())
+}
+
+fn is_doc_or_config_path(rel: &str) -> bool {
+    const EXTS: &[&str] = &[".md", ".toml", ".json", ".yaml", ".yml", ".txt"];
+    EXTS.iter().any(|ext| rel.ends_with(ext))
+}
+
+fn summarize_doc_content(rel: &str, text: &str) -> String {
+    let headline = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("---") && !line.starts_with("<!--"))
+        .unwrap_or("empty document");
+    format!(
+        "Architecture/doc summary for {rel}: {}",
+        clip_chars(headline, 140)
+    )
+}
+
+fn first_substantive_line(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#'))
+}
+
+fn extract_source_symbols(text: &str) -> (Vec<String>, usize) {
+    let mut symbols = Vec::new();
+    let mut total = 0usize;
+    let mut seen = BTreeSet::new();
+
+    for line in text.lines().take(MAX_SOURCE_SCAN_LINES) {
+        if let Some(sym) = parse_declaration_symbol(line.trim())
+            && seen.insert(sym.clone())
+        {
+            total += 1;
+            if symbols.len() < MAX_EXTRACTED_SYMBOLS {
+                symbols.push(sym);
+            }
+        }
+    }
+    (symbols, total)
+}
+
+fn parse_declaration_symbol(trimmed: &str) -> Option<String> {
+    const PREFIXES: &[&str] = &[
+        "pub async fn ",
+        "pub const fn ",
+        "pub fn ",
+        "async fn ",
+        "fn ",
+        "pub struct ",
+        "struct ",
+        "pub enum ",
+        "enum ",
+        "pub trait ",
+        "trait ",
+        "export async function ",
+        "export function ",
+        "export class ",
+        "export interface ",
+        "export type ",
+        "function ",
+        "class ",
+        "interface ",
+        "def ",
+        "async def ",
+        "func ",
+    ];
+
+    for prefix in PREFIXES {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            let ident: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !ident.is_empty() {
+                return Some(ident);
+            }
+        }
+    }
+    None
+}
+
+fn extract_explicit_lesson(line: &str) -> Option<String> {
+    for tag in ["INVARIANT:", "RULE:", "LESSON:"] {
+        if let Some((_, tail)) = line.split_once(tag) {
+            let clean = sanitize_single_line(tail);
+            if !clean.is_empty() {
+                return Some(clip_chars(&clean, 140));
+            }
+        }
+    }
+    None
+}
+
 fn encode_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -1213,6 +1777,154 @@ mod tests {
             }]}"#,
         )?;
         assert!(RepoKnowledgeGraph::from_json(&bad_hex).is_err());
+
+        Ok(())
+    }
+
+    #[test]
+    fn distill_condensed_skills_emits_valid_frontmatter_slug_description_and_token_budget() {
+        let mut graph = RepoKnowledgeGraph::new();
+        for epoch in 1..=3 {
+            graph.ingest_fact(
+                DistilledFactKind::BugRootCause,
+                "crates/auth/src/auth_flow.rs",
+                hash_byte(0x21),
+                epoch,
+                "Validate JWT audience and expiry before issuing session cookie",
+            );
+            graph.ingest_fact(
+                DistilledFactKind::ConversationLesson,
+                "crates/auth/src/auth_flow.rs",
+                hash_byte(0x21),
+                epoch,
+                "Reject unsigned alg=none headers during token decoding",
+            );
+        }
+
+        let max_tokens = 90usize;
+        let skills = graph.distill_condensed_skills(2, max_tokens);
+        assert_eq!(skills.len(), 1);
+
+        let skill = &skills[0];
+        assert!(skill.name.starts_with("distilled-"));
+        assert!(
+            skill
+                .name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        );
+        assert!(!skill.name.ends_with('-'));
+        assert!(skill.description.chars().count() <= 160);
+        assert!(skill.estimated_tokens <= max_tokens);
+        assert_eq!(skill.estimated_tokens, estimate_bpe_tokens(&skill.markdown));
+        assert!(skill.source_fact_count >= 1);
+        assert!(skill.markdown.starts_with("---\nname: "));
+        assert!(skill.markdown.contains("\ndescription: "));
+        assert!(skill.markdown.contains("\n---\n\n# "));
+        assert!(skill.markdown.contains("\n- "));
+
+        // Threshold above any fact occurrence returns empty.
+        assert!(graph.distill_condensed_skills(10, 200).is_empty());
+
+        // Min occurrences = 1 works even on SymbolContract-only graphs via fallback.
+        let mut sym_only = RepoKnowledgeGraph::new();
+        sym_only.ingest_fact(
+            DistilledFactKind::SymbolContract,
+            "src/router.rs",
+            hash_byte(0x33),
+            1,
+            "Symbols [route_request, validate_header]",
+        );
+        let fallback_skills = sym_only.distill_condensed_skills(1, 120);
+        assert_eq!(fallback_skills.len(), 1);
+        assert!(fallback_skills[0].estimated_tokens <= 120);
+        assert!(fallback_skills[0].description.chars().count() <= 160);
+    }
+
+    #[test]
+    fn incremental_sync_files_skips_unchanged_updates_modified_drifts_deleted_and_round_trips()
+    -> Result<(), CortexError> {
+        let mut graph = RepoKnowledgeGraph::new();
+        let initial_files = vec![
+            (
+                "src/auth.rs".to_string(),
+                "pub fn verify_jwt() {}\n// TODO: enforce rotation\n".to_string(),
+            ),
+            (
+                "README.md".to_string(),
+                "# Auth Service\nCore architecture overview.\n".to_string(),
+            ),
+        ];
+
+        let first = graph.incremental_sync_files(1, &initial_files);
+        assert_eq!(
+            first,
+            IncrementalSyncStats {
+                unchanged: 0,
+                updated: 2,
+                drifted_removed: 0,
+            }
+        );
+        assert_eq!(graph.file_fingerprints().len(), 2);
+        let active_after_first = graph.active_count();
+        assert!(active_after_first >= 3);
+
+        // Identical files on second sync must be skipped cleanly.
+        let second = graph.incremental_sync_files(2, &initial_files);
+        assert_eq!(
+            second,
+            IncrementalSyncStats {
+                unchanged: 2,
+                updated: 0,
+                drifted_removed: 0,
+            }
+        );
+        assert_eq!(graph.active_count(), active_after_first);
+        assert_eq!(graph.quarantined_count(), 0);
+
+        // Modify src/auth.rs and delete README.md.
+        let third_files = vec![(
+            "src/auth.rs".to_string(),
+            "pub fn verify_jwt_v2() {}\npub fn rotate_key() {}\n".to_string(),
+        )];
+        let third = graph.incremental_sync_files(3, &third_files);
+        assert_eq!(
+            third,
+            IncrementalSyncStats {
+                unchanged: 0,
+                updated: 1,
+                drifted_removed: 1,
+            }
+        );
+        assert_eq!(graph.file_fingerprints().len(), 1);
+        assert!(graph.file_fingerprints().contains_key("src/auth.rs"));
+        assert!(!graph.file_fingerprints().contains_key("README.md"));
+        assert!(graph.quarantined_count() >= 3);
+
+        let hits = graph.query_hybrid("verify_jwt_v2 rotate_key", 10, 500);
+        assert!(hits.iter().any(|h| h.summary.contains("verify_jwt_v2")));
+        assert!(hits.iter().all(|h| h.subject_path != "README.md"));
+
+        // JSON round-trip preserves file_fingerprints and allows unchanged skip after reload.
+        let raw = graph.to_json().to_pretty_string();
+        let parsed = parse_json(&raw)?;
+        let mut restored = RepoKnowledgeGraph::from_json(&parsed)?;
+        assert_eq!(restored, graph);
+
+        let after_reload = restored.incremental_sync_files(4, &third_files);
+        assert_eq!(
+            after_reload,
+            IncrementalSyncStats {
+                unchanged: 1,
+                updated: 0,
+                drifted_removed: 0,
+            }
+        );
+
+        // Older JSON without file_fingerprints remains backwards-compatible.
+        let legacy_json = parse_json(r#"{"schema_version": 1, "facts": []}"#)?;
+        let legacy = RepoKnowledgeGraph::from_json(&legacy_json)?;
+        assert!(legacy.file_fingerprints().is_empty());
 
         Ok(())
     }
